@@ -31,6 +31,16 @@
             "title": "Language",
             "type": "string"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -423,6 +433,16 @@
       },
       "Call": {
         "properties": {
+          "audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallAudio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "claim_counts": {
             "$ref": "#/components/schemas/ClaimCounts"
           },
@@ -545,6 +565,7 @@
           "duration_ms",
           "started_at",
           "ended_at",
+          "audio",
           "summary",
           "turns",
           "truth_ledger",
@@ -555,8 +576,70 @@
         "title": "Call",
         "type": "object"
       },
+      "CallAudio": {
+        "properties": {
+          "channels": {
+            "default": [
+              "agent",
+              "heckler"
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "const": "agent",
+                "type": "string"
+              },
+              {
+                "const": "heckler",
+                "type": "string"
+              }
+            ],
+            "title": "Channels",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at",
+          "channels"
+        ],
+        "title": "CallAudio",
+        "type": "object"
+      },
       "CallMetrics": {
         "properties": {
+          "agent_latency_p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Latency P50 Ms"
+          },
+          "agent_latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Latency P95 Ms"
+          },
           "evidence_timing": {
             "anyOf": [
               {
@@ -572,6 +655,28 @@
             ],
             "title": "Evidence Timing"
           },
+          "heckler_latency_p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heckler Latency P50 Ms"
+          },
+          "heckler_latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heckler Latency P95 Ms"
+          },
           "latency_p50_ms": {
             "anyOf": [
               {
@@ -582,6 +687,17 @@
               }
             ],
             "title": "Latency P50 Ms"
+          },
+          "latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency P95 Ms"
           },
           "longest_silence_ms": {
             "anyOf": [
@@ -602,6 +718,11 @@
         },
         "required": [
           "latency_p50_ms",
+          "latency_p95_ms",
+          "agent_latency_p50_ms",
+          "agent_latency_p95_ms",
+          "heckler_latency_p50_ms",
+          "heckler_latency_p95_ms",
           "longest_silence_ms",
           "overlap_count",
           "evidence_timing"
@@ -988,6 +1109,11 @@
             ],
             "title": "Resolution Reason"
           },
+          "run_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Run Id",
+            "type": "string"
+          },
           "scenario_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Scenario Id",
@@ -1006,6 +1132,7 @@
         },
         "required": [
           "id",
+          "run_id",
           "call_id",
           "scenario_id",
           "heckler_name",
@@ -1336,6 +1463,50 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LastRun": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "judging",
+              "done",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "pass_rate",
+          "started_at"
+        ],
+        "title": "LastRun",
+        "type": "object"
+      },
       "LockedTest": {
         "properties": {
           "created_at": {
@@ -1357,6 +1528,16 @@
           },
           "identity": {
             "$ref": "#/components/schemas/Identity"
+          },
+          "latest_verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verification"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "number": {
             "anyOf": [
@@ -1386,9 +1567,38 @@
           "heckler_name",
           "identity",
           "failing_moment",
+          "latest_verification",
           "created_at"
         ],
         "title": "LockedTest",
+        "type": "object"
+      },
+      "Page_AgentVersion_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentVersion"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[AgentVersion]",
         "type": "object"
       },
       "Page_Agent_": {
@@ -1447,6 +1657,34 @@
         "title": "Page[Finding]",
         "type": "object"
       },
+      "Page_Gauntlet_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Gauntlet"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[Gauntlet]",
+        "type": "object"
+      },
       "Page_Heckler_": {
         "properties": {
           "items": {
@@ -1473,6 +1711,34 @@
           "next_cursor"
         ],
         "title": "Page[Heckler]",
+        "type": "object"
+      },
+      "Page_LockedTest_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LockedTest"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[LockedTest]",
         "type": "object"
       },
       "Page_RunSummary_": {
@@ -1738,6 +2004,11 @@
             "title": "Actual Cost Cents",
             "type": "integer"
           },
+          "agent_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Agent Id",
+            "type": "string"
+          },
           "agent_name": {
             "title": "Agent Name",
             "type": "string"
@@ -1762,6 +2033,11 @@
             "title": "Calls",
             "type": "array"
           },
+          "contradicted_count": {
+            "default": 0,
+            "title": "Contradicted Count",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -1769,6 +2045,11 @@
           },
           "estimated_cost_cents": {
             "title": "Estimated Cost Cents",
+            "type": "integer"
+          },
+          "fixes_verified_count": {
+            "default": 0,
+            "title": "Fixes Verified Count",
             "type": "integer"
           },
           "gauntlet_id": {
@@ -1798,6 +2079,28 @@
             "title": "Kind",
             "type": "string"
           },
+          "latency_p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency P50 Ms"
+          },
+          "latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency P95 Ms"
+          },
           "max_call_duration_ms": {
             "title": "Max Call Duration Ms",
             "type": "integer"
@@ -1812,6 +2115,17 @@
               }
             ],
             "title": "Number"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate"
           },
           "scenario_id": {
             "anyOf": [
@@ -1835,6 +2149,16 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "verdict_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/VerdictOutcome"
+            },
+            "title": "Verdict Counts",
+            "type": "object"
           }
         },
         "required": [
@@ -1844,6 +2168,13 @@
           "agent_version_id",
           "agent_version_label",
           "agent_name",
+          "agent_id",
+          "pass_rate",
+          "contradicted_count",
+          "verdict_counts",
+          "fixes_verified_count",
+          "latency_p50_ms",
+          "latency_p95_ms",
           "gauntlet_id",
           "scenario_id",
           "budget_cents",
@@ -1894,6 +2225,13 @@
             "minimum": 1000.0,
             "multipleOf": 1000.0,
             "title": "Max Call Duration Ms",
+            "type": "integer"
+          },
+          "repeat": {
+            "default": 1,
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Repeat",
             "type": "integer"
           },
           "scenario_id": {
@@ -2035,6 +2373,11 @@
             "title": "Actual Cost Cents",
             "type": "integer"
           },
+          "agent_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Agent Id",
+            "type": "string"
+          },
           "agent_name": {
             "title": "Agent Name",
             "type": "string"
@@ -2052,6 +2395,11 @@
             "title": "Budget Cents",
             "type": "integer"
           },
+          "contradicted_count": {
+            "default": 0,
+            "title": "Contradicted Count",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2059,6 +2407,11 @@
           },
           "estimated_cost_cents": {
             "title": "Estimated Cost Cents",
+            "type": "integer"
+          },
+          "fixes_verified_count": {
+            "default": 0,
+            "title": "Fixes Verified Count",
             "type": "integer"
           },
           "gauntlet_id": {
@@ -2082,6 +2435,28 @@
             "title": "Judge Version",
             "type": "string"
           },
+          "latency_p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency P50 Ms"
+          },
+          "latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency P95 Ms"
+          },
           "max_call_duration_ms": {
             "title": "Max Call Duration Ms",
             "type": "integer"
@@ -2096,6 +2471,17 @@
               }
             ],
             "title": "Number"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate"
           },
           "scenario_id": {
             "anyOf": [
@@ -2119,6 +2505,16 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "verdict_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/VerdictOutcome"
+            },
+            "title": "Verdict Counts",
+            "type": "object"
           }
         },
         "required": [
@@ -2128,6 +2524,13 @@
           "agent_version_id",
           "agent_version_label",
           "agent_name",
+          "agent_id",
+          "pass_rate",
+          "contradicted_count",
+          "verdict_counts",
+          "fixes_verified_count",
+          "latency_p50_ms",
+          "latency_p95_ms",
           "gauntlet_id",
           "scenario_id",
           "budget_cents",
@@ -2329,6 +2732,41 @@
           "max_call_duration_ms"
         ],
         "title": "ScenarioCreate",
+        "type": "object"
+      },
+      "ScenarioRegeneration": {
+        "properties": {
+          "job_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "scenario": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scenario"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "ready",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "status",
+          "scenario"
+        ],
+        "title": "ScenarioRegeneration",
         "type": "object"
       },
       "ScenarioUpdate": {
@@ -2954,6 +3392,34 @@
           "accepted"
         ],
         "title": "WebhookAck",
+        "type": "object"
+      },
+      "WorkspaceStats": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "contradicted": {
+            "title": "Contradicted",
+            "type": "integer"
+          },
+          "fixes_verified": {
+            "title": "Fixes Verified",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fixes_verified",
+          "runs",
+          "calls",
+          "contradicted"
+        ],
+        "title": "WorkspaceStats",
         "type": "object"
       }
     },
@@ -3845,6 +4311,133 @@
       }
     },
     "/agents/{id}/versions": {
+      "get": {
+        "operationId": "listAgentVersions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pass next_cursor from the preceding page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass next_cursor from the preceding page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_AgentVersion_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Agent Versions",
+        "tags": [
+          "agents"
+        ]
+      },
       "post": {
         "operationId": "createAgentVersion",
         "parameters": [
@@ -4362,6 +4955,142 @@
         "summary": "Lock Finding",
         "tags": [
           "findings"
+        ]
+      }
+    },
+    "/gauntlets": {
+      "get": {
+        "operationId": "listGauntlets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "Pass next_cursor from the preceding page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass next_cursor from the preceding page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Gauntlet_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Gauntlets",
+        "tags": [
+          "gauntlets"
         ]
       }
     },
@@ -4940,6 +5669,162 @@
         "summary": "Create Heckler",
         "tags": [
           "hecklers"
+        ]
+      }
+    },
+    "/locked-tests": {
+      "get": {
+        "operationId": "listLockedTests",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "Pass next_cursor from the preceding page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass next_cursor from the preceding page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_LockedTest_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Locked Tests",
+        "tags": [
+          "verification"
         ]
       }
     },
@@ -6399,6 +7284,213 @@
         ]
       }
     },
+    "/scenarios/{id}/regenerate": {
+      "post": {
+        "operationId": "regenerateScenario",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioRegeneration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Regenerate Scenario",
+        "tags": [
+          "gauntlets"
+        ]
+      }
+    },
+    "/scenarios/{id}/regenerate/{job_id}": {
+      "get": {
+        "description": "Get the state of a regeneration job and its updated scenario when ready.",
+        "operationId": "getScenarioRegeneration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScenarioRegeneration"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Scenario Regeneration",
+        "tags": [
+          "gauntlets"
+        ]
+      }
+    },
     "/twilio/recording": {
       "post": {
         "operationId": "receiveTwilioRecording",
@@ -6748,6 +7840,85 @@
         "summary": "Get Verification",
         "tags": [
           "verification"
+        ]
+      }
+    },
+    "/workspace/stats": {
+      "get": {
+        "operationId": "getWorkspaceStats",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "const": "7d",
+              "default": "7d",
+              "title": "Range",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Workspace Stats",
+        "tags": [
+          "workspace"
         ]
       }
     }
