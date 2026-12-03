@@ -44,10 +44,12 @@ let createdAgents: S["Agent"][] = [];
 let gauntletName: string = fx.GAUNTLET.name;
 let scenarioState: S["Scenario"][] = [...fx.GAUNTLET.scenarios];
 let newScenarioCount = 0;
-const allAgents = (): S["Agent"][] => [fx.AGENT, ...createdAgents];
+let mainAgent: S["Agent"] = fx.AGENT;
+const allAgents = (): S["Agent"][] => [mainAgent, ...createdAgents];
 const findAgent = (id: unknown) => allAgents().find((a) => a.id === id);
 const saveAgent = (agent: S["Agent"]) => {
-  if (agent.id !== fx.AGENT_ID) createdAgents = createdAgents.map((a) => (a.id === agent.id ? agent : a));
+  if (agent.id === fx.AGENT_ID) mainAgent = agent;
+  else createdAgents = createdAgents.map((a) => (a.id === agent.id ? agent : a));
   return agent;
 };
 const currentGauntlet = (): S["Gauntlet"] => ({ ...fx.GAUNTLET, name: gauntletName, scenarios: scenarioState });
@@ -55,8 +57,42 @@ const currentGauntlet = (): S["Gauntlet"] => ({ ...fx.GAUNTLET, name: gauntletNa
 const isBlockedNumber = (n: string) => /^\+(1911|1900|449|911|112|999)/.test(n.replace(/\s/g, ""));
 const BLOCKED = fx.errorBody("blocked_number", "Emergency numbers, premium-rate numbers and short codes are blocked");
 
+/** Verifications started through the app: the first poll is still queued, the next one has the result. */
+const verifications = new Map<string, { versionId: string; polls: number }>();
+
+function versionLabel(id: string): string {
+  if (id === fx.VERSION_ID) return "v3";
+  if (id === fx.PREV_VERSION_ID) return "v2";
+  return allAgents().find((a) => a.latest_version?.id === id)?.latest_version?.label ?? "v?";
+}
+
+/**
+ * v3 fixes the bug, v2 still has it, anything else (a version made in the app) never connects:
+ * the mock agent doesn't pick up, which must not read as a failure.
+ */
+function verificationFor(id: string, advance: boolean): S["Verification"] | undefined {
+  const st = verifications.get(id);
+  if (!st) return undefined;
+  if (advance) st.polls += 1;
+  const label = versionLabel(st.versionId);
+  const base = { id, locked_test_id: fx.LOCK_ID, before: fx.VERIFICATION.before, created_at: fx.STAMP };
+  if (st.polls < 2) return { ...base, after: null, outcome: null, like_for_like: null };
+  const side = (receipt: S["Receipt"] | null, call_id: string): S["VerificationSide"] => ({
+    call_id,
+    run_id: fx.RUN_ID,
+    run_number: 128,
+    agent_version_label: label,
+    receipt,
+  });
+  if (st.versionId === fx.VERSION_ID) return { ...base, after: fx.VERIFICATION.after, outcome: "fix_verified", like_for_like: true };
+  if (st.versionId === fx.PREV_VERSION_ID) return { ...base, after: side(fx.RECEIPTS[0], fx.fixtureId("call", 130)), outcome: "still_failing", like_for_like: true };
+  return { ...base, after: side(null, fx.FLAKY_CALL_ID), outcome: null, like_for_like: null };
+}
+
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
+  verifications.clear();
+  mainAgent = fx.AGENT;
   runFinished = false;
   createdAgents = [];
   gauntletName = fx.GAUNTLET.name;
@@ -125,6 +161,11 @@ export const handlers = [
     if (!a.authorisation) return json(fx.errorBody("not_authorised_number", "Confirm you may test this number first"), 403);
     return json({ id: fx.fixtureId("call", 901), agent_id: a.id, status: "queued" } as S["TestCall"], 202);
   }),
+  http.get(`${B}/agents/:id/test-call/:call_id`, ({ params }) => {
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
+    return json({ id: String(params.call_id), agent_id: a.id, status: "done", answered: true } as S["TestCall"]);
+  }),
   // The path contains a literal colon ("gauntlets:generate"); escape it so MSW doesn't read a param.
   http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => {
     const a = findAgent(params.id);
@@ -167,7 +208,7 @@ export const handlers = [
   }),
 
   // runs
-  http.get(`${B}/runs`, () => json(page([currentSummary()]))),
+  http.get(`${B}/runs`, () => json(page([currentSummary(), fx.RUN_PREV_SUMMARY]))),
   http.post(`${B}/runs`, async ({ request }) => {
     const body = (await request.json()) as S["RunCreate"];
     if (!body.confirm) {
@@ -181,7 +222,10 @@ export const handlers = [
     }
     return json({ ...fx.RUN, status: "queued" } as S["Run"]);
   }),
-  http.get(`${B}/runs/:id`, ({ params }) => (params.id === fx.RUN_ID ? json(currentRun()) : notFound("Run"))),
+  http.get(`${B}/runs/:id`, ({ params }) => {
+    if (params.id === fx.RUN_PREV_ID) return json(fx.RUN_PREV);
+    return params.id === fx.RUN_ID ? json(currentRun()) : notFound("Run");
+  }),
   http.post(`${B}/runs/:id/cancel`, ({ params }) => (params.id === fx.RUN_ID ? json({ ...fx.RUN, status: "cancelled" } as S["Run"]) : notFound("Run"))),
   http.get(`${B}/runs/:id/events`, async ({ params }) => {
     if (params.id !== fx.RUN_ID) return notFound("Run");
@@ -204,6 +248,9 @@ export const handlers = [
 
   // calls
   http.get(`${B}/calls/:id`, ({ params }) => {
+    if (params.id === fx.FLAKY_CALL_ID) {
+      return json({ ...Object.values(fx.CALLS)[0], id: fx.FLAKY_CALL_ID, status: "couldnt_connect", verdict: null } as S["Call"]);
+    }
     // The call started by POST /agents/{id}/test-call: the mock agent answers.
     if (params.id === fx.fixtureId("call", 901)) {
       return json({ ...Object.values(fx.CALLS)[0], id: fx.fixtureId("call", 901), status: "done" } as S["Call"]);
@@ -220,11 +267,30 @@ export const handlers = [
     return json({ ...fx.FINDING, status: body.status, resolution_reason: body.reason ?? null } as S["Finding"]);
   }),
   http.post(`${B}/findings/:id/lock`, ({ params }) => (params.id === fx.FINDING_ID ? json(fx.LOCKED_TEST, 201) : notFound("Finding"))),
-  http.post(`${B}/locked-tests/:id/verify`, ({ params }) => (params.id === fx.LOCK_ID ? json(fx.VERIFICATION, 202) : notFound("Locked test"))),
-  http.get(`${B}/verifications/:id`, ({ params }) => (params.id === fx.VERIFY_ID ? json(fx.VERIFICATION) : notFound("Verification"))),
+  http.post(`${B}/locked-tests/:id/verify`, async ({ params, request }) => {
+    if (params.id !== fx.LOCK_ID) return notFound("Locked test");
+    const body = (await request.json()) as S["VerifyRequest"];
+    const id = fx.fixtureId("ver", 2 + verifications.size);
+    verifications.set(id, { versionId: body.agent_version_id, polls: 0 });
+    return json(verificationFor(id, false)!, 202);
+  }),
+  http.get(`${B}/verifications/:id`, ({ params }) => {
+    if (params.id === fx.VERIFY_ID) return json(fx.VERIFICATION);
+    const v = verificationFor(String(params.id), true);
+    return v ? json(v) : notFound("Verification");
+  }),
 
   // public
-  http.post(`${B}/public/heckle-me`, () => json(fx.PUBLIC_HECKLE, 202)),
+  http.post(`${B}/public/heckle-me`, async ({ request }) => {
+    const body = (await request.json()) as S["PublicHeckleRequest"];
+    if (isBlockedNumber(body.phone_number)) return json(BLOCKED, 422);
+    // Magic endings let tests and the demo reach each contract error.
+    if (body.phone_number.endsWith("0429")) {
+      return json(fx.errorBody("rate_limited", "Too many heckles from this number. Try again later.", { retry_after_seconds: 90 } as never), 429);
+    }
+    if (body.phone_number.endsWith("0403")) return json(fx.errorBody("not_authorised_number", "We can't confirm you may test this number"), 403);
+    return json(fx.PUBLIC_HECKLE, 202);
+  }),
   http.get(`${B}/r/:token`, ({ params }) => (params.token === fx.SHARE_TOKEN ? json(fx.REPORT) : notFound("Report card"))),
 
   // webhooks (called by Twilio, never by the app; mocked for completeness)

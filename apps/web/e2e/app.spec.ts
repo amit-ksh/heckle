@@ -144,7 +144,7 @@ test.describe("app shell", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/runs");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Runs");
-    await expect(page.getByText("Clinic booking line")).toBeVisible();
+    await expect(page.getByText("Clinic booking line").first()).toBeVisible();
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
   });
@@ -170,7 +170,7 @@ test.describe("MSW-backed lists", () => {
 
   test("agents, hecklers and findings render fixtures", async ({ page }) => {
     await page.goto("/agents");
-    await expect(page.getByText("Clinic booking line")).toBeVisible();
+    await expect(page.getByText("Clinic booking line").first()).toBeVisible();
     await expect(page.getByText("+14155550142")).toBeVisible();
     await page.goto("/hecklers");
     await expect(page.getByRole("heading", { name: "The Mind-Changer" })).toBeVisible();
@@ -197,7 +197,7 @@ for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as 
 
     await context.clearCookies();
     await page.goto("/runs");
-    await expect(page.getByText("Clinic booking line")).toBeVisible();
+    await expect(page.getByText("Clinic booking line").first()).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/shell-runs-${name}.png`, fullPage: true });
 
     await page.goto("/gauntlets");

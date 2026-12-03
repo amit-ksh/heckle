@@ -549,28 +549,21 @@ export interface components {
             description: string;
             /**
              * Language
-             * @default en
              * @constant
              */
-            language: "en";
+            language?: "en";
             /** Name */
             name: string;
             /** Phone Number */
             phone_number: string;
-            /**
-             * Phone Region
-             * @default US
-             */
-            phone_region: string;
+            /** Phone Region */
+            phone_region?: string;
             /** Project Id */
             project_id?: string | null;
             /** Prompt */
             prompt?: string | null;
-            /**
-             * Simulated Agent Bug
-             * @default false
-             */
-            simulated_agent_bug: boolean;
+            /** Simulated Agent Bug */
+            simulated_agent_bug?: boolean;
         };
         /** AgentUpdate */
         AgentUpdate: {
@@ -582,11 +575,8 @@ export interface components {
             name?: string | null;
             /** Phone Number */
             phone_number?: string | null;
-            /**
-             * Phone Region
-             * @default US
-             */
-            phone_region: string;
+            /** Phone Region */
+            phone_region?: string;
             /** Prompt */
             prompt?: string | null;
             /** Simulated Agent Bug */
@@ -892,16 +882,10 @@ export interface components {
         };
         /** GauntletGenerate */
         GauntletGenerate: {
-            /**
-             * Name
-             * @default Booking basics
-             */
-            name: string;
-            /**
-             * Scenario Count
-             * @default 5
-             */
-            scenario_count: number;
+            /** Name */
+            name?: string;
+            /** Scenario Count */
+            scenario_count?: number;
         };
         /** GauntletUpdate */
         GauntletUpdate: {
@@ -1051,11 +1035,8 @@ export interface components {
             heckler_id: string;
             /** Phone Number */
             phone_number: string;
-            /**
-             * Phone Region
-             * @default US
-             */
-            phone_region: string;
+            /** Phone Region */
+            phone_region?: string;
             /** Verification Token */
             verification_token: string;
         };
@@ -1111,10 +1092,9 @@ export interface components {
         ReportCardCreate: {
             /**
              * Visibility
-             * @default private
              * @enum {string}
              */
-            visibility: "private" | "public";
+            visibility?: "private" | "public";
         };
         /** Run */
         Run: {
@@ -1166,11 +1146,8 @@ export interface components {
             agent_version_id: string;
             /** Budget Cents */
             budget_cents: number;
-            /**
-             * Confirm
-             * @default false
-             */
-            confirm: boolean;
+            /** Confirm */
+            confirm?: boolean;
             /** Gauntlet Id */
             gauntlet_id?: string | null;
             /** Max Call Duration Ms */
@@ -1354,11 +1331,8 @@ export interface components {
         TestCallRequest: {
             /** Budget Cents */
             budget_cents: number;
-            /**
-             * Max Call Duration Ms
-             * @default 30000
-             */
-            max_call_duration_ms: number;
+            /** Max Call Duration Ms */
+            max_call_duration_ms?: number;
         };
         /** TranscriptTurn */
         TranscriptTurn: {
@@ -1479,11 +1453,8 @@ export interface components {
         VersionCreate: {
             /** Label */
             label?: string | null;
-            /**
-             * Notes
-             * @default
-             */
-            notes: string;
+            /** Notes */
+            notes?: string;
         };
         /** WebhookAck */
         WebhookAck: {

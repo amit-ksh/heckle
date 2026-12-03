@@ -46,14 +46,38 @@ export const useListRuns = (limit?: number) =>
 export const useGetRun = (id: string | undefined) =>
   useQuery({ queryKey: qk.run(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/runs/{id}", idParam(id!))) });
 
-export const useGetCall = (id: string | undefined) =>
-  useQuery({ queryKey: qk.call(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/calls/{id}", idParam(id!))) });
+/** With `poll`, refetches every second until the call reaches a terminal status. */
+export const useGetCall = (id: string | undefined, opts?: { poll?: boolean }) =>
+  useQuery({
+    queryKey: qk.call(id ?? ""),
+    enabled: !!id,
+    queryFn: () => unwrap(api.GET("/calls/{id}", idParam(id!))),
+    refetchInterval: opts?.poll ? (q) => (q.state.data && TERMINAL_STATUSES.includes(q.state.data.status) ? false : 1000) : false,
+  });
 
 export const useListFindings = (limit?: number) =>
   useQuery({ queryKey: [...qk.findings, { limit }], queryFn: () => unwrap(api.GET("/findings", { params: { query: { limit } } })) });
 
-export const useGetVerification = (id: string | undefined) =>
-  useQuery({ queryKey: qk.verification(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/verifications/{id}", idParam(id!))) });
+const TERMINAL_STATUSES: S["CallStatus"][] = ["done", "no_answer", "couldnt_connect", "timed_out", "cancelled", "interrupted_by_infra"];
+
+/** Polls the test call started by POST /agents/{id}/test-call until it reaches a terminal status. */
+export const useGetAgentTestCall = (agentId: string | undefined, callId: string | undefined, intervalMs = 1000) =>
+  useQuery({
+    queryKey: ["agents", agentId ?? "", "test-call", callId ?? ""],
+    enabled: !!agentId && !!callId,
+    staleTime: 0,
+    queryFn: () => unwrap(api.GET("/agents/{id}/test-call/{call_id}", { params: { path: { id: agentId!, call_id: callId! } } })),
+    refetchInterval: (q) => (q.state.data && TERMINAL_STATUSES.includes(q.state.data.status) ? false : intervalMs),
+  });
+
+/** With `poll`, refetches until the verification has an outcome. */
+export const useGetVerification = (id: string | undefined, opts?: { poll?: boolean; intervalMs?: number }) =>
+  useQuery({
+    queryKey: qk.verification(id ?? ""),
+    enabled: !!id,
+    queryFn: () => unwrap(api.GET("/verifications/{id}", idParam(id!))),
+    refetchInterval: opts?.poll ? (q) => (q.state.data && q.state.data.outcome !== null ? false : (opts.intervalMs ?? 1000)) : false,
+  });
 
 export const useGetPublicReportCard = (token: string | undefined) =>
   useQuery({

@@ -38,6 +38,7 @@ export const AGENT: S["Agent"] = {
   description: VERSION.description,
   language: "en",
   prompt: null,
+  simulated_agent_bug: false,
   authorisation: null,
   latest_version: VERSION,
   created_at: STAMP,
@@ -99,6 +100,7 @@ export const GAUNTLET: S["Gauntlet"] = {
   id: GAUNTLET_ID,
   agent_id: AGENT_ID,
   name: "Booking basics",
+  generation_status: "ready",
   scenarios: SCENARIOS.slice(0, 5),
   created_at: STAMP,
 };
@@ -198,7 +200,7 @@ const emptyCall = (summary: S["CallSummary"]): S["Call"] => ({
   summary: summary.scenario_title,
   turns: [],
   truth_ledger: [],
-  metrics: { latency_p50_ms: null, longest_silence_ms: null, overlap_count: 0 },
+  metrics: { latency_p50_ms: null, longest_silence_ms: null, overlap_count: 0, evidence_timing: null },
   claims: [],
   verdicts: [],
 });
@@ -227,7 +229,7 @@ function buildCalls(): Record<string, S["Call"]> {
         "The caller requested Tuesday at 4 PM after initially agreeing to 3 PM. The agent confirmed 3 PM, then acknowledged the requested time.";
       call.turns = TURNS;
       call.truth_ledger = [{ turn_id: TURNS[1].id, field: "time", before: "15:00", after: "16:00", offset_ms: 96_000 }];
-      call.metrics = { latency_p50_ms: 1800, longest_silence_ms: 4800, overlap_count: 0 };
+      call.metrics = { latency_p50_ms: 1800, longest_silence_ms: 4800, overlap_count: 0, evidence_timing: "audio" };
       call.claims = CLAIMS;
       call.verdicts = [
         {
@@ -381,6 +383,45 @@ export const REPORT: S["ReportCard"] = {
   receipts: [RECEIPTS[0]],
   created_at: STAMP,
 };
+
+/* ---- F9: an earlier run on v2, for version comparison and the "before" side of verifications ---- */
+
+export const PREV_VERSION_ID = fixtureId("av", 2);
+export const RUN_PREV_ID = fixtureId("run", 121);
+const PREV_STATES: [S["CallStatus"], S["VerdictOutcome"] | null][] = [
+  ["done", "fail"],
+  ["done", "pass"],
+  ["done", "fail"],
+  ["done", "pass"],
+  ["no_answer", null],
+];
+
+export const RUN_PREV: S["Run"] = {
+  ...RUN,
+  id: RUN_PREV_ID,
+  number: 121,
+  status: "done",
+  agent_version_id: PREV_VERSION_ID,
+  agent_version_label: "v2",
+  actual_cost_cents: 500,
+  calls: CALL_SUMMARIES.map((c, i) => ({
+    ...c,
+    id: fixtureId("call", 121 + i),
+    run_id: RUN_PREV_ID,
+    status: PREV_STATES[i][0],
+    verdict: PREV_STATES[i][1],
+    claim_counts: PREV_STATES[i][1] === "fail" ? { consistent: 1, contradicted: 1, unverified: 0 } : c.claim_counts,
+  })),
+};
+
+export const RUN_PREV_SUMMARY: S["RunSummary"] = (({ kind: _kind, calls: _calls, ...rest }) => {
+  void _kind;
+  void _calls;
+  return rest;
+})(RUN_PREV);
+
+/** The "after" call of a verification that never connected. */
+export const FLAKY_CALL_ID = fixtureId("call", 950);
 
 /** Error envelope used by handlers, matching the contract. */
 export const errorBody = (code: string, message: string, details: Record<string, never> = {}) => ({ error: { code, message, details } });

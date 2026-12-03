@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import openapiTS, { astToString } from "openapi-typescript";
 import { describe, expect, it } from "vitest";
+import { prepareSpec } from "../scripts/prepare-spec.mjs";
 import { API_URL, ApiError, normaliseError, setTokenGetter } from "@/lib/api/client";
 import { SseParser, applyRunEvent, backoffDelay, useRunEvents } from "@/lib/api/events";
 import * as hooks from "@/lib/api/hooks";
@@ -55,7 +56,7 @@ describe("contract coverage", () => {
   });
 
   it("keeps schema.d.ts in sync with contracts/openapi.json (run `pnpm gen:api`)", async () => {
-    const ast = await openapiTS(new URL(`file:///${CONTRACT.replace(/\\/g, "/")}`));
+    const ast = await openapiTS(prepareSpec(CONTRACT) as never);
     const gen = astToString(ast);
     const generated = gen.slice(gen.indexOf("export interface paths")).trim();
     // The CLI prepends a "do not edit" banner; compare everything from the first export.

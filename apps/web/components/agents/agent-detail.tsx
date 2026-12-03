@@ -9,6 +9,7 @@ import { qk, useCreateAgentVersion, useGetAgent, useGetGauntlet, useListRuns } f
 import { runState } from "@/lib/api/map";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
+import { VersionCompare } from "@/components/locked/version-compare";
 import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
 
@@ -126,6 +127,12 @@ export function AgentDetail({ id }: { id: string }) {
                     <p className="muted">No versions yet.</p>
                   )}
                   <NewVersion agent={a} />
+                </div>
+              </Frame>
+              <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
+                <Eyebrow index="005">Compare versions</Eyebrow>
+                <div style={{ marginTop: "var(--space-4)" }}>
+                  <VersionCompare agent={a} />
                 </div>
               </Frame>
               <Frame className="step" ticks={false}>
