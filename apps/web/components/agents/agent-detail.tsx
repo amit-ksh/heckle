@@ -2,10 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Eyebrow, Field, Frame, LiveStatus } from "@heckle/ui";
 import { ApiError, type Schemas } from "@/lib/api/client";
-import { qk, useCreateAgentVersion, useGetAgent, useGetGauntlet, useListRuns } from "@/lib/api/hooks";
+import { useCreateAgentVersion, useGetAgent, useListAgentVersions, useListGauntlets, useListRuns } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
@@ -14,17 +13,6 @@ import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
 
 const when = (iso: string) => new Date(iso).toISOString().slice(0, 10);
-
-function GauntletItem({ id, agentId }: { id: string; agentId: string }) {
-  const g = useGetGauntlet(id);
-  if (!g.data || g.data.agent_id !== agentId) return null;
-  return (
-    <li>
-      <Link href={`/gauntlets/${g.data.id}`}>{g.data.name}</Link>
-      <span className="muted">{g.data.scenarios.length} scenarios</span>
-    </li>
-  );
-}
 
 function NewVersion({ agent }: { agent: Schemas["Agent"] }) {
   const [label, setLabel] = useState("");
@@ -74,17 +62,24 @@ function NewVersion({ agent }: { agent: Schemas["Agent"] }) {
 export function AgentDetail({ id }: { id: string }) {
   const agent = useGetAgent(id);
   const runs = useListRuns();
-  const qc = useQueryClient();
 
   return (
     <QueryState query={agent}>
       {(a) => {
-        const agentRuns = (runs.data?.items ?? []).filter((r) => r.agent_name === a.name);
-        const gauntletIds = new Set<string>();
-        agentRuns.forEach((r) => r.gauntlet_id && gauntletIds.add(r.gauntlet_id));
-        qc.getQueriesData<Schemas["Gauntlet"]>({ queryKey: qk.gauntlets }).forEach(([, g]) => g && g.agent_id === a.id && gauntletIds.add(g.id));
-        const latestGauntlet = [...gauntletIds][0];
-        return (
+        const agentRuns = (runs.data?.items ?? []).filter((r) => r.agent_id === a.id);
+        return <Body agent={a} agentRuns={agentRuns} runs={runs} />;
+      }}
+    </QueryState>
+  );
+}
+
+function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRuns: Schemas["RunSummary"][]; runs: ReturnType<typeof useListRuns> }) {
+  const gauntlets = useListGauntlets({ agentId: a.id });
+  const versions = useListAgentVersions(a.id);
+  const gauntletList = [...(gauntlets.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
+  const versionList = [...(versions.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
+  const latestGauntlet = gauntletList[0]?.id;
+  return (
           <>
             <PageHeader
               index="001"
@@ -114,14 +109,18 @@ export function AgentDetail({ id }: { id: string }) {
               <Frame className="step" ticks={false}>
                 <Eyebrow index="002">Versions</Eyebrow>
                 <div className="stack" style={{ marginTop: "var(--space-4)" }}>
-                  {a.latest_version ? (
+                  {versions.isPending ? (
+                    <p className="muted" role="status">Loading versions…</p>
+                  ) : versionList.length ? (
                     <ul className="plain-list" aria-label="Versions">
-                      <li>
-                        <span>
-                          <Badge tone="lime">{a.latest_version.label}</Badge> <span className="muted">{a.latest_version.notes || "No notes"}</span>
-                        </span>
-                        <span className="muted hk-mono">{when(a.latest_version.created_at)}</span>
-                      </li>
+                      {versionList.map((v) => (
+                        <li key={v.id}>
+                          <span>
+                            <Badge tone={v.id === a.latest_version?.id ? "lime" : "neutral"}>{v.label}</Badge> <span className="muted">{v.notes || "No notes"}</span>
+                          </span>
+                          <span className="muted hk-mono">{when(v.created_at)}</span>
+                        </li>
+                      ))}
                     </ul>
                   ) : (
                     <p className="muted">No versions yet.</p>
@@ -138,10 +137,15 @@ export function AgentDetail({ id }: { id: string }) {
               <Frame className="step" ticks={false}>
                 <Eyebrow index="003">Gauntlets</Eyebrow>
                 <div className="stack" style={{ marginTop: "var(--space-4)" }}>
-                  {gauntletIds.size ? (
+                  {gauntlets.isPending ? (
+                    <p className="muted" role="status">Loading gauntlets…</p>
+                  ) : gauntletList.length ? (
                     <ul className="plain-list" aria-label="Gauntlets">
-                      {[...gauntletIds].map((gid) => (
-                        <GauntletItem key={gid} id={gid} agentId={a.id} />
+                      {gauntletList.map((g) => (
+                        <li key={g.id}>
+                          <Link href={`/gauntlets/${g.id}`}>{g.name}</Link>
+                          <span className="muted">{g.scenarios.length} scenarios</span>
+                        </li>
                       ))}
                     </ul>
                   ) : (
@@ -174,8 +178,5 @@ export function AgentDetail({ id }: { id: string }) {
               </Frame>
             </div>
           </>
-        );
-      }}
-    </QueryState>
   );
 }

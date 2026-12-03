@@ -8,16 +8,20 @@ import { VersionCompare } from "@/components/locked/version-compare";
 import { GetHeckledFlow, retryAfterText } from "@/components/public/get-heckled-flow";
 import { PublicReport } from "@/components/public/public-report";
 import { API_URL } from "@/lib/api/client";
-import { qk } from "@/lib/api/hooks";
 import * as fx from "@/lib/mocks/fixtures";
 import { server } from "@/lib/mocks/server";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 
-function wrap(ui: React.ReactElement, withLocked = false) {
+function wrap(ui: React.ReactElement) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (withLocked) qc.setQueryData(qk.lockedTests, [fx.LOCKED_TEST]);
   return { qc, ...render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>) };
+}
+
+/** Locks the fixture finding through the (mock) API, so listLockedTests returns it. */
+async function lockFixture() {
+  const res = await fetch(`${API_URL}/findings/${fx.FINDING_ID}/lock`, { method: "POST" });
+  expect(res.status).toBe(201);
 }
 
 async function startVerify(version: RegExp) {
@@ -30,16 +34,18 @@ async function startVerify(version: RegExp) {
 
 describe("locked tests and verification", () => {
   it("lists the locked test with its claim, failed-on version and no verdict yet", async () => {
-    wrap(<LockedList />, true);
+    await lockFixture();
+    wrap(<LockedList />);
     const row = await screen.findByTestId("locked-test");
     expect(within(row).getByText(fx.SCENARIOS[0].title)).toBeInTheDocument();
     expect(within(row).getByText(/Perfect, you're booked for Tuesday at 3 PM/)).toBeInTheDocument();
-    expect(await within(row).findByText("Agent v3")).toBeInTheDocument();
+    expect(await within(row).findByText("Agent v2")).toBeInTheDocument();
     expect(within(row).getByText("Not verified yet")).toBeInTheDocument();
   });
 
   it("shows Fix verified with a before and after side by side", async () => {
-    wrap(<LockedList />, true);
+    await lockFixture();
+    wrap(<LockedList />);
     await startVerify(/v3/);
     expect(await screen.findByTestId("verify-pending")).toBeInTheDocument();
     const result = await screen.findByTestId("verify-result", {}, { timeout: 6000 });
@@ -54,7 +60,8 @@ describe("locked tests and verification", () => {
   }, 10_000);
 
   it("shows Still failing when the old answer comes back", async () => {
-    wrap(<LockedList />, true);
+    await lockFixture();
+    wrap(<LockedList />);
     await startVerify(/v2/);
     const result = await screen.findByTestId("verify-result", {}, { timeout: 6000 });
     expect(result).toHaveAttribute("data-outcome", "still_failing");
@@ -62,14 +69,12 @@ describe("locked tests and verification", () => {
   }, 10_000);
 
   it("never shows a call that couldn't connect as a failure", async () => {
-    const { container } = wrap(<LockedList />, true);
+    await lockFixture();
+    const { container } = wrap(<LockedList />);
     // A version created in the app: the mock agent never picks up.
     server.use(
-      http.get(`${API_URL}/agents`, () =>
-        HttpResponse.json({
-          items: [{ ...fx.AGENT, latest_version: { ...fx.VERSION, id: fx.fixtureId("av", 14), label: "v4" } }],
-          next_cursor: null,
-        }),
+      http.get(`${API_URL}/agents/:id/versions`, () =>
+        HttpResponse.json({ items: [{ ...fx.VERSION, id: fx.fixtureId("av", 14), label: "v4", created_at: "2026-12-04T00:00:00Z" }, fx.VERSION, fx.PREV_VERSION], next_cursor: null }),
       ),
     );
     await startVerify(/v4/);
@@ -83,6 +88,41 @@ describe("locked tests and verification", () => {
     // The row keeps saying it was never verified.
     expect(screen.getByText("Not verified yet")).toBeInTheDocument();
   }, 10_000);
+});
+
+describe("locked tests from the API", () => {
+  it("lists tests from listLockedTests, with no session-only caveat", async () => {
+    await lockFixture();
+    wrap(<LockedList />);
+    expect(await screen.findByTestId("locked-test")).toBeInTheDocument();
+    expect(screen.queryByText(/this session/i)).toBeNull();
+    expect(screen.queryByText(/can't be listed/i)).toBeNull();
+  });
+
+  it("shows an empty state when nothing is locked", async () => {
+    wrap(<LockedList />);
+    expect(await screen.findByText("No locked tests yet")).toBeInTheDocument();
+  });
+
+  it("reads the latest verification verdict and the failed-on version from the API", async () => {
+    server.use(
+      http.get(`${API_URL}/locked-tests`, () => HttpResponse.json({ items: [{ ...fx.LOCKED_TEST, latest_verification: fx.VERIFICATION }], next_cursor: null })),
+    );
+    wrap(<LockedList />);
+    const row = await screen.findByTestId("locked-test");
+    expect(within(row).getByText("Fix verified")).toBeInTheDocument();
+    expect(within(row).queryByText("Not verified yet")).toBeNull();
+    // The failure was first seen on the verification's "before" version: v2, consistent with its receipt.
+    expect(within(row).getByText("Agent v2")).toBeInTheDocument();
+  });
+
+  it("offers the versions from listAgentVersions in the picker", async () => {
+    await lockFixture();
+    wrap(<LockedList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verify on version…" }));
+    const select = await screen.findByLabelText("Agent version");
+    await waitFor(() => expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Clinic booking line · v3", "Clinic booking line · v2"]));
+  });
 });
 
 describe("version comparison", () => {

@@ -59,6 +59,17 @@ test.describe("agents", () => {
   });
 });
 
+test.describe("gauntlets nav", () => {
+  test("lists gauntlets from the API", async ({ page }) => {
+    await page.goto("/gauntlets");
+    await expect(page.getByRole("list", { name: "Gauntlets" }).getByRole("link", { name: "Booking basics" })).toBeVisible();
+    await page.getByRole("link", { name: "Start a run" }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/runs/new\\?gauntlet=${GAUNTLET_ID}$`));
+    await page.getByLabel("Repeat count").selectOption("3");
+    await expect(page.getByText("Calls", { exact: true }).locator("xpath=following-sibling::dd")).toHaveText("15", { timeout: 10_000 });
+  });
+});
+
 test.describe("gauntlet editor", () => {
   test("edits, adds and deletes scenarios; dirty guard blocks leaving", async ({ page }) => {
     await page.goto(`/gauntlets/${GAUNTLET_ID}`);
@@ -94,6 +105,14 @@ test.describe("gauntlet editor", () => {
     // Saved: leaving is no longer guarded.
     await page.getByRole("link", { name: "Hecklers" }).first().click();
     await expect(page).toHaveURL(/\/hecklers$/);
+  });
+
+  test("Regenerate shows a loader, then the regenerated scenario", async ({ page }) => {
+    await page.goto(`/gauntlets/${GAUNTLET_ID}`);
+    await page.getByRole("button", { name: "Regenerate scenario 1" }).click();
+    await expect(page.getByText("Writing a fresh version of this scenario…")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\(regenerated\)/ })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("dirty-status")).toHaveText("No changes");
   });
 
   test("Start a run links to the run page for this gauntlet", async ({ page }) => {

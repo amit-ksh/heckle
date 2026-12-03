@@ -3,15 +3,14 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useQueries } from "@tanstack/react-query";
 import { Badge, Button, Frame, LiveStatus, RunTable, StatTile, Tabs, type CallState, type RunRow } from "@heckle/ui";
 import { CallDetail } from "@/components/calls/call-detail";
 import { QueryState } from "@/components/shell/query-state";
-import { api, unwrap, type Schemas } from "@/lib/api/client";
+import { type Schemas } from "@/lib/api/client";
 import { useRunEvents } from "@/lib/api/events";
-import { qk, useCancelRun, useCreateReportCard, useGetGauntlet, useGetRun } from "@/lib/api/hooks";
+import { useCancelRun, useCreateReportCard, useGetGauntlet, useGetRun } from "@/lib/api/hooks";
 import { callState, claimsLabel, formatDuration, runState } from "@/lib/api/map";
-import { contradictedCount, formatMs, isFinished, median, money, passRate, startedTime } from "./format";
+import { formatMs, isFinished, money, startedTime } from "./format";
 import { useMediaQuery } from "./use-media-query";
 
 type S = Schemas;
@@ -35,18 +34,13 @@ function RunBody({ run }: { run: S["Run"] }) {
   const calls = run.calls;
   const total = calls.length;
   const finished = calls.filter(isFinished).length;
-  const { rate, passed, judged } = passRate(calls);
-  const contradicted = contradictedCount(calls);
-
-  // Agent latency p50 is per call, so read it from each finished call's metrics.
-  const callQueries = useQueries({
-    queries: calls
-      .filter((c) => c.status === "done")
-      .map((c) => ({ queryKey: qk.call(c.id), queryFn: () => unwrap(api.GET("/calls/{id}", { params: { path: { id: c.id } } })) })),
-  });
-  const latencies = callQueries.flatMap((r) => (r.data?.metrics.latency_p50_ms != null ? [r.data.metrics.latency_p50_ms] : []));
-  const p50 = median(latencies);
-  const longest = Math.max(0, ...callQueries.map((r) => r.data?.metrics.longest_silence_ms ?? 0));
+  // Run aggregates come from the API, never derived from the calls on screen.
+  const rate = run.pass_rate != null ? Math.round(run.pass_rate * 100) : null;
+  const passed = run.verdict_counts.pass ?? 0;
+  const judged = passed + (run.verdict_counts.fail ?? 0);
+  const contradicted = run.contradicted_count;
+  const p50 = run.latency_p50_ms;
+  const p95 = run.latency_p95_ms;
 
   const state: CallState = runState(run.status);
   const statusText =
@@ -148,7 +142,14 @@ function RunBody({ run }: { run: S["Run"] }) {
           delta={contradicted ? `${failedCount} failing ${failedCount === 1 ? "call" : "calls"}` : "None so far"}
           deltaTone={contradicted ? "fail" : undefined}
         />
-        <StatTile label="Fixes verified" index="003" value="—" tone="lime" delta="Lock a failure, fix it, then verify" />
+        <StatTile
+          label="Fixes verified"
+          index="003"
+          value={run.fixes_verified_count}
+          countUp
+          tone="lime"
+          delta={run.fixes_verified_count ? "Locked failures now passing" : "Lock a failure, fix it, then verify"}
+        />
         <StatTile
           label="Agent latency p50"
           index="004"
@@ -156,7 +157,7 @@ function RunBody({ run }: { run: S["Run"] }) {
           unit={p50 != null ? "s" : undefined}
           decimals={1}
           countUp
-          delta={longest ? `${formatMs(longest)} longest dead air` : "No timing data yet"}
+          delta={p95 != null ? `${formatMs(p95)} at p95` : "No timing data yet"}
         />
       </div>
 

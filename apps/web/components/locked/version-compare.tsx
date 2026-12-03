@@ -37,7 +37,7 @@ export function delta(from: Cell, to: Cell): "Fixed" | "Regressed" | "No change"
  */
 export function VersionCompare({ agent }: { agent: S["Agent"] }) {
   const { options } = useVersionOptions();
-  const versions = options.filter((o) => o.agentName === agent.name);
+  const versions = options.filter((o) => o.agentId === agent.id);
   const runs = useListRuns();
   const [fromChoice, setFrom] = useState("");
   const [toChoice, setTo] = useState("");

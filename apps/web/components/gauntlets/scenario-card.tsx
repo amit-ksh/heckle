@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect } from "react";
 import { Badge, Button, Eyebrow, Field, HecklerCard, Severity } from "@heckle/ui";
-import type { Schemas } from "@/lib/api/client";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { useGetScenarioRegeneration, useRegenerateScenario } from "@/lib/api/hooks";
 import { SelectField, TextAreaField, lines } from "../agents/controls";
 import "../agents/agents.css";
 
@@ -53,12 +55,27 @@ interface Props {
   onChange: (next: Scenario) => void;
   onToggleEdit: () => void;
   onDelete: () => void;
+  /** Regenerating replaces the saved scenario, so it is offered only for saved, unedited scenarios. */
+  canRegenerate?: boolean;
+  onRegenerated?: (next: Scenario) => void;
 }
 
-export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete }: Props) {
+export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete, canRegenerate = false, onRegenerated }: Props) {
   const heckler = hecklers.find((h) => h.id === s.heckler_id);
   const set = <K extends keyof Scenario>(k: K, v: Scenario[K]) => onChange({ ...s, [k]: v });
   const n = String(index + 1).padStart(3, "0");
+
+  // Regenerate: start the job, then poll it until the new scenario is ready.
+  const start = useRegenerateScenario(s.id);
+  const jobId = start.data?.job_id;
+  const job = useGetScenarioRegeneration(s.id, jobId);
+  const status = job.data?.status ?? start.data?.status;
+  const running = start.isPending || (!!jobId && status === "queued" && !job.isError);
+  const failed = start.isError || job.isError || status === "failed";
+  const ready = status === "ready" ? job.data?.scenario : null;
+  useEffect(() => {
+    if (ready) onRegenerated?.(ready);
+  }, [ready, onRegenerated]);
 
   return (
     <li className={`scn${dirty ? " is-dirty" : ""}`} data-testid="scenario-card" aria-label={`Scenario ${index + 1}: ${s.title || "Untitled"}`}>
@@ -73,14 +90,34 @@ export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, err
             <Button variant="secondary" size="s" icon={editing ? "check" : "list"} onClick={onToggleEdit} aria-label={`${editing ? "Done editing" : "Edit"} scenario ${index + 1}`}>
               {editing ? "Done" : "Edit"}
             </Button>
-            <Button variant="ghost" size="s" icon="bolt" disabled title="Regenerating a single scenario needs a backend endpoint that doesn't exist yet" aria-label={`Regenerate scenario ${index + 1} (not available yet)`}>
-              Regenerate
+            <Button
+              variant="ghost"
+              size="s"
+              icon="bolt"
+              loading={running}
+              disabled={!canRegenerate || running}
+              title={canRegenerate ? undefined : "Save your changes to this scenario first"}
+              aria-label={`Regenerate scenario ${index + 1}`}
+              onClick={() => start.mutate()}
+            >
+              {running ? "Regenerating…" : "Regenerate"}
             </Button>
             <Button variant="danger" size="s" icon="cross" onClick={onDelete} aria-label={`Delete scenario ${index + 1}`}>
               Delete
             </Button>
           </div>
         </div>
+
+        {running ? (
+          <p className="live-note" role="status">
+            Writing a fresh version of this scenario…
+          </p>
+        ) : null}
+        {failed ? (
+          <p className="hk-field__error" role="alert">
+            {start.error instanceof ApiError ? start.error.message : "Couldn't regenerate this scenario. Try again."}
+          </p>
+        ) : null}
 
         {editing ? (
           <div className="stack">

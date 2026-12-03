@@ -121,7 +121,6 @@ test.describe("app shell", () => {
 
   test("placeholder routes show a header and an empty state", async ({ page }) => {
     for (const [path, title] of [
-      ["/gauntlets", "Gauntlets"],
       ["/locked", "Locked tests"],
       ["/reports", "Report cards"],
       ["/settings", "Settings"],
@@ -200,7 +199,7 @@ for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as 
     await expect(page.getByText("Clinic booking line").first()).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/shell-runs-${name}.png`, fullPage: true });
 
-    await page.goto("/gauntlets");
+    await page.goto("/reports");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/shell-empty-${name}.png`, fullPage: true });
 

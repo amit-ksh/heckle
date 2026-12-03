@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Field, Icon } from "@heckle/ui";
 import { api, ApiError, unwrap, type Schemas } from "@/lib/api/client";
-import { useCreateScenario, useDeleteScenario, useGetGauntlet, useListHecklers, useUpdateGauntlet } from "@/lib/api/hooks";
+import { qk, useCreateScenario, useDeleteScenario, useGetGauntlet, useListHecklers, useUpdateGauntlet } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -58,6 +59,8 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
   const [saved, setSaved] = useState(false);
   const [version, setVersion] = useState(0); // remounts cards after a discard so uncontrolled text resets
   const [seq, setSeq] = useState(0);
+  /** Bumped per scenario when it is regenerated, so its card remounts with the new text. */
+  const [regen, setRegen] = useState<Record<string, number>>({});
 
   const changed = useMemo(() => changedScenarios(base, draft), [base, draft]);
   const dirty = draft.name !== base.name || draft.removed.length > 0 || changed.size > 0;
@@ -99,6 +102,19 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
     setDraft((d) => ({ ...d, scenarios: [...d.scenarios, s] }));
     setEditing((e) => new Set(e).add(sid));
   }
+
+  const qc = useQueryClient();
+  const regenerated = useCallback((next: Scenario) => {
+    void qc.invalidateQueries({ queryKey: qk.gauntlets });
+    setBase((b) => ({ ...b, scenarios: b.scenarios.map((s) => (s.id === next.id ? next : s)) }));
+    setDraft((d) => ({ ...d, scenarios: d.scenarios.map((s) => (s.id === next.id ? next : s)) }));
+    setRegen((r) => ({ ...r, [next.id]: (r[next.id] ?? 0) + 1 }));
+    setEditing((e) => {
+      const n = new Set(e);
+      n.delete(next.id);
+      return n;
+    });
+  }, [qc]);
 
   function remove(s: Scenario) {
     setDraft((d) => ({ ...d, scenarios: d.scenarios.filter((x) => x.id !== s.id), removed: isNew(s) ? d.removed : [...d.removed, s.id] }));
@@ -238,7 +254,7 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
         <ul className="scenarios" aria-label="Scenarios">
           {draft.scenarios.map((s, i) => (
             <ScenarioCard
-              key={`${s.id}-${version}`}
+              key={`${s.id}-${version}-${regen[s.id] ?? 0}`}
               scenario={s}
               index={i}
               hecklers={hk}
@@ -248,6 +264,8 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
               onChange={update}
               onToggleEdit={() => toggleEdit(s.id)}
               onDelete={() => setConfirmDelete(s)}
+              canRegenerate={!isNew(s) && !changed.has(s.id) && !saving}
+              onRegenerated={regenerated}
             />
           ))}
         </ul>

@@ -54,6 +54,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
   const estimateReq = useCreateRun();
   const [picked, setPicked] = useState<Set<string>>(() => new Set(gauntlet.scenarios.map((s) => s.id)));
   const [budget, setBudget] = useState("5.00");
+  const [repeat, setRepeat] = useState(1);
 
   const version = agent.data?.latest_version ?? null;
   const budgetCents = Math.round(Number(budget) * 100);
@@ -66,11 +67,12 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
             agent_version_id: version.id,
             gauntlet_id: gauntlet.id,
             scenario_ids: gauntlet.scenarios.length === picked.size ? null : [...picked],
+            repeat,
             budget_cents: budgetCents,
             max_call_duration_ms: maxMs,
           }
         : null,
-    [version, gauntlet, picked, budgetCents, maxMs],
+    [version, gauntlet, picked, budgetCents, maxMs, repeat],
   );
 
   // Ask for the estimate whenever the inputs change (debounced). confirm:false never starts a run.
@@ -120,7 +122,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
                   <option value="">{agent.isPending ? "Loading…" : "No version available"}</option>
                 )}
               </select>
-              <span className="hk-field__hint">The latest version is used. Older versions can&apos;t be listed yet.</span>
+              <span className="hk-field__hint">The latest version is used.</span>
             </div>
 
             <fieldset className="nr__scenarios">
@@ -137,7 +139,19 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
             </fieldset>
 
             <div className="nr__row">
-              <Field label="Repeat count" type="number" value={1} min={1} max={1} disabled readOnly hint="One pass per scenario for now." />
+              <div className="hk-field">
+                <label className="hk-field__label" htmlFor="nr-repeat">
+                  Repeat count
+                </label>
+                <select id="nr-repeat" className="hk-input" value={repeat} onChange={(e) => setRepeat(Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+                <span className="hk-field__hint">Calls per scenario. More passes show how consistent the agent is.</span>
+              </div>
               <Field
                 label="Budget (USD)"
                 inputMode="decimal"
