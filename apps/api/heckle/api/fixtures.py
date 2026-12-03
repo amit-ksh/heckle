@@ -23,6 +23,7 @@ AGENT_ID = fixture_id("agt", 1)
 VERSION_ID = fixture_id("av", 3)
 GAUNTLET_ID = fixture_id("gnt", 1)
 RUN_ID = fixture_id("run", 128)
+VERIFICATION_RUN_ID = fixture_id("run", 129)
 LOCK_ID = fixture_id("lkt", 14)
 FINDING_ID = fixture_id("fnd", 1)
 VERIFY_ID = fixture_id("ver", 1)
@@ -46,6 +47,9 @@ AGENT = s.Agent(
     prompt=None,
     authorisation=None,
     latest_version=VERSION,
+    last_run=s.LastRun(
+        id=VERIFICATION_RUN_ID, status="done", pass_rate=1, started_at=STAMP + timedelta(minutes=5)
+    ),
     created_at=STAMP,
     updated_at=STAMP,
 )
@@ -238,7 +242,15 @@ CALLS = {
         ]
         if index == 0
         else [],
-        metrics=s.CallMetrics(latency_p50_ms=1800, longest_silence_ms=4800)
+        metrics=s.CallMetrics(
+            latency_p50_ms=2500,
+            latency_p95_ms=3000,
+            agent_latency_p50_ms=2500,
+            agent_latency_p95_ms=3000,
+            heckler_latency_p50_ms=1000,
+            heckler_latency_p95_ms=1000,
+            longest_silence_ms=3000,
+        )
         if index == 0
         else s.CallMetrics(),
         claims=CLAIMS if index == 0 else [],
@@ -313,6 +325,15 @@ for _index, _exchanges in (
                 receipt=receipt(_key, _caller, _turn),
             )
         )
+    _call.metrics = s.CallMetrics(
+        latency_p50_ms=1000,
+        latency_p95_ms=1000,
+        agent_latency_p50_ms=1000,
+        agent_latency_p95_ms=1000,
+        heckler_latency_p50_ms=4000,
+        heckler_latency_p95_ms=4000,
+        longest_silence_ms=1000,
+    )
     _call.verdicts.append(
         s.Verdict(
             id=fixture_id("vdt", _index + 1),
@@ -335,6 +356,12 @@ RUN = s.Run(
     agent_version_id=VERSION_ID,
     agent_version_label="v3",
     agent_name=AGENT.name,
+    agent_id=AGENT_ID,
+    pass_rate=2 / 3,
+    contradicted_count=1,
+    verdict_counts={VerdictOutcome.PASS: 2, VerdictOutcome.FAIL: 1, VerdictOutcome.INCONCLUSIVE: 0},
+    latency_p50_ms=1000,
+    latency_p95_ms=3000,
     gauntlet_id=GAUNTLET_ID,
     scenario_id=None,
     budget_cents=500,
@@ -347,6 +374,7 @@ RUN = s.Run(
 )
 FINDING = s.Finding(
     id=FINDING_ID,
+    run_id=RUN_ID,
     call_id=CALL_SUMMARIES[0].id,
     scenario_id=SCENARIOS[0].id,
     heckler_name="The Mind-Changer",
@@ -392,16 +420,23 @@ VERIFICATION = s.Verification(
     ),
     after=s.VerificationSide(
         call_id=fixture_id("call", 129),
-        run_id=RUN_ID,
-        run_number=128,
+        run_id=VERIFICATION_RUN_ID,
+        run_number=129,
         agent_version_label="v3",
         receipt=receipt(6, _FIXED_TURN),
     ),
-    created_at=STAMP,
+    created_at=STAMP + timedelta(minutes=5),
 )
+LOCKED_TEST.latest_verification = VERIFICATION
 
-_before = CALLS[CALL_SUMMARIES[0].id].model_copy(
-    update={"id": VERIFICATION.before.call_id, "run_id": VERIFICATION.before.run_id},
+_original_failure = CALLS[CALL_SUMMARIES[0].id]
+_before = _original_failure.model_copy(
+    update={
+        "id": VERIFICATION.before.call_id,
+        "run_id": VERIFICATION.before.run_id,
+        "started_at": STAMP - timedelta(days=1),
+        "ended_at": STAMP - timedelta(days=1) + timedelta(milliseconds=194_000),
+    },
 )
 assert VERIFICATION.after is not None
 _after = _before.model_copy(
@@ -410,6 +445,10 @@ _after = _before.model_copy(
         "run_id": VERIFICATION.after.run_id,
         "verdict": VerdictOutcome.PASS,
         "summary": "The agent confirmed the corrected time.",
+        "started_at": STAMP + timedelta(minutes=5),
+        "ended_at": STAMP + timedelta(minutes=7),
+        "duration_ms": 120_000,
+        "metrics": s.CallMetrics(),
         "turns": [_FIXED_TURN],
         "claims": [],
         "claim_counts": s.ClaimCounts(),
@@ -444,7 +483,7 @@ REPORT = s.ReportCard(
     pass_rate=2 / 3,
     findings_by_severity={Severity.HIGH: 1},
     claims=s.ClaimCounts(consistent=8, contradicted=1, unverified=1),
-    fixes_verified=1,
+    fixes_verified=RUN.fixes_verified_count,
     receipts=[RECEIPTS[0]],
     created_at=STAMP,
 )

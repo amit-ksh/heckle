@@ -124,6 +124,22 @@ async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
         }
 
 
+async def run_analysis_worker(client, sessions):
+    app = client._transport.app
+    worker = Worker(
+        **worker_options(
+            app.state.settings, sessions, queue_name=f"{app.state.queue_name}:analysis"
+        ),
+        burst=True,
+        poll_delay=0.01,
+        handle_signals=sys.platform == "win32",
+    )
+    try:
+        await worker.async_run()
+    finally:
+        await worker.close()
+
+
 async def test_run_estimate_confirmation_admission_and_pagination(api, sessions):
     client, headers, _, _ = api
     auth = headers()
@@ -152,22 +168,7 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
     gauntlet = await client.post(f"/agents/{agent_id}/gauntlets:generate", headers=auth, json={})
     assert gauntlet.status_code == 201, gauntlet.text
 
-    async def build_gauntlet():
-        app = client._transport.app
-        worker = Worker(
-            **worker_options(
-                app.state.settings, sessions, queue_name=f"{app.state.queue_name}:analysis"
-            ),
-            burst=True,
-            poll_delay=0.01,
-            handle_signals=sys.platform == "win32",
-        )
-        try:
-            await worker.async_run()
-        finally:
-            await worker.close()
-
-    await build_gauntlet()
+    await run_analysis_worker(client, sessions)
     gauntlet_id = gauntlet.json()["id"]
     generated = await client.get(f"/gauntlets/{gauntlet_id}", headers=auth)
     assert len(generated.json()["scenarios"]) == 5

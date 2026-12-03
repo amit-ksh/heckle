@@ -2,7 +2,9 @@
 
 from typing import cast
 
+from arq.jobs import Job, JobResult
 from fastapi import APIRouter, Request, Response
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,10 +13,11 @@ from heckle.api.auth import Context
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
+from heckle.core.ids import new_id
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
 from heckle.domain.seed import STARTER_HECKLER_IDS, seed_starter_hecklers
-from heckle.workers.queue import enqueue
+from heckle.workers.queue import enqueue, job_key
 
 hecklers = APIRouter(tags=["hecklers"], responses=errors(401, 404, 422, 503))
 gauntlets = APIRouter(tags=["gauntlets"], responses=errors(401, 404, 409, 422, 503))
@@ -154,6 +157,36 @@ async def generate_gauntlet(
     return await gauntlet_view(session, gauntlet)
 
 
+@gauntlets.get("/gauntlets", operation_id="listGauntlets")
+async def list_gauntlets(
+    session: Session,
+    ctx: Context,
+    agent_id: s.Id | None = None,
+    cursor: Cursor = None,
+    limit: Limit = 20,
+) -> s.Page[s.Gauntlet]:
+    connection_check = (
+        select(m.Scenario.id)
+        .join(m.Call, m.Call.scenario_id == m.Scenario.id)
+        .where(
+            m.Scenario.workspace_id == ctx.workspace_id,
+            m.Scenario.gauntlet_id == m.Gauntlet.id,
+            m.Call.workspace_id == ctx.workspace_id,
+            m.Call.scenario_snapshot["connection_check"].as_boolean().is_(True),
+        )
+        .exists()
+    )
+    filters = [~connection_check]
+    if agent_id is not None:
+        await require(AgentRepository(session, ctx.workspace_id), agent_id)
+        filters.append(m.Gauntlet.agent_id == agent_id)
+    repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet)
+    rows, next_cursor = paginate(await repo.page(cursor, limit + 1, *filters), limit)
+    return s.Page[s.Gauntlet](
+        items=[await gauntlet_view(session, row) for row in rows], next_cursor=next_cursor
+    )
+
+
 @gauntlets.get("/gauntlets/{id}", operation_id="getGauntlet")
 async def get_gauntlet(id: s.Id, session: Session, ctx: Context) -> s.Gauntlet:
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet)
@@ -223,3 +256,46 @@ async def delete_scenario(id: s.Id, session: Session, ctx: Context) -> Response:
     except IntegrityError as exc:
         raise ApiError(409, "conflict", "This scenario is referenced by a run") from exc
     return Response(status_code=204)
+
+
+@gauntlets.post("/scenarios/{id}/regenerate", operation_id="regenerateScenario", status_code=202)
+async def regenerate_scenario(
+    id: s.Id, request: Request, session: Session, ctx: Context
+) -> s.ScenarioRegeneration:
+    scenario = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), id)
+    job_id = new_id("job")
+    await enqueue(
+        request.app.state.redis,
+        "regenerate",
+        ctx.workspace_id,
+        id,
+        scenario.updated_at,
+        queue=request.app.state.queue_name,
+        attempt=job_id,
+    )
+    return s.ScenarioRegeneration(job_id=job_id, status="queued")
+
+
+@gauntlets.get(
+    "/scenarios/{id}/regenerate/{job_id}",
+    operation_id="getScenarioRegeneration",
+    description="Get the state of a regeneration job and its updated scenario when ready.",
+)
+async def get_scenario_regeneration(
+    id: s.Id, job_id: s.Id, request: Request, ctx: Context
+) -> s.ScenarioRegeneration:
+    job = Job(
+        job_key("regenerate", ctx.workspace_id, id, job_id),
+        request.app.state.redis,
+        _queue_name=f"{request.app.state.queue_name}:analysis",
+    )
+    info = await job.info()
+    if info is None:
+        raise missing("Scenario regeneration")
+    if isinstance(info, JobResult):
+        if info.success and info.result is not None:
+            return s.ScenarioRegeneration(
+                job_id=job_id, status="ready", scenario=s.Scenario.model_validate(info.result)
+            )
+        return s.ScenarioRegeneration(job_id=job_id, status="failed")
+    return s.ScenarioRegeneration(job_id=job_id, status="queued")

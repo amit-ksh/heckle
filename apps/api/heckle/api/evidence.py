@@ -2,20 +2,23 @@
 
 import secrets
 from collections import Counter
-from typing import cast
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context
-from heckle.api.call_data import call_view
+from heckle.api.call_data import call_view, call_views, signed_audio
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.api.gauntlets import get_heckler, scenario_view
-from heckle.api.runs import admit, estimate_run, queue_run, run_summary, run_view
+from heckle.api.runs import admit, estimate_run, queue_run, run_view
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import (
@@ -25,17 +28,37 @@ from heckle.domain.repo import (
     WorkspaceScopedRepository,
 )
 from heckle.gateway.relay import MAX_CALL_SECONDS
+from heckle.workers.queue import enqueue
 
 calls = APIRouter(tags=["calls"], responses=errors(401, 404, 422, 503))
 findings = APIRouter(tags=["findings"], responses=errors(401, 404, 409, 422, 503))
 verification = APIRouter(tags=["verification"], responses=errors(401, 403, 404, 409, 422, 429, 503))
+workspace_stats = APIRouter(tags=["workspace"], responses=errors(401, 422, 503))
 reports = APIRouter(tags=["reportCards"], responses=errors(404, 422))
 
 
 @calls.get("/calls/{id}", operation_id="getCall")
 async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Call:
     row = await require(CallRepository(session, ctx.workspace_id), id)
-    return await call_view(session, row, request.app.state.settings)
+    settings = cast(Settings, request.app.state.settings)
+    call = await call_view(session, row, settings)
+    call.audio = signed_audio(settings, row.recording_key)
+    if row.recording_key is None and settings.telephony_mode == "twilio" and settings.r2_endpoint:
+        callbacks = await WorkspaceScopedRepository(session, ctx.workspace_id, m.CallEvent).page(
+            None, 1, m.CallEvent.call_id == id, m.CallEvent.type == "twilio.recording.completed"
+        )
+        if callbacks and (sid := callbacks[0].payload.get("recording_sid")):
+            # Old callbacks recorded the provider SID before the audio worker existed.
+            with suppress(ApiError):
+                await enqueue(
+                    request.app.state.redis,
+                    "store_recording",
+                    ctx.workspace_id,
+                    id,
+                    sid,
+                    queue=request.app.state.queue_name,
+                )
+    return call
 
 
 async def finding_view(
@@ -59,6 +82,7 @@ async def finding_view(
     ]
     return s.Finding(
         id=finding.id,
+        run_id=row.run_id,
         call_id=row.id,
         scenario_id=row.scenario_id,
         heckler_name=call.heckler_name,
@@ -169,8 +193,11 @@ async def verification_view(session: AsyncSession, row: m.Verification) -> s.Ver
     before = await require(calls_repo, row.before_call_id)
     after = await require(calls_repo, row.after_call_id)
     runs_repo = RunRepository(session, row.workspace_id)
-    before_run = await run_summary(session, await require(runs_repo, before.run_id))
-    after_run = await run_summary(session, await require(runs_repo, after.run_id))
+    before_run = await require(runs_repo, before.run_id)
+    after_run = await require(runs_repo, after.run_id)
+    versions = WorkspaceScopedRepository(session, row.workspace_id, m.AgentVersion)
+    before_version = await require(versions, before_run.agent_version_id)
+    after_version = await require(versions, after_run.agent_version_id)
     after_call = await call_view(session, after)
     after_receipt = next(
         (
@@ -203,19 +230,74 @@ async def verification_view(session: AsyncSession, row: m.Verification) -> s.Ver
         before=s.VerificationSide(
             call_id=before.id,
             run_id=before.run_id,
-            run_number=before_run.number,
-            agent_version_label=before_run.agent_version_label,
+            run_number=None,
+            agent_version_label=before_version.label,
             receipt=locked_view(locked).failing_moment,
         ),
         after=s.VerificationSide(
             call_id=after.id,
             run_id=after.run_id,
-            run_number=after_run.number,
-            agent_version_label=after_run.agent_version_label,
+            run_number=None,
+            agent_version_label=after_version.label,
             receipt=after_receipt,
         ),
         created_at=row.created_at,
     )
+
+
+@verification.get("/locked-tests", operation_id="listLockedTests")
+async def list_locked_tests(
+    session: Session,
+    ctx: Context,
+    agent_id: s.Id | None = None,
+    cursor: Cursor = None,
+    limit: Limit = 20,
+) -> s.Page[s.LockedTest]:
+    workspace_id = ctx.workspace_id
+    repo = WorkspaceScopedRepository(session, workspace_id, m.LockedTest)
+    filters = []
+    if agent_id is not None:
+        await require(AgentRepository(session, workspace_id), agent_id)
+        source_findings = (
+            select(m.Finding.id)
+            .join(m.Call, m.Call.id == m.Finding.call_id)
+            .join(m.Run, m.Run.id == m.Call.run_id)
+            .join(m.AgentVersion, m.AgentVersion.id == m.Run.agent_version_id)
+            .where(
+                m.Finding.workspace_id == workspace_id,
+                m.Call.workspace_id == workspace_id,
+                m.Run.workspace_id == workspace_id,
+                m.AgentVersion.workspace_id == workspace_id,
+                m.AgentVersion.agent_id == agent_id,
+            )
+        )
+        filters.append(m.LockedTest.source_finding_id.in_(source_findings))
+    rows, next_cursor = paginate(await repo.page(cursor, limit + 1, *filters), limit)
+    rank = func.row_number().over(
+        partition_by=m.Verification.locked_test_id,
+        order_by=(m.Verification.created_at.desc(), m.Verification.id.desc()),
+    )
+    ranked = (
+        select(m.Verification.id, rank.label("rank"))
+        .where(
+            m.Verification.workspace_id == workspace_id,
+            m.Verification.locked_test_id.in_([row.id for row in rows]),
+        )
+        .subquery()
+    )
+    latest = await session.scalars(
+        select(m.Verification)
+        .join(ranked, ranked.c.id == m.Verification.id)
+        .where(m.Verification.workspace_id == workspace_id, ranked.c.rank == 1)
+    )
+    by_test = {row.locked_test_id: row for row in latest}
+    items = []
+    for row in rows:
+        item = locked_view(row)
+        if verification_row := by_test.get(row.id):
+            item.latest_verification = await verification_view(session, verification_row)
+        items.append(item)
+    return s.Page[s.LockedTest](items=items, next_cursor=next_cursor)
 
 
 @verification.post("/locked-tests/{id}/verify", operation_id="verifyLockedTest", status_code=202)
@@ -289,17 +371,6 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
     findings = await WorkspaceScopedRepository(session, workspace_id, m.Finding).list(
         m.Finding.call_id.in_(call_ids)
     )
-    fixes = await WorkspaceScopedRepository(session, workspace_id, m.Verification).list(
-        m.Verification.after_call_id.in_(call_ids),
-        m.Verification.outcome == m.VerificationResult.FIX_VERIFIED,
-    )
-    scored = [
-        call
-        for call in run.calls
-        if call.status == m.CallStatus.DONE
-        and call.verdict in (m.VerdictOutcome.PASS, m.VerdictOutcome.FAIL)
-    ]
-    pass_count = sum(call.verdict == m.VerdictOutcome.PASS for call in scored)
     visible = row.visibility == "public"
     receipts = [
         receipt
@@ -314,14 +385,14 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
         share_url=f"/r/{row.share_token}" if visible else None,
         agent_name=run.agent_name,
         agent_version_label=run.agent_version_label,
-        pass_rate=pass_count / len(scored) if scored else None,
+        pass_rate=run.pass_rate,
         findings_by_severity=dict(Counter(finding.severity for finding in findings)),
         claims=s.ClaimCounts(
             consistent=sum(call.claim_counts.consistent for call in run.calls),
             contradicted=sum(call.claim_counts.contradicted for call in run.calls),
             unverified=sum(call.claim_counts.unverified for call in run.calls),
         ),
-        fixes_verified=len(fixes),
+        fixes_verified=run.fixes_verified_count,
         receipts=receipts,
         created_at=row.created_at,
     )
@@ -366,3 +437,49 @@ async def get_public_report_card(token: str, session: Session) -> s.ReportCard:
     if not rows:
         raise missing("Report card")
     return await report_view(session, rows[0])
+
+
+@workspace_stats.get("/workspace/stats", operation_id="getWorkspaceStats")
+async def get_workspace_stats(
+    session: Session,
+    ctx: Context,
+    window: Annotated[Literal["7d"], Query(alias="range")] = "7d",
+) -> s.WorkspaceStats:
+    now = datetime.now(UTC)
+    start = now - timedelta(days=int(window[:-1]))
+    workspace_id = ctx.workspace_id
+    runs = await session.scalar(
+        select(func.count())
+        .select_from(m.Run)
+        .where(m.Run.workspace_id == workspace_id, m.Run.created_at.between(start, now))
+    )
+    call_filters = (m.Call.workspace_id == workspace_id, m.Call.created_at.between(start, now))
+    calls = await session.scalar(select(func.count()).select_from(m.Call).where(*call_filters))
+    has_contradiction = (
+        select(m.Claim.id)
+        .where(
+            m.Claim.workspace_id == workspace_id,
+            m.Claim.call_id == m.Call.id,
+            m.Claim.outcome == m.ClaimOutcome.CONTRADICTED,
+        )
+        .exists()
+    )
+    candidates = await CallRepository(session, workspace_id).list(*call_filters, has_contradiction)
+    fixes = await session.scalar(
+        select(func.count())
+        .select_from(m.Verification)
+        .join(m.Call, m.Call.id == m.Verification.after_call_id)
+        .where(
+            m.Verification.workspace_id == workspace_id,
+            m.Verification.outcome == m.VerificationResult.FIX_VERIFIED,
+            m.Call.workspace_id == workspace_id,
+            func.coalesce(m.Call.ended_at, m.Verification.created_at).between(start, now),
+        )
+    )
+    evidence = await call_views(session, workspace_id, candidates)
+    return s.WorkspaceStats(
+        fixes_verified=fixes or 0,
+        runs=runs or 0,
+        calls=calls or 0,
+        contradicted=sum(call.claim_counts.contradicted for call in evidence),
+    )

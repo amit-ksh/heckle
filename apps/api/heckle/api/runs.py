@@ -1,8 +1,10 @@
 """Run estimates, admission, persistence, and the v0 event stream."""
 
+from collections import Counter, defaultdict
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
+from statistics import median
 from typing import cast
 
 from arq.connections import ArqRedis
@@ -14,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context, RequestContext
-from heckle.api.call_data import call_view
+from heckle.api.call_data import call_views
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
@@ -29,6 +31,8 @@ from heckle.domain.repo import (
     WorkspaceScopedRepository,
 )
 from heckle.gateway.relay import MAX_CALL_SECONDS
+from heckle.judge.analysis import response_latencies
+from heckle.judge.metrics import percentile
 from heckle.workers.queue import enqueue
 from heckle.workers.status import ACTIVE, TERMINAL, publish, run_channel
 
@@ -232,34 +236,103 @@ async def queue_run(
     return run
 
 
-async def run_summary(session: AsyncSession, run: m.Run) -> s.RunSummary:
-    version = await require(
-        WorkspaceScopedRepository(session, run.workspace_id, m.AgentVersion),
-        run.agent_version_id,
+def verdict_counts(calls: list[s.Call]) -> dict[m.VerdictOutcome, int]:
+    counts = Counter(
+        call.verdict
+        for call in calls
+        if call.status == m.CallStatus.DONE and call.verdict is not None
     )
-    agent = await require(AgentRepository(session, run.workspace_id), version.agent_id)
-    return s.RunSummary(
-        id=run.id,
-        number=None,
-        status=cast(s.RunStatus, run.status),
-        agent_version_id=version.id,
-        agent_version_label=version.label,
-        agent_name=agent.name,
-        gauntlet_id=run.gauntlet_id,
-        scenario_id=run.scenario_id,
-        budget_cents=round(run.budget * 100),
-        estimated_cost_cents=round(run.estimated_cost * 100),
-        actual_cost_cents=round(run.actual_cost * 100),
-        max_call_duration_ms=run.max_call_seconds * 1000,
-        judge_version=run.judge_version,
-        created_at=run.created_at,
+    return {outcome: counts[outcome] for outcome in m.VerdictOutcome}
+
+
+def pass_rate(counts: dict[m.VerdictOutcome, int]) -> float | None:
+    passed = counts[m.VerdictOutcome.PASS]
+    scored = passed + counts[m.VerdictOutcome.FAIL]
+    return passed / scored if scored else None
+
+
+async def calls_by_run(
+    session: AsyncSession, workspace_id: str, run_ids: list[str]
+) -> dict[str, list[s.Call]]:
+    if not run_ids:
+        return {}
+    calls = await CallRepository(session, workspace_id).list(m.Call.run_id.in_(run_ids))
+    grouped: dict[str, list[s.Call]] = defaultdict(list)
+    for call in await call_views(session, workspace_id, calls):
+        grouped[call.run_id].append(call)
+    return grouped
+
+
+async def run_views(session: AsyncSession, workspace_id: str, runs: list[m.Run]) -> list[s.Run]:
+    if not runs:
+        return []
+    run_ids = [run.id for run in runs]
+    versions = {
+        version.id: version
+        for version in await WorkspaceScopedRepository(session, workspace_id, m.AgentVersion).list(
+            m.AgentVersion.id.in_({run.agent_version_id for run in runs})
+        )
+    }
+    agents = {
+        agent.id: agent
+        for agent in await AgentRepository(session, workspace_id).list(
+            m.Agent.id.in_({version.agent_id for version in versions.values()})
+        )
+    }
+    grouped = await calls_by_run(session, workspace_id, run_ids)
+    fixes = dict(
+        (
+            await session.execute(
+                select(m.Call.run_id, func.count(m.Verification.id))
+                .join(m.Verification, m.Verification.after_call_id == m.Call.id)
+                .where(
+                    m.Call.workspace_id == workspace_id,
+                    m.Call.run_id.in_(run_ids),
+                    m.Verification.workspace_id == workspace_id,
+                    m.Verification.outcome == m.VerificationResult.FIX_VERIFIED,
+                )
+                .group_by(m.Call.run_id)
+            )
+        ).all()
     )
+    items = []
+    for run in runs:
+        version = versions[run.agent_version_id]
+        agent = agents[version.agent_id]
+        calls = grouped.get(run.id, [])
+        counts = verdict_counts(calls)
+        samples = [lag for call in calls for lag in response_latencies(call.turns)["agent"]]
+        items.append(
+            s.Run(
+                id=run.id,
+                number=None,
+                status=cast(s.RunStatus, run.status),
+                agent_version_id=version.id,
+                agent_version_label=version.label,
+                agent_name=agent.name,
+                agent_id=agent.id,
+                gauntlet_id=run.gauntlet_id,
+                scenario_id=run.scenario_id,
+                budget_cents=round(run.budget * 100),
+                estimated_cost_cents=round(run.estimated_cost * 100),
+                actual_cost_cents=round(run.actual_cost * 100),
+                max_call_duration_ms=run.max_call_seconds * 1000,
+                judge_version=run.judge_version,
+                created_at=run.created_at,
+                pass_rate=pass_rate(counts),
+                contradicted_count=sum(call.claim_counts.contradicted for call in calls),
+                verdict_counts=counts,
+                fixes_verified_count=fixes.get(run.id, 0),
+                latency_p50_ms=round(median(samples)) if samples else None,
+                latency_p95_ms=percentile(samples, 0.95),
+                calls=list(calls),
+            )
+        )
+    return items
 
 
 async def run_view(session: AsyncSession, run: m.Run) -> s.Run:
-    summary = await run_summary(session, run)
-    calls = await CallRepository(session, run.workspace_id).list(m.Call.run_id == run.id)
-    return s.Run(**summary.model_dump(), calls=[await call_view(session, call) for call in calls])
+    return (await run_views(session, run.workspace_id, [run]))[0]
 
 
 @router.post("/runs", operation_id="createRun", response_model=s.RunSubmission)
@@ -272,6 +345,7 @@ async def create_run(
     settings = cast(Settings, request.app.state.settings)
     workspace = await lock_workspace(session, ctx) if body.confirm else None
     agent, version, scenarios = await run_target(session, ctx, body)
+    scenarios *= body.repeat
     cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
     durations = [min(cap_ms, scenario.max_length_seconds * 1000) for scenario in scenarios]
     estimate = estimate_run(settings, durations, body.budget_cents)
@@ -299,9 +373,9 @@ async def list_runs(
     limit: Limit = 20,
 ) -> s.Page[s.RunSummary]:
     rows = await RunRepository(session, ctx.workspace_id).page(cursor, limit + 1)
-    items = [await run_summary(session, row) for row in rows]
-    items, next_cursor = paginate(items, limit)
-    return s.Page[s.RunSummary](items=items, next_cursor=next_cursor)
+    page, next_cursor = paginate(rows, limit)
+    items = await run_views(session, ctx.workspace_id, page)
+    return s.Page[s.RunSummary](items=list(items), next_cursor=next_cursor)
 
 
 @router.get("/runs/{id}", operation_id="getRun")

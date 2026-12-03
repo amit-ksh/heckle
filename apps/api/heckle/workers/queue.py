@@ -9,6 +9,11 @@ QUEUE = "heckle:dial"
 ANALYSIS_QUEUE = f"{QUEUE}:analysis"
 
 
+def job_key(name: str, workspace_id: str, item_id: str, attempt: str = "") -> str:
+    key = f"{name}:{workspace_id}:{item_id}"
+    return f"{key}:{attempt}" if attempt else key
+
+
 async def enqueue(
     redis: ArqRedis,
     name: str,
@@ -16,6 +21,7 @@ async def enqueue(
     item_id: str,
     *args: object,
     queue: str = QUEUE,
+    attempt: str = "",
 ) -> None:
     try:
         await redis.enqueue_job(
@@ -23,7 +29,7 @@ async def enqueue(
             workspace_id,
             item_id,
             *args,
-            _job_id=f"{name}:{workspace_id}:{item_id}",
+            _job_id=job_key(name, workspace_id, item_id, attempt),
             _queue_name=queue if name == "dial" else f"{queue}:analysis",
         )
     except RedisError as exc:

@@ -18,6 +18,7 @@ from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.domain import models as m
 from heckle.domain.seed import STARTER_HECKLER_IDS
+from heckle.workers.queue import enqueue
 from heckle.workers.status import append_callback, record_provider_status
 
 twilio = APIRouter(tags=["twilio"], responses=errors(401, 404, 422, 503))
@@ -124,4 +125,17 @@ async def receive_recording(
         f"twilio.recording.{body.recording_status}",
         {"recording_sid": body.recording_sid, "recording_status": body.recording_status},
     )
+    if (
+        body.recording_status == "completed"
+        and call.recording_key is None
+        and request.app.state.settings.telephony_mode == "twilio"
+    ):
+        await enqueue(
+            request.app.state.redis,
+            "store_recording",
+            workspace_id,
+            call.id,
+            body.recording_sid,
+            queue=request.app.state.queue_name,
+        )
     return s.WebhookAck()

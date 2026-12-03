@@ -5,8 +5,9 @@ import asyncio
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from pydantic import (
     BaseModel,
@@ -40,6 +41,24 @@ class Turn(AudioSpan):
     id: str
     speaker: Literal["agent", "heckler"]
     text: str
+
+
+class TurnTiming(Protocol):
+    @property
+    def speaker(self) -> str: ...
+    @property
+    def start_ms(self) -> int: ...
+    @property
+    def end_ms(self) -> int: ...
+
+
+def response_latencies(turns: Sequence[TurnTiming]) -> dict[str, list[int]]:
+    latency: dict[str, list[int]] = {"heckler": [], "agent": []}
+    for previous, current in zip(turns, turns[1:]):
+        gap = current.start_ms - previous.end_ms
+        if previous.speaker != current.speaker and gap >= 0:
+            latency[current.speaker].append(gap)
+    return latency
 
 
 class Citation(BaseModel):
@@ -314,11 +333,6 @@ async def analyse_events(
                 dimension_verdicts.append(row)
         except (LLMRefusal, ValidationError):
             pass
-    latency: dict[str, list[int]] = {"heckler": [], "agent": []}
-    for previous, current in zip(turns, turns[1:]):
-        gap = current.start_ms - previous.end_ms
-        if previous.speaker != current.speaker and gap >= 0:
-            latency[current.speaker].append(gap)
     changes = [event for event in truth if event.type == "truth_change"]
     cost = 0.0 if offline else None
     if not offline and prices_per_million is not None:
@@ -351,7 +365,7 @@ async def analyse_events(
         dimension_verdicts=dimension_verdicts,
         evidence_timing="relay_events" if audio_timeline is None else "audio",
         audio_timeline=audio_timeline,
-        relay_latency_ms=latency,
+        relay_latency_ms=response_latencies(turns),
         interrupt_attempts=sum(event.type == "interrupt_attempt" for event in events),
         receipt_validation_pass_rate=(
             sum(claim.receipt_valid for claim in claims) / len(claims) if claims else None

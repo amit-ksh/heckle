@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from heckle.core.config import Settings
 from heckle.core.logging import configure_logging
 from heckle.llm import FakeLLMClient, create_llm_client
-from heckle.workers.generation import generate
+from heckle.workers.generation import generate, regenerate
 from heckle.workers.judging import judge
 from heckle.workers.orchestrator import dial
 from heckle.workers.queue import ANALYSIS_QUEUE, QUEUE
+from heckle.workers.recordings import store_recording
 
 
 def worker_options(
@@ -50,7 +51,12 @@ def worker_options(
         "functions": (
             [func(dial, max_tries=1200, timeout=245)]
             if not queue_name.endswith(":analysis")
-            else [func(generate, max_tries=3, timeout=120), func(judge, max_tries=6, timeout=180)]
+            else [
+                func(generate, max_tries=3, timeout=120),
+                func(regenerate, max_tries=3, timeout=120),
+                func(store_recording, max_tries=3, timeout=120, keep_result=0),
+                func(judge, max_tries=6, timeout=180),
+            ]
         ),
         "redis_settings": RedisSettings.from_dsn(settings.redis_url),
         "queue_name": queue_name,
