@@ -158,7 +158,7 @@ test.describe("MSW-backed lists", () => {
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/runs/${RUN_ID}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Clinic booking line");
-    await expect(page.getByText("Book, then change the time")).toBeVisible();
+    await expect(page.getByRole("table").getByText("Book, then change the time")).toBeVisible();
   });
 
   test("run detail replays the SSE sequence until the run is done", async ({ page }) => {
