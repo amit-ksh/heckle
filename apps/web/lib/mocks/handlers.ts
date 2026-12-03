@@ -38,9 +38,30 @@ export function sseStream(events: { type: string }[], gapMs = 50, onComplete?: (
 let runFinished = false;
 const currentRun = (): S["Run"] => (runFinished ? fx.RUN_DONE : fx.RUN);
 const currentSummary = (): S["RunSummary"] => (runFinished ? { ...fx.RUN_SUMMARY, status: "done" } : fx.RUN_SUMMARY);
-/** Test helper: back to the initial "judging" state. */
+
+/** Agents created through the app, and the live gauntlet scenarios (edits round-trip in mock mode). */
+let createdAgents: S["Agent"][] = [];
+let gauntletName: string = fx.GAUNTLET.name;
+let scenarioState: S["Scenario"][] = [...fx.GAUNTLET.scenarios];
+let newScenarioCount = 0;
+const allAgents = (): S["Agent"][] => [fx.AGENT, ...createdAgents];
+const findAgent = (id: unknown) => allAgents().find((a) => a.id === id);
+const saveAgent = (agent: S["Agent"]) => {
+  if (agent.id !== fx.AGENT_ID) createdAgents = createdAgents.map((a) => (a.id === agent.id ? agent : a));
+  return agent;
+};
+const currentGauntlet = (): S["Gauntlet"] => ({ ...fx.GAUNTLET, name: gauntletName, scenarios: scenarioState });
+/** Emergency, premium-rate and short-code numbers, as the backend blocks them. */
+const isBlockedNumber = (n: string) => /^\+(1911|1900|449|911|112|999)/.test(n.replace(/\s/g, ""));
+const BLOCKED = fx.errorBody("blocked_number", "Emergency numbers, premium-rate numbers and short codes are blocked");
+
+/** Test helper: back to the initial state. */
 export const resetMockState = () => {
   runFinished = false;
+  createdAgents = [];
+  gauntletName = fx.GAUNTLET.name;
+  scenarioState = [...fx.GAUNTLET.scenarios];
+  newScenarioCount = 0;
 };
 
 /** One handler per operationId in contracts/openapi.json. */
@@ -50,52 +71,93 @@ export const handlers = [
   http.get(`${B}/health/ready`, () => json({ status: "ok" })),
 
   // agents
-  http.get(`${B}/agents`, () => json(page([fx.AGENT]))),
+  http.get(`${B}/agents`, () => json(page(allAgents()))),
   http.post(`${B}/agents`, async ({ request }) => {
     const body = (await request.json()) as S["AgentCreate"];
-    return json({ ...fx.AGENT, ...body, id: fx.fixtureId("agt", 2), latest_version: null, authorisation: null } as S["Agent"], 201);
+    if (isBlockedNumber(body.phone_number)) return json(BLOCKED, 422);
+    const agent = {
+      ...fx.AGENT,
+      ...body,
+      id: fx.fixtureId("agt", 2 + createdAgents.length),
+      latest_version: fx.VERSION,
+      authorisation: null,
+    } as S["Agent"];
+    createdAgents = [...createdAgents, agent];
+    return json(agent, 201);
   }),
-  http.get(`${B}/agents/:id`, ({ params }) => (params.id === fx.AGENT_ID ? json(fx.AGENT) : notFound("Agent"))),
+  http.get(`${B}/agents/:id`, ({ params }) => {
+    const a = findAgent(params.id);
+    return a ? json(a) : notFound("Agent");
+  }),
   http.patch(`${B}/agents/:id`, async ({ params, request }) => {
-    if (params.id !== fx.AGENT_ID) return notFound("Agent");
-    return json({ ...fx.AGENT, ...((await request.json()) as object) } as S["Agent"]);
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
+    const patch = (await request.json()) as Partial<S["Agent"]>;
+    if (patch.phone_number && isBlockedNumber(patch.phone_number)) return json(BLOCKED, 422);
+    return json(saveAgent({ ...a, ...patch } as S["Agent"]));
   }),
   http.post(`${B}/agents/:id/authorise`, async ({ params, request }) => {
-    if (params.id !== fx.AGENT_ID) return notFound("Agent");
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
     const body = (await request.json()) as S["AuthorisationRequest"];
-    return json({ ...fx.AGENT, authorisation: { kind: body.kind, evidence: body.evidence ?? null, attested_at: fx.STAMP } } as unknown as S["Agent"]);
+    const authorisation = { kind: body.kind, evidence: body.evidence ?? null, attested_by: "usr_mock", verified_at: null };
+    return json(saveAgent({ ...a, authorisation } as S["Agent"]));
   }),
   http.post(`${B}/agents/:id/versions`, async ({ params, request }) => {
-    if (params.id !== fx.AGENT_ID) return notFound("Agent");
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
     const body = (await request.json()) as Partial<S["AgentVersion"]>;
-    return json({ ...fx.VERSION, ...body, id: fx.fixtureId("av", 4), label: "v4" } as S["AgentVersion"], 201);
+    const next = Number(/\d+/.exec(a.latest_version?.label ?? "v0")?.[0] ?? 0) + 1;
+    const version = {
+      ...fx.VERSION,
+      ...body,
+      agent_id: a.id,
+      id: fx.fixtureId("av", 10 + next),
+      label: body.label || `v${next}`,
+      created_at: new Date().toISOString(),
+    } as S["AgentVersion"];
+    saveAgent({ ...a, latest_version: version });
+    return json(version, 201);
   }),
-  http.post(`${B}/agents/:id/test-call`, ({ params }) =>
-    params.id === fx.AGENT_ID ? json({ id: fx.fixtureId("call", 901), agent_id: fx.AGENT_ID, status: "queued" } as S["TestCall"], 202) : notFound("Agent"),
-  ),
+  http.post(`${B}/agents/:id/test-call`, ({ params }) => {
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
+    if (!a.authorisation) return json(fx.errorBody("not_authorised_number", "Confirm you may test this number first"), 403);
+    return json({ id: fx.fixtureId("call", 901), agent_id: a.id, status: "queued" } as S["TestCall"], 202);
+  }),
   // The path contains a literal colon ("gauntlets:generate"); escape it so MSW doesn't read a param.
-  http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => (params.id === fx.AGENT_ID ? json(fx.GAUNTLET, 201) : notFound("Agent"))),
+  http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => {
+    const a = findAgent(params.id);
+    return a ? json({ ...currentGauntlet(), agent_id: a.id }, 201) : notFound("Agent");
+  }),
 
   // gauntlets + scenarios
-  http.get(`${B}/gauntlets/:id`, ({ params }) => (params.id === fx.GAUNTLET_ID ? json(fx.GAUNTLET) : notFound("Gauntlet"))),
+  http.get(`${B}/gauntlets/:id`, ({ params }) => (params.id === fx.GAUNTLET_ID ? json(currentGauntlet()) : notFound("Gauntlet"))),
   http.patch(`${B}/gauntlets/:id`, async ({ params, request }) => {
     if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
-    return json({ ...fx.GAUNTLET, ...((await request.json()) as object) } as S["Gauntlet"]);
+    gauntletName = ((await request.json()) as { name: string }).name;
+    return json(currentGauntlet());
   }),
   http.post(`${B}/gauntlets/:id/scenarios`, async ({ params, request }) => {
     if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
     const body = (await request.json()) as Partial<S["Scenario"]>;
-    return json({ ...fx.SCENARIOS[0], ...body, id: fx.fixtureId("scn", 11), gauntlet_id: fx.GAUNTLET_ID } as S["Scenario"], 201);
+    const scenario = { ...fx.SCENARIOS[0], ...body, id: fx.fixtureId("scn", 11 + newScenarioCount++), gauntlet_id: fx.GAUNTLET_ID } as S["Scenario"];
+    scenarioState = [...scenarioState, scenario];
+    return json(scenario, 201);
   }),
   http.patch(`${B}/scenarios/:id`, async ({ params, request }) => {
-    const scenario = fx.SCENARIOS.find((s) => s.id === params.id);
+    const scenario = scenarioState.find((s) => s.id === params.id);
     if (!scenario) return notFound("Scenario");
     const patch = Object.fromEntries(Object.entries((await request.json()) as object).filter(([, v]) => v !== null));
-    return json({ ...scenario, ...patch } as S["Scenario"]);
+    const next = { ...scenario, ...patch } as S["Scenario"];
+    scenarioState = scenarioState.map((s) => (s.id === next.id ? next : s));
+    return json(next);
   }),
-  http.delete(`${B}/scenarios/:id`, ({ params }) =>
-    fx.SCENARIOS.some((s) => s.id === params.id) ? new HttpResponse(null, { status: 204 }) : notFound("Scenario"),
-  ),
+  http.delete(`${B}/scenarios/:id`, ({ params }) => {
+    if (!scenarioState.some((s) => s.id === params.id)) return notFound("Scenario");
+    scenarioState = scenarioState.filter((s) => s.id !== params.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
 
   // hecklers
   http.get(`${B}/hecklers`, () => json(page(fx.HECKLERS))),
@@ -142,6 +204,10 @@ export const handlers = [
 
   // calls
   http.get(`${B}/calls/:id`, ({ params }) => {
+    // The call started by POST /agents/{id}/test-call: the mock agent answers.
+    if (params.id === fx.fixtureId("call", 901)) {
+      return json({ ...Object.values(fx.CALLS)[0], id: fx.fixtureId("call", 901), status: "done" } as S["Call"]);
+    }
     const call = fx.CALLS[String(params.id)];
     return call ? json(call) : notFound("Call");
   }),
