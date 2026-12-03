@@ -1,0 +1,174 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Badge, Button, Eyebrow, Field, Frame, LiveStatus } from "@heckle/ui";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { qk, useCreateAgentVersion, useGetAgent, useGetGauntlet, useListRuns } from "@/lib/api/hooks";
+import { runState } from "@/lib/api/map";
+import { PageHeader } from "@/components/shell/page-header";
+import { QueryState } from "@/components/shell/query-state";
+import { GenerateGauntlet } from "./generate-gauntlet";
+import "./agents.css";
+
+const when = (iso: string) => new Date(iso).toISOString().slice(0, 10);
+
+function GauntletItem({ id, agentId }: { id: string; agentId: string }) {
+  const g = useGetGauntlet(id);
+  if (!g.data || g.data.agent_id !== agentId) return null;
+  return (
+    <li>
+      <Link href={`/gauntlets/${g.data.id}`}>{g.data.name}</Link>
+      <span className="muted">{g.data.scenarios.length} scenarios</span>
+    </li>
+  );
+}
+
+function NewVersion({ agent }: { agent: Schemas["Agent"] }) {
+  const [label, setLabel] = useState("");
+  const [notes, setNotes] = useState("");
+  const [done, setDone] = useState<string | null>(null);
+  const create = useCreateAgentVersion(agent.id);
+  return (
+    <form
+      className="stack"
+      aria-label="New version"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setDone(null);
+        create.mutate(
+          { label: label.trim() || null, notes: notes.trim() },
+          {
+            onSuccess: (v) => {
+              setDone(v.label);
+              setLabel("");
+              setNotes("");
+            },
+          },
+        );
+      }}
+    >
+      <div className="version-form">
+        <Field label="Version label" hint="Optional. Leave empty to auto-number." value={label} onChange={(e) => setLabel(e.target.value)} placeholder="v4" />
+        <Field label="What changed" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="New booking prompt" />
+        <Button type="submit" variant="secondary" icon="plus" loading={create.isPending}>
+          New version
+        </Button>
+      </div>
+      {create.isError ? (
+        <p className="hk-field__error" role="alert">
+          {create.error instanceof ApiError ? create.error.message : "Couldn't create the version."}
+        </p>
+      ) : null}
+      {done ? (
+        <p className="live-note" role="status">
+          Version {done} created.
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+export function AgentDetail({ id }: { id: string }) {
+  const agent = useGetAgent(id);
+  const runs = useListRuns();
+  const qc = useQueryClient();
+
+  return (
+    <QueryState query={agent}>
+      {(a) => {
+        const agentRuns = (runs.data?.items ?? []).filter((r) => r.agent_name === a.name);
+        const gauntletIds = new Set<string>();
+        agentRuns.forEach((r) => r.gauntlet_id && gauntletIds.add(r.gauntlet_id));
+        qc.getQueriesData<Schemas["Gauntlet"]>({ queryKey: qk.gauntlets }).forEach(([, g]) => g && g.agent_id === a.id && gauntletIds.add(g.id));
+        const latestGauntlet = [...gauntletIds][0];
+        return (
+          <>
+            <PageHeader
+              index="001"
+              eyebrow="Agent"
+              title={a.name}
+              description={a.description}
+              actions={
+                <>
+                  <span className="hk-mono">{a.phone_number}</span>
+                  {a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : null}
+                  <Button as={Link} href={latestGauntlet ? `/runs/new?gauntlet=${latestGauntlet}` : `/runs/new?agent=${a.id}`} variant="primary" arrow>
+                    Start a run
+                  </Button>
+                </>
+              }
+            />
+            {!a.authorisation ? (
+              <div className="notice" role="status">
+                <p>This number isn&apos;t authorised for test calls yet. Finish the Authorise step before starting a run.</p>
+              </div>
+            ) : (
+              <p className="live-note">
+                Authorised: {a.authorisation.kind === "owned" ? "owner" : `permission${a.authorisation.evidence ? ` from ${a.authorisation.evidence}` : ""}`}.
+              </p>
+            )}
+            <div className="detail">
+              <Frame className="step" ticks={false}>
+                <Eyebrow index="002">Versions</Eyebrow>
+                <div className="stack" style={{ marginTop: "var(--space-4)" }}>
+                  {a.latest_version ? (
+                    <ul className="plain-list" aria-label="Versions">
+                      <li>
+                        <span>
+                          <Badge tone="lime">{a.latest_version.label}</Badge> <span className="muted">{a.latest_version.notes || "No notes"}</span>
+                        </span>
+                        <span className="muted hk-mono">{when(a.latest_version.created_at)}</span>
+                      </li>
+                    </ul>
+                  ) : (
+                    <p className="muted">No versions yet.</p>
+                  )}
+                  <NewVersion agent={a} />
+                </div>
+              </Frame>
+              <Frame className="step" ticks={false}>
+                <Eyebrow index="003">Gauntlets</Eyebrow>
+                <div className="stack" style={{ marginTop: "var(--space-4)" }}>
+                  {gauntletIds.size ? (
+                    <ul className="plain-list" aria-label="Gauntlets">
+                      {[...gauntletIds].map((gid) => (
+                        <GauntletItem key={gid} id={gid} agentId={a.id} />
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted">No gauntlets for this agent yet.</p>
+                  )}
+                  <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" />
+                </div>
+              </Frame>
+              <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
+                <Eyebrow index="004">Recent runs</Eyebrow>
+                <div style={{ marginTop: "var(--space-4)" }}>
+                  {runs.isPending ? (
+                    <p className="muted" role="status">Loading runs…</p>
+                  ) : runs.isError ? (
+                    <p className="hk-field__error" role="alert">Couldn&apos;t load runs.</p>
+                  ) : agentRuns.length ? (
+                    <ul className="plain-list" aria-label="Recent runs">
+                      {agentRuns.map((r) => (
+                        <li key={r.id}>
+                          <Link href={`/runs/${r.id}`}>Run #{r.number ?? "?"}</Link>
+                          <span className="muted">Agent {r.agent_version_label}</span>
+                          <LiveStatus state={runState(r.status)} />
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted">No runs yet. Start one to see verdicts here.</p>
+                  )}
+                </div>
+              </Frame>
+            </div>
+          </>
+        );
+      }}
+    </QueryState>
+  );
+}
