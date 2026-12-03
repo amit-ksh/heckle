@@ -9,11 +9,15 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "gen:api": "openapi-typescript ../../contracts/openapi.json -o lib/api/schema.d.ts"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.10.13",
     "@heckle/ui": "workspace:*",
+    "@tanstack/react-query": "^5.108.4",
     "next": "^15.3.3",
+    "openapi-fetch": "^0.17.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -32,10 +36,13 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "jsdom": "^26.1.0",
     "msw": "^2.8.7",
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.8.3",
     "vitest": "^3.2.0"
   },
   "msw": {
-    "workerDirectory": ["public"]
+    "workerDirectory": [
+      "public"
+    ]
   }
 }

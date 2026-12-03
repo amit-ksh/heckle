@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { API_URL } from "@/lib/api/client";
 import { Showcase } from "@/app/ui/showcase";
 import { ThemeProvider, THEME_KEY } from "@/components/theme-provider";
 
 describe("MSW", () => {
   it("answers GET /health from the placeholder handler", async () => {
-    const res = await fetch("http://localhost/health");
+    const res = await fetch(`${API_URL}/health`);
     expect(await res.json()).toEqual({ status: "ok" });
   });
 });

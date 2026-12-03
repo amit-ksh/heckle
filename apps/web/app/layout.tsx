@@ -3,7 +3,6 @@ import { Geist_Mono, Instrument_Sans, Instrument_Serif } from "next/font/google"
 import "@heckle/ui/tokens.css";
 import "@heckle/ui/ui.css";
 import "./globals.css";
-import { MswProvider } from "@/lib/mocks/msw-provider";
 import { THEME_INIT_SCRIPT, ThemeProvider } from "@/components/theme-provider";
 
 const sans = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-sans", display: "swap" });
@@ -23,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <ThemeProvider>
-          <MswProvider>{children}</MswProvider>
+          {children}
         </ThemeProvider>
       </body>
     </html>

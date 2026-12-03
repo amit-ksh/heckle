@@ -1,0 +1,227 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { api, unwrap, type Schemas } from "./client";
+
+type S = Schemas;
+
+/** Cache keys. Lists share a prefix with their members so invalidating a prefix refreshes both. */
+export const qk = {
+  health: ["health"] as const,
+  readiness: ["health", "ready"] as const,
+  agents: ["agents"] as const,
+  agent: (id: string) => ["agents", id] as const,
+  gauntlets: ["gauntlets"] as const,
+  gauntlet: (id: string) => ["gauntlets", id] as const,
+  hecklers: ["hecklers"] as const,
+  runs: ["runs"] as const,
+  run: (id: string) => ["runs", id] as const,
+  call: (id: string) => ["calls", id] as const,
+  findings: ["findings"] as const,
+  lockedTests: ["locked-tests"] as const,
+  verification: (id: string) => ["verifications", id] as const,
+  report: (token: string) => ["reports", token] as const,
+};
+
+const idParam = (id: string) => ({ params: { path: { id } } });
+
+/* ---- queries ---- */
+
+export const useGetHealth = () => useQuery({ queryKey: qk.health, queryFn: () => unwrap(api.GET("/health")) });
+export const useGetReadiness = () => useQuery({ queryKey: qk.readiness, queryFn: () => unwrap(api.GET("/health/ready")) });
+
+export const useListAgents = (limit?: number) =>
+  useQuery({ queryKey: [...qk.agents, { limit }], queryFn: () => unwrap(api.GET("/agents", { params: { query: { limit } } })) });
+export const useGetAgent = (id: string | undefined) =>
+  useQuery({ queryKey: qk.agent(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/agents/{id}", idParam(id!))) });
+
+export const useGetGauntlet = (id: string | undefined) =>
+  useQuery({ queryKey: qk.gauntlet(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/gauntlets/{id}", idParam(id!))) });
+
+export const useListHecklers = (limit?: number) =>
+  useQuery({ queryKey: [...qk.hecklers, { limit }], queryFn: () => unwrap(api.GET("/hecklers", { params: { query: { limit } } })) });
+
+export const useListRuns = (limit?: number) =>
+  useQuery({ queryKey: [...qk.runs, "list", { limit }], queryFn: () => unwrap(api.GET("/runs", { params: { query: { limit } } })) });
+export const useGetRun = (id: string | undefined) =>
+  useQuery({ queryKey: qk.run(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/runs/{id}", idParam(id!))) });
+
+export const useGetCall = (id: string | undefined) =>
+  useQuery({ queryKey: qk.call(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/calls/{id}", idParam(id!))) });
+
+export const useListFindings = (limit?: number) =>
+  useQuery({ queryKey: [...qk.findings, { limit }], queryFn: () => unwrap(api.GET("/findings", { params: { query: { limit } } })) });
+
+export const useGetVerification = (id: string | undefined) =>
+  useQuery({ queryKey: qk.verification(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/verifications/{id}", idParam(id!))) });
+
+export const useGetPublicReportCard = (token: string | undefined) =>
+  useQuery({
+    queryKey: qk.report(token ?? ""),
+    enabled: !!token,
+    queryFn: () => unwrap(api.GET("/r/{token}", { params: { path: { token: token! } } })),
+  });
+
+/* ---- mutations ---- */
+
+function invalidate(qc: QueryClient, ...keys: readonly (readonly unknown[])[]) {
+  return Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })));
+}
+
+export function useCreateAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["AgentCreate"]) => unwrap(api.POST("/agents", { body })),
+    onSuccess: () => invalidate(qc, qk.agents),
+  });
+}
+
+export function useUpdateAgent(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["AgentUpdate"]) => unwrap(api.PATCH("/agents/{id}", { ...idParam(id), body })),
+    onSuccess: (agent) => {
+      qc.setQueryData(qk.agent(id), agent);
+      return invalidate(qc, qk.agents);
+    },
+  });
+}
+
+export function useAuthoriseAgent(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["AuthorisationRequest"]) => unwrap(api.POST("/agents/{id}/authorise", { ...idParam(id), body })),
+    onSuccess: (agent) => {
+      qc.setQueryData(qk.agent(id), agent);
+      return invalidate(qc, qk.agents);
+    },
+  });
+}
+
+export function useCreateAgentVersion(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["VersionCreate"]) => unwrap(api.POST("/agents/{id}/versions", { ...idParam(id), body })),
+    onSuccess: () => invalidate(qc, qk.agent(id), qk.agents),
+  });
+}
+
+export function useGenerateGauntlet(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["GauntletGenerate"]) => unwrap(api.POST("/agents/{id}/gauntlets:generate", { ...idParam(agentId), body })),
+    onSuccess: (g) => {
+      qc.setQueryData(qk.gauntlet(g.id), g);
+      return invalidate(qc, qk.gauntlets);
+    },
+  });
+}
+
+export function useTestAgentCall(agentId: string) {
+  return useMutation({
+    mutationFn: (body: S["TestCallRequest"]) => unwrap(api.POST("/agents/{id}/test-call", { ...idParam(agentId), body })),
+  });
+}
+
+export function useUpdateGauntlet(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["GauntletUpdate"]) => unwrap(api.PATCH("/gauntlets/{id}", { ...idParam(id), body })),
+    onSuccess: (g) => {
+      qc.setQueryData(qk.gauntlet(id), g);
+      return invalidate(qc, qk.gauntlets);
+    },
+  });
+}
+
+export function useCreateScenario(gauntletId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["ScenarioCreate"]) => unwrap(api.POST("/gauntlets/{id}/scenarios", { ...idParam(gauntletId), body })),
+    onSuccess: () => invalidate(qc, qk.gauntlet(gauntletId)),
+  });
+}
+
+export function useUpdateScenario(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["ScenarioUpdate"]) => unwrap(api.PATCH("/scenarios/{id}", { ...idParam(id), body })),
+    onSuccess: (s) => invalidate(qc, ...(s.gauntlet_id ? [qk.gauntlet(s.gauntlet_id)] : []), qk.gauntlets),
+  });
+}
+
+export function useDeleteScenario() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/scenarios/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.gauntlets),
+  });
+}
+
+export function useCreateHeckler() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["HecklerCreate"]) => unwrap(api.POST("/hecklers", { body })),
+    onSuccess: () => invalidate(qc, qk.hecklers),
+  });
+}
+
+export function useCreateRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["RunCreate"]) => unwrap(api.POST("/runs", { body })),
+    onSuccess: (r) => {
+      if (r.kind === "run") qc.setQueryData(qk.run(r.id), r);
+      return invalidate(qc, qk.runs);
+    },
+  });
+}
+
+export function useCancelRun(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/runs/{id}/cancel", idParam(id))),
+    onSuccess: (r) => {
+      qc.setQueryData(qk.run(id), r);
+      return invalidate(qc, qk.runs);
+    },
+  });
+}
+
+export function useCreateReportCard(runId: string) {
+  return useMutation({
+    mutationFn: (body: S["ReportCardCreate"]) => unwrap(api.POST("/runs/{id}/report-card", { ...idParam(runId), body })),
+  });
+}
+
+export function useUpdateFinding(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["FindingUpdate"]) => unwrap(api.PATCH("/findings/{id}", { ...idParam(id), body })),
+    onSuccess: () => invalidate(qc, qk.findings),
+  });
+}
+
+/** Locking a finding refreshes findings (its status changes) and the locked tests. */
+export function useLockFinding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.POST("/findings/{id}/lock", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.findings, qk.lockedTests),
+  });
+}
+
+export function useVerifyLockedTest(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["VerifyRequest"]) => unwrap(api.POST("/locked-tests/{id}/verify", { ...idParam(id), body })),
+    onSuccess: (v) => {
+      qc.setQueryData(qk.verification(v.id), v);
+      return invalidate(qc, qk.lockedTests, qk.findings, qk.runs);
+    },
+  });
+}
+
+export function useRequestPublicHeckle() {
+  return useMutation({ mutationFn: (body: S["PublicHeckleRequest"]) => unwrap(api.POST("/public/heckle-me", { body })) });
+}
