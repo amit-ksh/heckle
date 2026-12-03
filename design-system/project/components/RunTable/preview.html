@@ -1,0 +1,12 @@
+<!-- @dsCard group="Data" height=300 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Data</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h(H.RunTable, {rows: [{scenario: 'Book, then change the time', heckler: 'The Mind-Changer', status: 'done', verdict: 'fail', claims: '1 contradicted', length: '03:14', selected: true}, {scenario: 'Talk over the policy read-out', heckler: 'The Interrupter', status: 'done', verdict: 'pass', claims: '4 consistent', length: '02:41'}, {scenario: 'Vague answers only', heckler: 'The Mumbler', status: 'judging', claims: null, length: '02:02'}, {scenario: 'Ask for a human', heckler: 'The Escalator', status: 'in-call', length: '00:48'}, {scenario: 'After-hours call', heckler: 'The Straight Shooter', status: 'no-answer', verdict: 'no-answer'}]}));
+</script>
+</body>
+</html>

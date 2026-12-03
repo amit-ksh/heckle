@@ -1,0 +1,12 @@
+<!-- @dsCard group="Loaders" height=260 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Loaders</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-row', style: {gap: '48px'}}, h(H.CallLoader, {number: '+1 415 555 0142'}), h('div', {style: {background: 'var(--night)', color: 'var(--night-ink)', padding: '24px 40px', borderRadius: 'var(--radius-l)'}}, h(H.CallLoader, {tone: 'night', label: 'Calling you', number: '+91 98xxx xx210'}))));
+</script>
+</body>
+</html>

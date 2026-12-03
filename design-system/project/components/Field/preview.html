@@ -1,0 +1,12 @@
+<!-- @dsCard group="Forms" height=210 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Forms</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {style: {display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', alignItems: 'start'}}, h(H.Field, {label: 'Agent name', placeholder: 'Clinic booking line'}), h(H.Field, {label: 'Phone number', mono: true, placeholder: '+1 415 555 0142', hint: 'E.164. You must own it or have permission.'}), h(H.Field, {label: 'Version label', defaultValue: 'v3', error: 'Already used by another version'})));
+</script>
+</body>
+</html>

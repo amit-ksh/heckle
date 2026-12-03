@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="960" viewBox="0 0 1600 960" font-family="Segoe UI, Inter, system-ui, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="av" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <style>
+      .band{fill:#f8fafc;stroke:#e2e8f0}
+      .bandv{fill:#fff7ed;stroke:#fed7aa}
+      .bl{font-size:13px;font-weight:700;fill:#64748b;letter-spacing:1.5px}
+      .box{fill:#ffffff;stroke:#94a3b8;stroke-width:1.5;rx:10}
+      .boxk{fill:#1e293b;stroke:#1e293b;rx:10}
+      .boxv{fill:#ffffff;stroke:#ea580c;stroke-width:2;rx:10}
+      .boxe{fill:#f1f5f9;stroke:#64748b;stroke-width:1.5;stroke-dasharray:5 4;rx:10}
+      .t{font-size:15px;font-weight:700;fill:#0f172a}
+      .tw{font-size:15px;font-weight:700;fill:#ffffff}
+      .s{font-size:12px;fill:#475569}
+      .sw{font-size:12px;fill:#cbd5e1}
+      .l{stroke:#475569;stroke-width:1.6;fill:none}
+      .ld{stroke:#475569;stroke-width:1.6;fill:none;stroke-dasharray:6 5}
+      .lv{stroke:#c2410c;stroke-width:2.2;fill:none}
+      .lab{font-size:11.5px;fill:#334155}
+      .labv{font-size:11.5px;fill:#c2410c;font-weight:600}
+      .n{fill:#0f172a}
+      .nt{font-size:11px;font-weight:700;fill:#fff}
+    </style>
+  </defs>
+
+  <rect width="1600" height="960" fill="#ffffff"/>
+  <text x="40" y="44" font-size="26" font-weight="800" fill="#0f172a">Heckle — System Architecture</text>
+  <text x="40" y="66" font-size="14" fill="#64748b">AI callers that break your voice agent, then show the receipts · scalable, stateless services · calls never wait on analysis</text>
+
+  <!-- legend -->
+  <g transform="translate(1170,30)">
+    <line x1="0" y1="8" x2="34" y2="8" class="lv"/><text x="42" y="12" class="lab">live call path (real-time)</text>
+    <line x1="0" y1="30" x2="34" y2="30" class="l"/><text x="42" y="34" class="lab">request / control</text>
+    <line x1="210" y1="8" x2="244" y2="8" class="ld"/><text x="252" y="12" class="lab">async / data</text>
+    <circle cx="219" cy="30" r="9" class="n"/><text x="219" y="34" text-anchor="middle" class="nt">1</text><text x="236" y="34" class="lab">run flow step</text>
+  </g>
+
+  <!-- bands -->
+  <rect x="24" y="92" width="256" height="660" rx="12" class="band"/>
+  <text x="40" y="118" class="bl">CLIENTS</text>
+  <rect x="300" y="92" width="280" height="660" rx="12" class="band"/>
+  <text x="316" y="118" class="bl">APP PLANE</text>
+  <rect x="600" y="92" width="320" height="660" rx="12" class="band"/>
+  <text x="616" y="118" class="bl">ASYNC CORE</text>
+  <rect x="940" y="92" width="300" height="660" rx="12" class="bandv"/>
+  <text x="956" y="118" class="bl" fill="#c2410c">VOICE PLANE</text>
+  <rect x="1260" y="92" width="316" height="660" rx="12" class="band"/>
+  <text x="1276" y="118" class="bl">EXTERNAL</text>
+  <rect x="300" y="772" width="1276" height="160" rx="12" class="band"/>
+  <text x="316" y="798" class="bl">DATA PLANE</text>
+
+  <!-- clients -->
+  <rect x="40" y="140" width="220" height="70" class="box"/>
+  <text x="56" y="168" class="t">Developer dashboard</text>
+  <text x="56" y="190" class="s">agents · gauntlets · runs · findings</text>
+  <rect x="40" y="250" width="220" height="70" class="box"/>
+  <text x="56" y="278" class="t">Public report cards</text>
+  <text x="56" y="300" class="s">shareable · CDN-cached</text>
+  <rect x="40" y="360" width="220" height="70" class="box"/>
+  <text x="56" y="388" class="t">“Get heckled” page</text>
+  <text x="56" y="410" class="s">judges &amp; visitors get called</text>
+
+  <!-- app plane -->
+  <rect x="320" y="140" width="240" height="80" class="box"/>
+  <text x="336" y="170" class="t">Web app</text>
+  <text x="336" y="191" class="s">Next.js · TypeScript · Clerk auth</text>
+  <text x="336" y="208" class="s">live run view via SSE</text>
+  <rect x="320" y="280" width="240" height="120" class="box"/>
+  <text x="336" y="308" class="t">API (stateless)</text>
+  <text x="336" y="329" class="s">FastAPI · REST + SSE</text>
+  <text x="336" y="347" class="s">admission control: auth, budget,</text>
+  <text x="336" y="364" class="s">blocklist, plan limits</text>
+  <text x="336" y="384" class="s">Twilio webhooks (signed, idempotent)</text>
+  <rect x="320" y="440" width="240" height="96" class="boxe"/>
+  <text x="336" y="466" class="t">Domain modules</text>
+  <text x="336" y="487" class="s">Lock it · Verify (Fix verified)</text>
+  <text x="336" y="504" class="s">version compare · report cards</text>
+  <text x="336" y="521" class="s">cost estimate &amp; budgets</text>
+
+  <!-- async core -->
+  <rect x="620" y="140" width="280" height="72" class="box"/>
+  <text x="636" y="168" class="t">Run orchestrator</text>
+  <text x="636" y="189" class="s">dials calls · layered rate limits</text>
+  <text x="636" y="204" class="s">watchdog · connection statuses</text>
+  <rect x="620" y="270" width="280" height="110" class="boxk"/>
+  <text x="636" y="298" class="tw">Redis</text>
+  <text x="636" y="320" class="sw">queues by lane: dial · evidence · judge · gen</text>
+  <text x="636" y="338" class="sw">token buckets (CPS, workspace, target no.)</text>
+  <text x="636" y="356" class="sw">Streams: call events · pub/sub: live UI</text>
+  <rect x="620" y="440" width="280" height="72" class="box"/>
+  <text x="636" y="468" class="t">Evidence worker</text>
+  <text x="636" y="489" class="s">dual-channel VAD · latency · dead air</text>
+  <text x="636" y="504" class="s">overlaps · transcript↔audio · snippets</text>
+  <rect x="620" y="540" width="280" height="96" class="box"/>
+  <text x="636" y="568" class="t">Judge worker</text>
+  <text x="636" y="589" class="s">call summary · claim ledger</text>
+  <text x="636" y="606" class="s">Claim Check vs caller truth · verdicts</text>
+  <text x="636" y="623" class="s">receipt validator (code, not LLM)</text>
+  <rect x="620" y="660" width="280" height="64" class="box"/>
+  <text x="636" y="688" class="t">Gauntlet generator</text>
+  <text x="636" y="708" class="s">scenarios · hecklers · pass criteria</text>
+
+  <!-- voice plane -->
+  <rect x="960" y="140" width="260" height="120" class="boxv"/>
+  <text x="976" y="168" class="t">Twilio Voice</text>
+  <text x="976" y="189" class="s">outbound calls · ConversationRelay</text>
+  <text x="976" y="206" class="s">STT · TTS · turn-taking</text>
+  <text x="976" y="223" class="s">dual-channel recording</text>
+  <text x="976" y="243" class="s">status &amp; recording webhooks</text>
+  <rect x="960" y="320" width="260" height="140" class="boxv"/>
+  <text x="976" y="348" class="t">Call gateway · heckler runtime</text>
+  <text x="976" y="369" class="s">WebSocket per live call (stateless</text>
+  <text x="976" y="386" class="s">across calls, autoscaled)</text>
+  <text x="976" y="406" class="s">interrupts · change of mind · silence</text>
+  <text x="976" y="426" class="s">caller truth ledger · event stream</text>
+  <text x="976" y="446" class="s">scripted fallback on refusal</text>
+
+  <!-- external -->
+  <rect x="1280" y="140" width="280" height="120" class="boxe"/>
+  <text x="1296" y="170" class="t">Voice agent under test</text>
+  <text x="1296" y="191" class="s">any stack: Vapi · Retell · LiveKit ·</text>
+  <text x="1296" y="208" class="s">Pipecat · custom — reached by phone</text>
+  <text x="1296" y="228" class="s">owned or authorised numbers only</text>
+  <rect x="1280" y="330" width="280" height="110" class="boxe"/>
+  <text x="1296" y="360" class="t">Claude API</text>
+  <text x="1296" y="381" class="s">heckler brain: streamed, cached prefix</text>
+  <text x="1296" y="398" class="s">judge &amp; generator: structured output</text>
+  <text x="1296" y="418" class="s">via one LLMClient interface</text>
+
+  <!-- data plane -->
+  <rect x="320" y="815" width="270" height="96" class="box"/>
+  <text x="336" y="843" class="t">PostgreSQL (Neon)</text>
+  <text x="336" y="864" class="s">runs · calls · claims · verdicts · findings</text>
+  <text x="336" y="881" class="s">locked tests · cost ledger · audit log</text>
+  <text x="336" y="898" class="s">call_events partitioned by month</text>
+  <rect x="620" y="815" width="280" height="96" class="box"/>
+  <text x="636" y="843" class="t">Object storage (Cloudflare R2)</text>
+  <text x="636" y="864" class="s">recordings · audio snippets</text>
+  <text x="636" y="881" class="s">private · signed URLs · retention rules</text>
+  <rect x="960" y="815" width="280" height="96" class="box"/>
+  <text x="976" y="843" class="t">Observability</text>
+  <text x="976" y="864" class="s">OpenTelemetry → Sentry · one trace per</text>
+  <text x="976" y="881" class="s">run · queue age · turn latency · cost</text>
+  <rect x="1280" y="815" width="280" height="96" class="box"/>
+  <text x="1296" y="843" class="t">Scale-out path</text>
+  <text x="1296" y="864" class="s">more gateway &amp; worker instances ·</text>
+  <text x="1296" y="881" class="s">regional gateways · Twilio subaccount</text>
+  <text x="1296" y="898" class="s">per workspace · read replicas</text>
+
+  <!-- ===== connectors ===== -->
+  <!-- clients bus to web app -->
+  <path d="M260,175 H290" class="l"/>
+  <path d="M260,285 H290" class="l"/>
+  <path d="M260,395 H290" class="l"/>
+  <path d="M290,175 V395" class="l"/>
+  <path d="M290,180 H318" class="l" marker-end="url(#a)"/>
+  <circle cx="290" cy="150" r="10" class="n"/><text x="290" y="154" text-anchor="middle" class="nt">1</text>
+
+  <!-- web <-> api -->
+  <path d="M440,220 V278" class="l" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="448" y="254" class="lab">REST · SSE</text>
+  <!-- api -> domain -->
+  <path d="M440,400 V438" class="l" marker-end="url(#a)"/>
+
+  <!-- api -> redis enqueue -->
+  <path d="M560,312 H618" class="l" marker-end="url(#a)"/>
+  <text x="565" y="306" class="lab">jobs</text>
+  <circle cx="578" cy="334" r="10" class="n"/><text x="578" y="338" text-anchor="middle" class="nt">2</text>
+  <!-- redis -> api live -->
+  <path d="M618,362 H562" class="ld" marker-end="url(#a)"/>
+  <text x="566" y="380" class="lab">live</text>
+
+  <!-- redis -> orchestrator -->
+  <path d="M760,270 V214" class="l" marker-end="url(#a)"/>
+  <text x="768" y="248" class="lab">dial jobs (rate-limited)</text>
+  <circle cx="745" cy="242" r="10" class="n"/><text x="745" y="246" text-anchor="middle" class="nt">3</text>
+
+  <!-- orchestrator -> twilio -->
+  <path d="M900,176 H958" class="lv" marker-end="url(#av)"/>
+  <text x="904" y="166" class="labv">place call</text>
+  <circle cx="929" cy="196" r="10" class="n"/><text x="929" y="200" text-anchor="middle" class="nt">4</text>
+
+  <!-- twilio <-> agent -->
+  <path d="M1222,190 H1278" class="lv" marker-start="url(#av)" marker-end="url(#av)"/>
+  <text x="1226" y="180" class="labv">PSTN</text>
+  <circle cx="1250" cy="212" r="10" class="n"/><text x="1250" y="216" text-anchor="middle" class="nt">5</text>
+
+  <!-- twilio <-> gateway -->
+  <path d="M1090,262 V318" class="lv" marker-start="url(#av)" marker-end="url(#av)"/>
+  <text x="1100" y="284" class="labv">WebSocket: agent text ↑</text>
+  <text x="1100" y="300" class="labv">heckler text ↓</text>
+  <circle cx="1072" cy="290" r="10" class="n"/><text x="1072" y="294" text-anchor="middle" class="nt">6</text>
+
+  <!-- gateway <-> claude -->
+  <path d="M1222,385 H1278" class="lv" marker-start="url(#av)" marker-end="url(#av)"/>
+  <text x="1224" y="376" class="labv">turns</text>
+  <circle cx="1250" cy="405" r="10" class="n"/><text x="1250" y="409" text-anchor="middle" class="nt">7</text>
+
+  <!-- gateway -> redis events -->
+  <path d="M958,350 H902" class="ld" marker-end="url(#a)"/>
+  <text x="906" y="342" class="lab">events</text>
+  <circle cx="930" cy="372" r="10" class="n"/><text x="930" y="376" text-anchor="middle" class="nt">8</text>
+
+  <!-- twilio webhooks -> api (top route) -->
+  <path d="M1180,140 V84 H592 V288 H562" class="ld" marker-end="url(#a)"/>
+  <text x="800" y="80" class="lab">Twilio status &amp; recording webhooks → API</text>
+
+  <!-- redis -> evidence -> judge -->
+  <path d="M760,380 V438" class="ld" marker-end="url(#a)"/>
+  <text x="768" y="414" class="lab">post-call jobs</text>
+  <circle cx="745" cy="410" r="10" class="n"/><text x="745" y="414" text-anchor="middle" class="nt">9</text>
+  <path d="M760,512 V538" class="ld" marker-end="url(#a)"/>
+
+  <!-- judge & generator -> claude -->
+  <path d="M900,588 H1420 V442" class="ld" marker-end="url(#a)"/>
+  <path d="M900,692 H1420 V588" class="ld"/>
+  <text x="1100" y="580" class="lab">summary · claims · verdicts (structured)</text>
+  <text x="1100" y="684" class="lab">gauntlet generation</text>
+  <circle cx="930" cy="610" r="10" class="n"/><text x="930" y="614" text-anchor="middle" class="nt">10</text>
+
+  <!-- data access -->
+  <path d="M440,536 V813" class="ld" marker-end="url(#a)"/>
+  <text x="448" y="680" class="lab">read / write</text>
+  <path d="M760,724 V813" class="ld" marker-end="url(#a)"/>
+  <text x="768" y="770" class="lab">evidence · verdicts</text>
+  <path d="M1090,460 V813" class="ld" marker-end="url(#a)"/>
+  <text x="1098" y="770" class="lab">traces · metrics</text>
+
+  <!-- report out -->
+  <circle cx="470" cy="254" r="0"/>
+  <circle cx="530" cy="254" r="10" class="n"/><text x="530" y="258" text-anchor="middle" class="nt">11</text>
+</svg>

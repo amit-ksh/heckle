@@ -1,0 +1,12 @@
+<!-- @dsCard group="Navigation" height=560 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Navigation</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {style: {height: '520px', display: 'flex'}}, h(H.SideNav, {active: 'runs'})));
+</script>
+</body>
+</html>

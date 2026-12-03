@@ -1,0 +1,12 @@
+<!-- @dsCard group="Evidence" height=96 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Evidence</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-col'}, h('p', {style: {margin: 0}}, 'The agent said ', h(H.Highlight, {tone: 'fail', sweep: true}, 'you\'re booked for 3 PM'), ' after the caller changed it to ', h(H.Highlight, {sweep: true, delay: 900}, '4 PM'), '.'), h('p', {style: {margin: 0}}, 'Brand emphasis: ', h(H.Highlight, {tone: 'lime'}, 'receipts, not vibes'), '.')));
+</script>
+</body>
+</html>

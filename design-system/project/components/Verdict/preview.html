@@ -1,0 +1,12 @@
+<!-- @dsCard group="Status" height=110 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Status</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-col'}, h('div', {className: 'hk-row'}, h(H.Verdict, {outcome: 'pass'}), h(H.Verdict, {outcome: 'fail'}), h(H.Verdict, {outcome: 'inconclusive'}), h(H.Verdict, {outcome: 'no-answer'})), h('div', {className: 'hk-row'}, h(H.Verdict, {outcome: 'consistent'}), h(H.Verdict, {outcome: 'contradicted', animate: true}), h(H.Verdict, {outcome: 'unverified'}), h(H.Verdict, {outcome: 'fix-verified', size: 'l', animate: true, delay: 0.3}), h(H.Verdict, {outcome: 'new-failure'}))));
+</script>
+</body>
+</html>

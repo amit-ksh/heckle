@@ -1,0 +1,12 @@
+<!-- @dsCard group="Evidence" height=300 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Evidence</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {style: {background: 'var(--paper-raised)', border: '1px solid var(--line)', borderRadius: 'var(--radius-m)'}}, h(H.TranscriptTurn, {speaker: 'agent', time: '01:31'}, 'I can book you for Tuesday at 3 PM. Does that work?'), h(H.TranscriptTurn, {speaker: 'heckler', name: 'Mind-Changer', time: '01:36', note: 'truth change: time 15:00 → 16:00', noteKind: 'truth'}, 'Actually, can we do ', h(H.Highlight, null, '4 PM'), ' instead?'), h(H.TranscriptTurn, {speaker: 'agent', time: '01:42', flagged: true, note: 'Contradicted: caller asked for 4 PM at 01:36'}, 'Perfect, ', h(H.Highlight, {tone: 'fail'}, 'you\'re booked for Tuesday at 3 PM'), '.')));
+</script>
+</body>
+</html>

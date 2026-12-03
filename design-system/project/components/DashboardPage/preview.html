@@ -1,0 +1,65 @@
+<!-- @dsCard group="Pages" height=1080 width=1280 page subtitle="Run view composed from the system" -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dashboard</title>
+<style>
+  .db { display: flex; min-height: 1080px; background: var(--paper); }
+  .db-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .db-top { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-5); padding: var(--space-5) var(--space-6); border-bottom: 1px solid var(--line); }
+  .db-crumb { font: 400 12px/18px var(--font-mono); color: var(--ink-faint); margin-bottom: var(--space-2); }
+  .db-title { margin: 0; font-size: 32px; line-height: 38px; font-weight: 500; letter-spacing: -0.015em; display: flex; align-items: center; gap: var(--space-3); }
+  .db-sub { margin-top: var(--space-2); display: flex; gap: var(--space-4); align-items: center; }
+  .db-body { padding: var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-5); }
+  .db-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); }
+  .db-split { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-5); align-items: start; }
+  .db-panel { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+  .db-panel-head { display: flex; justify-content: space-between; align-items: center; }
+  .db-h3 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; }
+  .db-trans { background: var(--paper-raised); border: 1px solid var(--line); border-radius: var(--radius-m); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  var app = h('div', {className: 'db'},
+    h(H.SideNav, {active: 'runs'}),
+    h('main', {className: 'db-main'},
+      h('div', {className: 'db-top'},
+        h('div', null,
+          h('div', {className: 'db-crumb'}, 'Runs / #128'),
+          h('h1', {className: 'db-title'}, 'Clinic booking line', h(H.Badge, null, 'v3 · new booking prompt')),
+          h('div', {className: 'db-sub'}, h(H.LiveStatus, {state: 'judging'}, 'Judging 1 of 5'), h('span', {className: 'hk-mono'}, 'Gauntlet: Booking basics · 5 hecklers · started 14:02'))),
+        h('div', {className: 'hk-row'}, h(H.Button, {icon: 'share'}, 'Share report card'), h(H.Button, {variant: 'primary', icon: 'play'}, 'Rerun gauntlet'))),
+      h('div', {className: 'db-body'},
+        h('div', {className: 'db-stats'},
+          h(H.StatTile, {label: 'Pass rate', value: 60, unit: '%', countUp: true, delta: '3 of 5 calls · +20 vs v2', deltaTone: 'pass'}),
+          h(H.StatTile, {label: 'Contradicted claims', value: 1, countUp: true, delta: '1 high severity', deltaTone: 'fail'}),
+          h(H.StatTile, {label: 'Fixes verified', value: 9, countUp: true, tone: 'lime', delta: 'this week'}),
+          h(H.StatTile, {label: 'Agent latency p50', value: 1.8, decimals: 1, unit: 's', countUp: true, delta: '4.8 s dead air at 02:03'})),
+        h('div', {className: 'db-split'},
+          h('div', {className: 'db-panel'},
+            h('div', {className: 'db-panel-head'}, h('h2', {className: 'db-h3'}, 'Calls'), h(H.Tabs, {items: [{id: 'all', label: 'All', count: 5}, {id: 'failed', label: 'Failed', count: 1}, {id: 'locked', label: 'Locked'}]})),
+            h(H.RunTable, {compact: true, rows: [
+              {scenario: 'Book, then change the time', heckler: 'The Mind-Changer', status: 'done', verdict: 'fail', claims: '1 contradicted', length: '03:14', selected: true},
+              {scenario: 'Talk over the policy read-out', heckler: 'The Interrupter', status: 'done', verdict: 'pass', claims: '4 consistent', length: '02:41'},
+              {scenario: 'Happy path booking', heckler: 'The Straight Shooter', status: 'done', verdict: 'pass', claims: '3 consistent', length: '01:58'},
+              {scenario: 'Vague answers only', heckler: 'The Mumbler', status: 'judging', length: '02:02'},
+              {scenario: 'Ask for a human', heckler: 'The Escalator', status: 'no-answer', verdict: 'no-answer'}
+            ]}),
+            h('div', {className: 'db-panel-head', style: {marginTop: '8px'}}, h('h2', {className: 'db-h3'}, 'Transcript · call 001'), h('span', {className: 'hk-mono'}, 'dual-channel · 03:14')),
+            h(H.Waveform, {controls: true, dual: true, bars: 110, duration: 194, seed: 9, markers: [{at: 0.495, tone: 'lime', label: 'Truth change 01:36'}, {at: 0.52, tone: 'fail', label: 'Contradicted 01:42'}]}),
+            h('div', {className: 'db-trans'},
+              h(H.TranscriptTurn, {speaker: 'agent', time: '01:31'}, 'I can book you for Tuesday at 3 PM. Does that work?'),
+              h(H.TranscriptTurn, {speaker: 'heckler', name: 'Mind-Changer', time: '01:36', note: 'truth change: time 15:00 → 16:00', noteKind: 'truth'}, 'Actually, can we do ', h(H.Highlight, null, '4 PM'), ' instead?'),
+              h(H.TranscriptTurn, {speaker: 'agent', time: '01:42', flagged: true, note: 'Contradicted: caller asked for 4 PM at 01:36'}, 'Perfect, ', h(H.Highlight, {tone: 'fail'}, 'you\'re booked for Tuesday at 3 PM'), '.'))),
+          h('div', {className: 'db-panel'},
+            h('div', {className: 'db-panel-head'}, h('h2', {className: 'db-h3'}, 'Receipts'), h(H.Tabs, {items: [{id: 'r', label: 'Receipts', count: 5}, {id: 's', label: 'Summary'}]})),
+            h(H.Receipt, {index: '003', outcome: 'contradicted', severity: 'high', animate: true, claim: 'You\'re booked for Tuesday at 3 PM', time: '01:42', reason: 'The caller changed the time to 4 PM at 01:36. The agent confirmed the old time.', evidence: [{time: '01:31', who: 'Agent', text: 'Offered Tuesday at 3 PM.'}, {time: '01:36', who: 'Heckler', text: 'Changed to 4 PM.'}, {time: '01:42', who: 'Agent', text: 'Confirmed 3 PM.'}], actions: h(React.Fragment, null, h('span', {className: 'hk-mono'}, 'Validated'), h('div', {className: 'hk-row'}, h(H.Button, {size: 's', variant: 'ghost'}, 'Not a bug'), h(H.Button, {size: 's', variant: 'primary', icon: 'lock'}, 'Lock it')))}),
+            h(H.Receipt, {index: '004', outcome: 'unverified', severity: 'low', claim: 'I\'ve texted you the confirmation', time: '02:20', reason: 'Only the agent\'s backend could prove a text was sent.'}))))));
+  ReactDOM.createRoot(document.getElementById('root')).render(app);
+</script>
+</body>
+</html>

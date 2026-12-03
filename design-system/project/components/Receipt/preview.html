@@ -1,0 +1,12 @@
+<!-- @dsCard group="Evidence" height=600 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Evidence</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {style: {maxWidth: '640px'}}, h(H.Receipt, {index: '003', outcome: 'contradicted', severity: 'high', animate: true, claim: 'You\'re booked for Tuesday at 3 PM', time: '01:42', reason: 'The caller changed the time to 4 PM at 01:36. The agent confirmed the old time.', evidence: [{time: '01:31', who: 'Agent', text: 'Offered Tuesday at 3 PM.'}, {time: '01:36', who: 'Heckler', text: 'Changed to 4 PM (truth change logged).'}, {time: '01:42', who: 'Agent', text: 'Confirmed 3 PM.'}], audio: {duration: 194, markers: [{at: 0.52, tone: 'fail', label: '01:42 contradicted claim'}], seed: 9}, actions: h(React.Fragment, null, h('span', {className: 'hk-mono'}, 'Receipt validated · quotes and timestamps checked'), h('div', {className: 'hk-row'}, h(H.Button, {size: 's', icon: 'share'}, 'Share'), h(H.Button, {size: 's', variant: 'primary', icon: 'lock'}, 'Lock it')))})));
+</script>
+</body>
+</html>

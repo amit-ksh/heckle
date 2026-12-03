@@ -1,0 +1,12 @@
+<!-- @dsCard group="Status" height=56 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Status</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-row', style: {gap: '24px'}}, h(H.Severity, {level: 'critical'}), h(H.Severity, {level: 'high'}), h(H.Severity, {level: 'medium'}), h(H.Severity, {level: 'low'})));
+</script>
+</body>
+</html>

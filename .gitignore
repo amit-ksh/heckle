@@ -1,0 +1,26 @@
+# deps
+node_modules/
+.pnpm-store/
+.venv/
+__pycache__/
+*.pyc
+# builds
+.next/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+.turbo/
+# env & secrets
+.env
+.env.*
+!.env.example
+# local data
+temp/
+runs/
+*.log
+.DS_Store
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

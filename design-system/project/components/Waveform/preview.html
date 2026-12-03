@@ -1,0 +1,12 @@
+<!-- @dsCard group="Evidence" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Evidence</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-col', style: {gap: '24px'}}, h(H.Waveform, {controls: true, duration: 194, seed: 4, markers: [{at: 0.52, tone: 'fail', label: 'Contradicted'}, {at: 0.31, tone: 'lime', label: 'Truth change'}]}), h(H.Waveform, {dual: true, bars: 96, height: 32, seed: 7, progress: 0.4})));
+</script>
+</body>
+</html>

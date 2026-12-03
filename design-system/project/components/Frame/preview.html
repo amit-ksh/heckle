@@ -1,0 +1,12 @@
+<!-- @dsCard group="Layout" height=300 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Layout</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-row', style: {gap: '24px', alignItems: 'stretch'}}, h(H.Frame, {label: 'Evidence', labelIndex: '002', style: {flex: 1, minHeight: '200px'}}, h('p', {style: {margin: '24px 0 0', color: 'var(--ink-muted)'}}, 'Paper frame with registration ticks.')), h(H.Frame, {tone: 'night', stipple: true, label: 'Stage', labelIndex: '001', style: {flex: 1.4, minHeight: '200px'}}, h('p', {className: 'display-m', style: {margin: '56px 0 0', fontSize: '36px', lineHeight: '40px'}}, 'Get heckled ', h('span', {className: 'hk-serif'}, 'first.')))));
+</script>
+</body>
+</html>

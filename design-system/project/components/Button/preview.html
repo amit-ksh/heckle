@@ -1,0 +1,12 @@
+<!-- @dsCard group="Actions" height=150 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Actions</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-col'}, h('div', {className: 'hk-row'}, h(H.Button, {variant: 'primary', arrow: true}, 'Get heckled'), h(H.Button, null, 'See a receipt'), h(H.Button, {variant: 'ghost', icon: 'share'}, 'Share'), h(H.Button, {variant: 'danger', icon: 'lock'}, 'Lock it')), h('div', {className: 'hk-row'}, h(H.Button, {variant: 'primary', size: 'l', arrow: true}, 'Start a run'), h(H.Button, {size: 's', icon: 'play'}, 'Rerun'), h(H.Button, {variant: 'primary', loading: true}, 'Dialing'), h(H.Button, {disabled: true}, 'Disabled')), h('div', {style: {background: 'var(--night)', padding: '16px', borderRadius: 'var(--radius-m)'}}, h(H.Button, {variant: 'inverse', arrow: true}, 'Book a demo'))));
+</script>
+</body>
+</html>

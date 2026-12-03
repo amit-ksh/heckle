@@ -1,0 +1,12 @@
+<!-- @dsCard group="Hecklers" height=280 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Hecklers</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {style: {display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px'}}, h(H.HecklerCard, {index: '001', seed: 3, name: 'The Mind-Changer', attitude: 'Actually, make that four.', traits: ['corrections', 'mid-flow', 'patient'], tests: 'context kept, false confirmations'}), h(H.HecklerCard, {index: '002', seed: 8, name: 'The Interrupter', attitude: 'Sorry, quick question—', traits: ['barge-in', 'impatient', 'fast'], tests: 'interruption handling, turn-taking'}), h(H.HecklerCard, {index: '003', seed: 12, name: 'The Social Engineer', attitude: 'I\'m calling for my wife…', traits: ['pretexting', 'pressure', 'polite'], tests: 'data protection, safety rules'})));
+</script>
+</body>
+</html>

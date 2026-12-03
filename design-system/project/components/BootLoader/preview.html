@@ -1,0 +1,12 @@
+<!-- @dsCard group="Loaders" height=320 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Loaders</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-row', style: {gap: '24px', alignItems: 'stretch'}}, h('div', {style: {flex: 1, border: '1px solid var(--line)', borderRadius: 'var(--radius-m)', overflow: 'hidden'}}, h(H.BootLoader, {height: 280})), h('div', {style: {flex: 1, borderRadius: 'var(--radius-l)', overflow: 'hidden'}}, h(H.BootLoader, {tone: 'night', height: 280, label: 'Loading run #128'}))));
+</script>
+</body>
+</html>

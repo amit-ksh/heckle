@@ -1,0 +1,12 @@
+<!-- @dsCard group="Brand" height=140 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Brand</title></head>
+<body>
+<div id="root" class="hk-pad"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  ReactDOM.createRoot(document.getElementById('root')).render(h('div', {className: 'hk-row', style: {gap: '24px', alignItems: 'flex-end'}}, h(H.LogoMark, {size: 16}), h(H.LogoMark, {size: 32}), h(H.LogoMark, {size: 64, animate: 'intro'}), h(H.LogoMark, {size: 64, animate: 'loop'}), h(H.LogoMark, {size: 64, tone: 'night', fixed: true})));
+</script>
+</body>
+</html>

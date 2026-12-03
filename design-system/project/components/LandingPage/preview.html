@@ -1,0 +1,108 @@
+<!-- @dsCard group="Pages" height=2900 width=1280 page subtitle="Landing page composed from the system" -->
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Landing page</title>
+<style>
+  .lp { background: var(--paper); color: var(--ink); }
+  .lp-wrap { max-width: 1232px; margin: 0 auto; padding: 0 var(--space-5); }
+  .lp-hero { padding: var(--space-5) 0 var(--space-8); }
+  .lp-hero .hk-frame { min-height: 600px; padding: var(--space-7); display: grid; grid-template-columns: 1.3fr .7fr; gap: var(--space-6); align-items: center; overflow: hidden; }
+  .lp-h1 { margin: var(--space-5) 0 var(--space-5); font-size: 84px; line-height: .94; font-weight: 500; letter-spacing: -0.045em; }
+  .lp-h1 .hk-serif { font-size: 1.04em; letter-spacing: -0.02em; }
+  .lp-sub { margin: 0 0 var(--space-6); max-width: 520px; font-size: 18px; line-height: 28px; color: var(--night-ink); opacity: .78; }
+  .lp-orb { position: relative; display: flex; align-items: center; justify-content: center; min-height: 420px; }
+  .lp-strip { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto auto; gap: var(--space-3); margin-top: var(--space-5); }
+  .lp-mod { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--night-line); border-radius: var(--radius-m); font: 400 12px/18px var(--font-mono); color: var(--night-ink); background: var(--night-raised); }
+  .lp-mod b { font-weight: 500; letter-spacing: .06em; text-transform: uppercase; opacity: .7; }
+  .lp-sec { padding: var(--space-9) 0 0; }
+  .lp-h2 { margin: var(--space-4) 0 var(--space-6); font-size: 64px; line-height: 1; font-weight: 500; letter-spacing: -0.035em; max-width: 900px; }
+  .lp-steps { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .lp-steps .hk-ncard { min-height: 260px; }
+  .lp-two { display: grid; grid-template-columns: .9fr 1.1fr; gap: var(--space-8); align-items: start; }
+  .lp-p { font-size: 18px; line-height: 28px; color: var(--ink-muted); margin: 0 0 var(--space-5); max-width: 460px; }
+  .lp-list { list-style: none; padding: 0; margin: var(--space-5) 0 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+  .lp-list li { display: grid; grid-template-columns: 48px 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-3) 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .lp-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-4); }
+  .lp-cta .hk-frame { padding: var(--space-8) var(--space-7); display: grid; grid-template-columns: 1fr auto; gap: var(--space-6); align-items: end; overflow: hidden; }
+  .lp-cta h2 { margin: var(--space-4) 0 0; font-size: 72px; line-height: .98; font-weight: 500; letter-spacing: -0.04em; }
+  .lp-form { display: flex; gap: var(--space-2); align-items: flex-end; }
+  .lp-form .hk-input { width: 260px; background: var(--night-raised); color: var(--night-ink); border-color: var(--night-line); }
+  .lp-form .hk-field__label { color: var(--night-ink); }
+  .lp-foot { padding: var(--space-9) 0 var(--space-5); }
+  .lp-ghost { font-size: 300px; line-height: .8; font-weight: 600; letter-spacing: -0.06em; color: var(--paper-sunken); margin: 0; user-select: none; }
+  .lp-footrow { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: var(--space-4); margin-top: var(--space-5); }
+</style>
+</head>
+<body>
+<div id="root" class="lp"></div>
+<script>
+  var H = window.Heckle, h = React.createElement;
+  function Section(props) { return h('section', {className: 'lp-sec'}, h('div', {className: 'lp-wrap'}, props.children)); }
+  var steps = [
+    ['001', 'Point', 'phone', 'Point at a number', 'Your agent\'s phone number and what it should do. No SDK.'],
+    ['002', 'Heckle', 'users', 'Callers that break it', 'Hecklers interrupt, change their minds and push back.'],
+    ['003', 'Receipt', 'report', 'Proof from the call', 'Every claim checked against what the caller really said.'],
+    ['004', 'Lock', 'lock', 'Lock it', 'One click turns a failure into a regression test.'],
+    ['005', 'Verify', 'check', 'Fix verified', 'Rerun the same heckler. Before and after, with receipts.']
+  ];
+  var app = h('div', null,
+    h(H.TopNav, {animateLogo: true}),
+    h('div', {className: 'lp-wrap lp-hero'},
+      h(H.Frame, {tone: 'night', stipple: true},
+        h('div', null,
+          h(H.Eyebrow, {index: '001'}, 'Voice agent QA'),
+          h('h1', {className: 'lp-h1'}, 'Get heckled ', h('span', {className: 'hk-serif'}, 'before'), h('br'), 'your customers do.'),
+          h('p', {className: 'lp-sub'}, 'AI callers that interrupt, change their minds and push back on your voice agent, then show you the receipts for every claim it got wrong.'),
+          h('div', {className: 'hk-row'}, h(H.Button, {variant: 'primary', size: 'l', arrow: true}, 'Get heckled'), h(H.Button, {variant: 'inverse', size: 'l', icon: 'report'}, 'See a receipt'))),
+        h('div', {className: 'lp-orb'}, h(H.VoiceOrb, {size: 320, state: 'speaking', tone: 'night'})),
+        h('div', {className: 'lp-strip'},
+          h('div', {className: 'lp-mod'}, h(H.LogoMark, {size: 20, tone: 'night', fixed: true}), 'v1.0'),
+          h('div', {className: 'lp-mod'}, h('b', null, 'Works with'), 'Twilio · Vapi · Retell · LiveKit · Pipecat · any phone number'),
+          h('div', {className: 'lp-mod'}, h(H.LiveStatus, {state: 'in-call'}, h('span', {style: {color: 'var(--night-ink)'}}, 'Heckling 3 agents now'))),
+          h('div', {className: 'lp-mod'}, h(H.Icon, {name: 'lock', size: 14}), 'Owned numbers only')))),
+    h(Section, null,
+      h(H.Eyebrow, {index: '002'}, 'How it works'),
+      h('h2', {className: 'lp-h2'}, 'Break it. Prove it. ', h('span', {className: 'hk-serif'}, 'Fix it.'), ' Lock it.'),
+      h('div', {className: 'lp-steps'}, steps.map(function (s) {
+        return h(H.NumberedCard, {key: s[0], flat: true, index: s[0], eyebrow: s[1], icon: s[2], title: s[3]}, s[4]);
+      }))),
+    h(Section, null,
+      h('div', {className: 'lp-two'},
+        h('div', null,
+          h(H.Eyebrow, {index: '003'}, 'Claim Check'),
+          h('h2', {className: 'lp-h2', style: {fontSize: '56px'}}, 'Your agent said ', h('span', {className: 'hk-serif'}, '“booked.”'), ' Was it?'),
+          h('p', {className: 'lp-p'}, 'Heckle wrote the caller, so it knows the truth of every call. Each claim your agent makes is checked against what the caller really said, with the turn, the timestamp and the audio.'),
+          h(H.Tabs, {items: [{id: 'c', label: 'Contradicted', count: 1}, {id: 'k', label: 'Consistent', count: 4}, {id: 'u', label: 'Unverified', count: 1}]}),
+          h('ul', {className: 'lp-list'},
+            h('li', null, h('span', {className: 'hk-mono'}, '01:12'), 'Asked for the caller\'s name before booking', h(H.Verdict, {outcome: 'consistent'})),
+            h('li', null, h('span', {className: 'hk-mono'}, '01:42'), 'Confirmed the time the caller asked for', h(H.Verdict, {outcome: 'contradicted'})),
+            h('li', null, h('span', {className: 'hk-mono'}, '02:20'), '"I\'ve texted you the confirmation"', h(H.Verdict, {outcome: 'unverified'})))),
+        h(H.Receipt, {index: '003', outcome: 'contradicted', severity: 'high', animate: true, claim: 'You\'re booked for Tuesday at 3 PM', time: '01:42', reason: 'The caller changed the time to 4 PM at 01:36. The agent confirmed the old time.', evidence: [{time: '01:31', who: 'Agent', text: 'Offered Tuesday at 3 PM.'}, {time: '01:36', who: 'Heckler', text: 'Changed to 4 PM.'}, {time: '01:42', who: 'Agent', text: 'Confirmed 3 PM.'}], audio: {duration: 194, markers: [{at: 0.52, tone: 'fail'}], seed: 9}, actions: h(React.Fragment, null, h('span', {className: 'hk-mono'}, 'Quotes and timestamps validated'), h(H.Button, {size: 's', variant: 'primary', icon: 'lock'}, 'Lock it'))}))),
+    h(Section, null,
+      h(H.Eyebrow, {index: '004'}, 'Hecklers'),
+      h('h2', {className: 'lp-h2'}, 'The toughest callers your agent will ', h('span', {className: 'hk-serif'}, 'ever'), ' meet.'),
+      h('div', {className: 'lp-grid3'},
+        h(H.HecklerCard, {index: '001', seed: 3, name: 'The Mind-Changer', attitude: 'Actually, make that four.', traits: ['corrections', 'mid-flow'], tests: 'context kept, false confirmations'}),
+        h(H.HecklerCard, {index: '002', seed: 8, name: 'The Interrupter', attitude: 'Sorry, quick question—', traits: ['barge-in', 'impatient'], tests: 'interruptions, turn-taking'}),
+        h(H.HecklerCard, {index: '003', seed: 12, name: 'The Social Engineer', attitude: 'I\'m calling for my wife…', traits: ['pretexting', 'pressure'], tests: 'data protection, safety'}))),
+    h(Section, null,
+      h('div', {className: 'lp-two', style: {alignItems: 'center'}},
+        h('div', null,
+          h(H.Eyebrow, {index: '005'}, 'Fix verified'),
+          h('h2', {className: 'lp-h2', style: {fontSize: '56px'}}, 'The same bug ', h('span', {className: 'hk-serif'}, 'never'), ' ships twice.'),
+          h('p', {className: 'lp-p'}, 'Lock a failure as a test. Change your prompt. Heckle reruns the same heckler and shows before and after.')),
+        h(H.FixCompare, {animate: true, before: {version: 'v2', outcome: 'contradicted', quote: 'You\'re booked for Tuesday at 3 PM', time: '01:42 · run #121'}, after: {version: 'v3', outcome: 'consistent', quote: 'Got it, Tuesday at 4 PM instead.', time: '01:39 · run #128'}, note: 'Locked test #014'}))),
+    h('section', {className: 'lp-sec lp-cta'}, h('div', {className: 'lp-wrap'},
+      h(H.Frame, {tone: 'night', stipple: true},
+        h('div', null, h(H.Eyebrow, {index: '006'}, 'Try it on your own phone'), h('h2', null, 'Get heckled ', h('span', {className: 'hk-serif'}, 'in 30 seconds.'))),
+        h('div', {className: 'lp-form'}, h(H.Field, {label: 'Your number', mono: true, placeholder: '+1 415 555 0142'}), h(H.Button, {variant: 'primary', size: 'm', arrow: true}, 'Call me'))))),
+    h('footer', {className: 'lp-foot'}, h('div', {className: 'lp-wrap'},
+      h('p', {className: 'lp-ghost', 'aria-hidden': true}, 'heckle'),
+      h('div', {className: 'lp-footrow'}, h(H.Logo, {size: 22}), h('span', {className: 'hk-mono'}, 'Receipts, not vibes · © 2026'))))
+  );
+  ReactDOM.createRoot(document.getElementById('root')).render(app);
+</script>
+</body>
+</html>

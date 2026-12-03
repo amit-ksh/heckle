@@ -1,0 +1,72 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-03T15:30:45Z"
+  },
+  "title": "Heckle",
+  "namespace": "Heckle",
+  "libraries": [
+    {
+      "name": "react",
+      "version": "18"
+    },
+    {
+      "name": "react-dom",
+      "version": "18"
+    },
+    {
+      "name": "gsap",
+      "version": "3.12.5",
+      "global": "gsap",
+      "file": "components/lib/gsap.min.js"
+    }
+  ],
+  "sections": {},
+  "groups": [
+    "Logos"
+  ],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos",
+      "tile": "m",
+      "order": [
+        "heckle-mark.svg",
+        "heckle-mark-on-dark.svg",
+        "heckle-mark-mono.svg"
+      ],
+      "files": {
+        "heckle-mark.svg": {
+          "name": "heckle-mark.svg",
+          "blob": "90ad3d0eb75114d052605808d6bad964",
+          "size": 452,
+          "type": "image/svg+xml"
+        },
+        "heckle-mark-on-dark.svg": {
+          "name": "heckle-mark-on-dark.svg",
+          "blob": "564c4cbe0084f715414b194f72cc8eed",
+          "size": 452,
+          "type": "image/svg+xml"
+        },
+        "heckle-mark-mono.svg": {
+          "name": "heckle-mark-mono.svg",
+          "blob": "dc6815ea92e52855662cfe2756b0e748",
+          "size": 549,
+          "type": "image/svg+xml"
+        }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "lastChange": {
+    "by": "Claude",
+    "at": "2026-12-03T15:30:45Z",
+    "via": "Claude Code",
+    "note": "Created Heckle design system: tokens, logo, 29 components, loaders, landing and dashboard pages"
+  }
+}
