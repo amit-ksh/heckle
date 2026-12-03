@@ -70,6 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         evidence.findings,
         evidence.verification,
         evidence.reports,
+        evidence.workspace_stats,
         integrations.twilio,
         integrations.public,
         relay.router,

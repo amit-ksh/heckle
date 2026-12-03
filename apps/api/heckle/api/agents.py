@@ -1,23 +1,26 @@
 """Workspace-scoped agent and version endpoints."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require, safe_phone
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
+from heckle.api.runs import calls_by_run, pass_rate, verdict_counts
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
 
 router = APIRouter(tags=["agents"], responses=errors(401, 404, 409, 422, 503))
 
 
-def agent_view(agent: m.Agent, version: m.AgentVersion | None) -> s.Agent:
+def agent_view(
+    agent: m.Agent, version: m.AgentVersion | None, last_run: s.LastRun | None = None
+) -> s.Agent:
     authorisation = None
     if agent.authorisation_kind and agent.authorisation_attested_by:
         authorisation = s.Authorisation(
@@ -37,6 +40,7 @@ def agent_view(agent: m.Agent, version: m.AgentVersion | None) -> s.Agent:
         simulated_agent_bug=agent.simulated_agent_bug,
         authorisation=authorisation,
         latest_version=s.AgentVersion.model_validate(version) if version else None,
+        last_run=last_run,
         created_at=agent.created_at,
         updated_at=agent.updated_at,
     )
@@ -70,6 +74,48 @@ async def latest_versions(
     return {version.agent_id: version for version in rows}
 
 
+async def agent_views(session: Session, ctx: Context, rows: list[m.Agent]) -> list[s.Agent]:
+    if not rows:
+        return []
+    agent_ids = [row.id for row in rows]
+    versions = await latest_versions(session, ctx, agent_ids)
+    rank = func.row_number().over(
+        partition_by=m.AgentVersion.agent_id,
+        order_by=(m.Run.created_at.desc(), m.Run.id.desc()),
+    )
+    ranked = (
+        select(m.Run.id, m.AgentVersion.agent_id, rank.label("rank"))
+        .join(m.AgentVersion, m.AgentVersion.id == m.Run.agent_version_id)
+        .where(
+            m.Run.workspace_id == ctx.workspace_id,
+            m.AgentVersion.workspace_id == ctx.workspace_id,
+            m.AgentVersion.agent_id.in_(agent_ids),
+        )
+        .subquery()
+    )
+    latest = (
+        await session.execute(
+            select(m.Run, ranked.c.agent_id)
+            .join(ranked, ranked.c.id == m.Run.id)
+            .where(m.Run.workspace_id == ctx.workspace_id, ranked.c.rank == 1)
+        )
+    ).all()
+    calls = await calls_by_run(session, ctx.workspace_id, [run.id for run, _ in latest])
+    last_runs = {}
+    for run, agent_id in latest:
+        run_calls = calls.get(run.id, [])
+        last_runs[agent_id] = s.LastRun(
+            id=run.id,
+            status=cast(s.RunStatus, run.status),
+            pass_rate=pass_rate(verdict_counts(run_calls)),
+            started_at=min(
+                (call.started_at for call in run_calls if call.started_at is not None),
+                default=run.created_at,
+            ),
+        )
+    return [agent_view(row, versions.get(row.id), last_runs.get(row.id)) for row in rows]
+
+
 @router.get("/agents", operation_id="listAgents")
 async def list_agents(
     session: Session,
@@ -78,9 +124,8 @@ async def list_agents(
     limit: Limit = 20,
 ) -> s.Page[s.Agent]:
     rows = await AgentRepository(session, ctx.workspace_id).page(cursor, limit + 1)
-    versions = await latest_versions(session, ctx, [row.id for row in rows])
-    items = [agent_view(row, versions.get(row.id)) for row in rows]
-    items, next_cursor = paginate(items, limit)
+    page, next_cursor = paginate(rows, limit)
+    items = await agent_views(session, ctx, page)
     return s.Page[s.Agent](items=items, next_cursor=next_cursor)
 
 
@@ -115,8 +160,7 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
 @router.get("/agents/{id}", operation_id="getAgent")
 async def get_agent(id: s.Id, session: Session, ctx: Context) -> s.Agent:
     agent = await require(AgentRepository(session, ctx.workspace_id), id)
-    versions = await latest_versions(session, ctx, [id])
-    return agent_view(agent, versions.get(id))
+    return (await agent_views(session, ctx, [agent]))[0]
 
 
 @router.patch("/agents/{id}", operation_id="updateAgent")
@@ -140,8 +184,7 @@ async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Con
             )
     updated = await repo.update(agent.id, **changes)
     assert updated is not None
-    versions = await latest_versions(session, ctx, [agent.id])
-    return agent_view(updated, versions.get(agent.id))
+    return (await agent_views(session, ctx, [updated]))[0]
 
 
 @router.post("/agents/{id}/authorise", operation_id="authoriseAgent")
@@ -175,8 +218,38 @@ async def authorise_agent(
             "evidence": evidence,
         },
     )
-    versions = await latest_versions(session, ctx, [id])
-    return agent_view(updated, versions.get(id))
+    return (await agent_views(session, ctx, [updated]))[0]
+
+
+@router.get("/agents/{id}/versions", operation_id="listAgentVersions")
+async def list_agent_versions(
+    id: s.Id, session: Session, ctx: Context, cursor: Cursor = None, limit: Limit = 20
+) -> s.Page[s.AgentVersion]:
+    await require(AgentRepository(session, ctx.workspace_id), id)
+    query = select(m.AgentVersion).where(
+        m.AgentVersion.workspace_id == ctx.workspace_id, m.AgentVersion.agent_id == id
+    )
+    if cursor is not None:
+        version = await require(
+            WorkspaceScopedRepository(session, ctx.workspace_id, m.AgentVersion), cursor
+        )
+        if version.agent_id != id:
+            raise missing("Agent version")
+        query = query.where(
+            tuple_(m.AgentVersion.created_at, m.AgentVersion.id)
+            < tuple_(version.created_at, version.id)
+        )
+    rows = (
+        await session.scalars(
+            query.order_by(m.AgentVersion.created_at.desc(), m.AgentVersion.id.desc()).limit(
+                limit + 1
+            )
+        )
+    ).all()
+    return s.Page[s.AgentVersion](
+        items=[s.AgentVersion.model_validate(version) for version in rows[:limit]],
+        next_cursor=rows[limit - 1].id if len(rows) > limit else None,
+    )
 
 
 @router.post("/agents/{id}/versions", operation_id="createAgentVersion", status_code=201)

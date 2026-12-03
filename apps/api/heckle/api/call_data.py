@@ -1,10 +1,10 @@
 """Project recorded call evidence onto the public API schemas."""
 
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from statistics import median
 from typing import Any
 
-import boto3  # type: ignore[import-untyped]
-from botocore.config import Config  # type: ignore[import-untyped]
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,9 @@ from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import WorkspaceScopedRepository
-from heckle.judge.analysis import Citation, Turn, validate_receipt
+from heckle.judge.analysis import Citation, Turn, response_latencies, validate_receipt
+from heckle.judge.metrics import percentile
+from heckle.storage import recording_client
 
 CONNECTION_FAILURES = {
     m.CallStatus.NO_ANSWER,
@@ -23,46 +25,39 @@ CONNECTION_FAILURES = {
 }
 
 
-def audio_snippet(settings: Settings | None, raw: Any) -> s.AudioSnippet | None:
-    if settings is None or not isinstance(raw, dict):
+def signed_audio(settings: Settings | None, key: str | None) -> s.CallAudio | None:
+    if settings is None or not key:
         return None
-    key, start, end = raw.get("key"), raw.get("start_ms"), raw.get("end_ms")
-    if (
-        not isinstance(key, str)
-        or not key
-        or not isinstance(start, int)
-        or not isinstance(end, int)
-        or not 0 <= start < end
-        or not settings.r2_endpoint
-        or not settings.r2_access_key_id.get_secret_value()
-        or not settings.r2_secret_access_key.get_secret_value()
-    ):
+    client = recording_client(settings)
+    if client is None:
         return None
-    client = boto3.client(
-        "s3",
-        endpoint_url=settings.r2_endpoint,
-        region_name="auto",
-        config=Config(signature_version="s3v4"),
-        aws_access_key_id=settings.r2_access_key_id.get_secret_value(),
-        aws_secret_access_key=settings.r2_secret_access_key.get_secret_value(),
-    )
+    expires_at = datetime.now(UTC) + timedelta(minutes=5)
     url = client.generate_presigned_url(
         "get_object",
         Params={"Bucket": settings.r2_bucket, "Key": key},
         ExpiresIn=300,
     )
-    return s.AudioSnippet(
-        url=url,
-        start_ms=start,
-        end_ms=end,
-        expires_at=datetime.now(UTC) + timedelta(minutes=5),
-    )
+    return s.CallAudio(url=url, expires_at=expires_at)
+
+
+def audio_snippet(settings: Settings | None, raw: Any) -> s.AudioSnippet | None:
+    if not isinstance(raw, dict):
+        return None
+    key, start, end = raw.get("key"), raw.get("start_ms"), raw.get("end_ms")
+    if not isinstance(key, str) or not isinstance(start, int) or not isinstance(end, int):
+        return None
+    if not 0 <= start < end:
+        return None
+    audio = signed_audio(settings, key)
+    if audio is None:
+        return None
+    return s.AudioSnippet(url=audio.url, start_ms=start, end_ms=end, expires_at=audio.expires_at)
 
 
 def receipt_view(
     id: str,
     raw: dict[str, Any],
-    turns: dict[str, s.TranscriptTurn],
+    turns: dict[str, Turn],
     *,
     validated: bool,
     settings: Settings | None,
@@ -79,7 +74,7 @@ def receipt_view(
         and bool(evidence)
         and validate_receipt(
             [Citation(turn_id=q.turn_id, quote=q.quote, at_ms=q.offset_ms) for q in evidence],
-            {key: Turn.model_validate(turn.model_dump()) for key, turn in turns.items()},
+            turns,
         )
     )
     return s.Receipt(
@@ -103,19 +98,51 @@ async def call_view(
     call: m.Call,
     settings: Settings | None = None,
 ) -> s.Call:
-    workspace_id = call.workspace_id
+    return (await call_views(session, call.workspace_id, [call], settings))[0]
+
+
+async def call_views(
+    session: AsyncSession,
+    workspace_id: str,
+    calls: list[m.Call],
+    settings: Settings | None = None,
+) -> list[s.Call]:
+    if not calls:
+        return []
+    ids = [call.id for call in calls]
     timelines = await WorkspaceScopedRepository(session, workspace_id, m.Timeline).list(
-        m.Timeline.call_id == call.id,
+        m.Timeline.call_id.in_(ids),
     )
-    timeline = timelines[0] if timelines else None
+    by_call = {row.call_id: row for row in timelines}
+    claims: dict[str, list[m.Claim]] = defaultdict(list)
+    verdicts: dict[str, list[m.Verdict]] = defaultdict(list)
+    for row in await WorkspaceScopedRepository(session, workspace_id, m.Claim).list(
+        m.Claim.call_id.in_(ids)
+    ):
+        claims[row.call_id].append(row)
+    for verdict in await WorkspaceScopedRepository(session, workspace_id, m.Verdict).list(
+        m.Verdict.call_id.in_(ids)
+    ):
+        verdicts[verdict.call_id].append(verdict)
+    return [
+        project_call(call, by_call.get(call.id), claims[call.id], verdicts[call.id], settings)
+        for call in calls
+    ]
+
+
+def project_call(
+    call: m.Call,
+    timeline: m.Timeline | None,
+    claim_rows: list[m.Claim],
+    verdict_rows: list[m.Verdict],
+    settings: Settings | None,
+) -> s.Call:
     turns = [s.TranscriptTurn.model_validate(turn) for turn in timeline.turns] if timeline else []
-    by_id = {turn.id: turn for turn in turns}
+    by_id = {turn.id: Turn.model_validate(turn.model_dump()) for turn in turns}
     claims = []
     verdicts = []
     if call.status not in CONNECTION_FAILURES:
-        for row in await WorkspaceScopedRepository(session, workspace_id, m.Claim).list(
-            m.Claim.call_id == call.id
-        ):
+        for row in claim_rows:
             receipt = receipt_view(row.id, row.receipt, by_id, validated=True, settings=settings)
             source = by_id.get(row.turn_id)
             outcome = row.outcome if receipt.validated else m.ClaimOutcome.UNVERIFIED
@@ -132,9 +159,7 @@ async def call_view(
                     receipt=receipt,
                 )
             )
-        for verdict in await WorkspaceScopedRepository(session, workspace_id, m.Verdict).list(
-            m.Verdict.call_id == call.id
-        ):
+        for verdict in verdict_rows:
             receipt = receipt_view(
                 verdict.id,
                 verdict.receipt,
@@ -168,6 +193,14 @@ async def call_view(
             for outcome in m.ClaimOutcome
         }
     )
+    metrics = dict(timeline.metrics) if timeline else {}
+    lags = response_latencies(turns)
+    for speaker in ("agent", "heckler"):
+        samples = lags[speaker]
+        metrics[f"{speaker}_latency_p50_ms"] = round(median(samples)) if samples else None
+        metrics[f"{speaker}_latency_p95_ms"] = percentile(samples, 0.95)
+    metrics.setdefault("latency_p50_ms", metrics["agent_latency_p50_ms"])
+    metrics["latency_p95_ms"] = metrics["agent_latency_p95_ms"]
     return s.Call(
         id=call.id,
         run_id=call.run_id,
@@ -180,9 +213,9 @@ async def call_view(
         duration_ms=duration,
         started_at=call.started_at,
         ended_at=call.ended_at,
-        summary=timeline.metrics.get("summary", "") if timeline else "",
+        summary=metrics.get("summary", ""),
         turns=turns,
-        metrics=s.CallMetrics.model_validate(timeline.metrics) if timeline else s.CallMetrics(),
+        metrics=s.CallMetrics.model_validate(metrics),
         truth_ledger=[s.TruthChange.model_validate(item) for item in timeline.truth_ledger]
         if timeline
         else [],

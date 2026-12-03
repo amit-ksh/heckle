@@ -96,7 +96,9 @@ class TwilioTelephony:
         )
         if not recordings or recordings[0].status != "completed":
             return None
-        sid = recordings[0].sid
+        return await self.download_recording(recordings[0].sid)
+
+    async def download_recording(self, sid: str) -> bytes:
         if not re.fullmatch(r"RE[0-9a-fA-F]{32}", sid):
             raise ValueError("Invalid recording SID")
         url = f"https://api.twilio.com/2010-04-01/Accounts/{self.auth[0]}/Recordings/{sid}.wav"

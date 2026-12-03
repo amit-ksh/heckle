@@ -2,15 +2,11 @@
 
 import argparse
 import csv
-from math import ceil
 from pathlib import Path
 
 from heckle.domain.models import ClaimOutcome
 from heckle.judge.analysis import Result
-
-
-def _percentile(values: list[int], percentile: float) -> int | None:
-    return sorted(values)[ceil(percentile * len(values)) - 1] if values else None
+from heckle.judge.metrics import percentile
 
 
 def append_result(output: Path, result: Result) -> None:
@@ -35,8 +31,8 @@ def append_result(output: Path, result: Result) -> None:
     }
     for role in ("agent", "heckler"):
         samples = result.relay_latency_ms[role]
-        row[f"{role}_relay_latency_p50_ms"] = _percentile(samples, 0.50)
-        row[f"{role}_relay_latency_p95_ms"] = _percentile(samples, 0.95)
+        row[f"{role}_relay_latency_p50_ms"] = percentile(samples, 0.50)
+        row[f"{role}_relay_latency_p95_ms"] = percentile(samples, 0.95)
     for outcome in ClaimOutcome:
         row[outcome.value] = sum(claim.outcome == outcome for claim in result.claims)
     for tier in ("fast", "smart"):

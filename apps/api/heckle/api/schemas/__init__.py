@@ -89,6 +89,13 @@ class AgentVersion(Output):
     created_at: datetime
 
 
+class LastRun(Output):
+    id: Id
+    status: RunStatus
+    pass_rate: float | None
+    started_at: datetime
+
+
 class Agent(Output):
     model_config = ConfigDict(json_schema_serialization_defaults_required=False)
 
@@ -101,6 +108,7 @@ class Agent(Output):
     prompt: str | None
     authorisation: Authorisation | None
     latest_version: AgentVersion | None
+    last_run: LastRun | None = None
     simulated_agent_bug: bool = False
     created_at: datetime
     updated_at: datetime
@@ -186,6 +194,12 @@ class Scenario(ScenarioCreate, Output):
     gauntlet_id: Id | None
 
 
+class ScenarioRegeneration(Output):
+    job_id: Id
+    status: GenerationStatus
+    scenario: Scenario | None = None
+
+
 class GauntletGenerate(Input):
     name: Text = "Booking basics"
     scenario_count: int = Field(default=5, ge=5, le=10)
@@ -214,6 +228,7 @@ class RunCreate(Input):
     budget_cents: Money
     max_call_duration_ms: CallLength
     confirm: StrictBool = False
+    repeat: int = Field(default=1, strict=True, ge=1, le=5)
 
 
 class RunEstimate(Output):
@@ -251,6 +266,13 @@ class RunSummary(Output):
     agent_version_id: Id
     agent_version_label: str
     agent_name: str
+    agent_id: Id
+    pass_rate: float | None = None
+    contradicted_count: int = 0
+    verdict_counts: dict[VerdictOutcome, int] = Field(default_factory=dict)
+    fixes_verified_count: int = 0
+    latency_p50_ms: int | None = None
+    latency_p95_ms: int | None = None
     gauntlet_id: Id | None
     scenario_id: Id | None
     budget_cents: int
@@ -287,9 +309,20 @@ class TruthChange(Output):
 
 class CallMetrics(Output):
     latency_p50_ms: int | None = None
+    latency_p95_ms: int | None = None
+    agent_latency_p50_ms: int | None = None
+    agent_latency_p95_ms: int | None = None
+    heckler_latency_p50_ms: int | None = None
+    heckler_latency_p95_ms: int | None = None
     longest_silence_ms: int | None = None
     overlap_count: int = 0
     evidence_timing: Literal["relay_events", "audio"] | None = None
+
+
+class CallAudio(Output):
+    url: str
+    expires_at: datetime
+    channels: tuple[Literal["agent"], Literal["heckler"]] = ("agent", "heckler")
 
 
 class AudioSnippet(Output):
@@ -338,6 +371,7 @@ class Verdict(Output):
 
 
 class Call(CallSummary):
+    audio: CallAudio | None = None
     summary: str
     turns: list[TranscriptTurn]
     truth_ledger: list[TruthChange]
@@ -353,6 +387,7 @@ class FindingUpdate(Input):
 
 class Finding(Output):
     id: Id
+    run_id: Id
     call_id: Id
     scenario_id: Id
     heckler_name: str
@@ -366,17 +401,6 @@ class Finding(Output):
     expected: str
     actual: str
     receipts: list[Receipt]
-    created_at: datetime
-
-
-class LockedTest(Output):
-    id: Id
-    number: int | None
-    source_finding_id: Id
-    scenario: Scenario
-    heckler_name: str
-    identity: Identity
-    failing_moment: Receipt
     created_at: datetime
 
 
@@ -401,6 +425,25 @@ class Verification(Output):
     outcome: VerificationResult | None
     like_for_like: bool | None
     created_at: datetime
+
+
+class LockedTest(Output):
+    id: Id
+    number: int | None
+    source_finding_id: Id
+    scenario: Scenario
+    heckler_name: str
+    identity: Identity
+    failing_moment: Receipt
+    latest_verification: Verification | None = None
+    created_at: datetime
+
+
+class WorkspaceStats(Output):
+    fixes_verified: int
+    runs: int
+    calls: int
+    contradicted: int
 
 
 class ReportCardCreate(Input):
