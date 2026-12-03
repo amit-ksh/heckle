@@ -1035,6 +1035,21 @@
             "title": "Quote",
             "type": "string"
           },
+          "speaker": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "heckler"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker"
+          },
           "turn_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Turn Id",
@@ -1044,7 +1059,8 @@
         "required": [
           "turn_id",
           "quote",
-          "offset_ms"
+          "offset_ms",
+          "speaker"
         ],
         "title": "EvidenceQuote",
         "type": "object"
@@ -1090,6 +1106,18 @@
           "likely_cause": {
             "title": "Likely Cause",
             "type": "string"
+          },
+          "locked_test_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Test Id"
           },
           "receipts": {
             "items": {
@@ -1141,6 +1169,7 @@
           "category",
           "severity",
           "status",
+          "locked_test_id",
           "resolution_reason",
           "likely_cause",
           "expected",
@@ -1155,7 +1184,8 @@
         "enum": [
           "open",
           "confirmed",
-          "not_a_bug"
+          "not_a_bug",
+          "locked"
         ],
         "title": "FindingStatus",
         "type": "string"
@@ -1790,13 +1820,49 @@
         "title": "PublicHeckle",
         "type": "object"
       },
+      "PublicHeckleClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "signup_token": {
+            "minLength": 1,
+            "title": "Signup Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signup_token"
+        ],
+        "title": "PublicHeckleClaim",
+        "type": "object"
+      },
       "PublicHeckleRequest": {
         "additionalProperties": false,
         "properties": {
+          "agent_description": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Description"
+          },
           "heckler_id": {
-            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
-            "title": "Heckler Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to The Mind-Changer.",
+            "title": "Heckler Id"
           },
           "phone_number": {
             "minLength": 1,
@@ -1810,17 +1876,122 @@
             "type": "string"
           },
           "verification_token": {
-            "minLength": 1,
-            "title": "Verification Token",
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A future number-verification flow will issue a short-lived token after the visitor proves control of the number. The token is bound to that number and single-use. Simulated calls can omit it.",
+            "title": "Verification Token"
+          }
+        },
+        "required": [
+          "phone_number"
+        ],
+        "title": "PublicHeckleRequest",
+        "type": "object"
+      },
+      "PublicHeckleStatus": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "signup_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signup Token"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "dialling",
+              "heckling",
+              "judging",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "teaser": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "teaser",
+          "signup_token"
+        ],
+        "title": "PublicHeckleStatus",
+        "type": "object"
+      },
+      "RateLimitDetails": {
+        "properties": {
+          "retry_after_seconds": {
+            "exclusiveMinimum": 0.0,
+            "title": "Retry After Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retry_after_seconds"
+        ],
+        "title": "RateLimitDetails",
+        "type": "object"
+      },
+      "RateLimitErrorBody": {
+        "properties": {
+          "code": {
+            "const": "rate_limited",
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/RateLimitDetails"
+          },
+          "message": {
+            "title": "Message",
             "type": "string"
           }
         },
         "required": [
-          "phone_number",
-          "heckler_id",
-          "verification_token"
+          "code",
+          "message",
+          "details"
         ],
-        "title": "PublicHeckleRequest",
+        "title": "RateLimitErrorBody",
+        "type": "object"
+      },
+      "RateLimitResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/RateLimitErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "RateLimitResponse",
         "type": "object"
       },
       "Receipt": {
@@ -1905,6 +2076,24 @@
             "title": "Fixes Verified",
             "type": "integer"
           },
+          "gauntlet_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gauntlet Name"
+          },
+          "hecklers_used": {
+            "items": {
+              "$ref": "#/components/schemas/ReportHeckler"
+            },
+            "title": "Hecklers Used",
+            "type": "array"
+          },
           "id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Id",
@@ -1972,6 +2161,8 @@
           "share_url",
           "agent_name",
           "agent_version_label",
+          "gauntlet_name",
+          "hecklers_used",
           "pass_rate",
           "findings_by_severity",
           "claims",
@@ -1996,6 +2187,25 @@
           }
         },
         "title": "ReportCardCreate",
+        "type": "object"
+      },
+      "ReportHeckler": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportHeckler",
         "type": "object"
       },
       "Run": {
@@ -3280,7 +3490,8 @@
         "enum": [
           "fix_verified",
           "still_failing",
-          "new_failure"
+          "new_failure",
+          "connection_failed"
         ],
         "title": "VerificationResult",
         "type": "string"
@@ -6014,11 +6225,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/RateLimitResponse"
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit resets.",
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
@@ -6042,6 +6262,196 @@
           }
         },
         "summary": "Request Public Heckle",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/public/heckles/{id}": {
+      "get": {
+        "operationId": "getPublicHeckle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicHeckleStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit resets.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Get Public Heckle",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/public/heckles/{id}/claim": {
+      "post": {
+        "operationId": "claimPublicHeckle",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicHeckleClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Claim Public Heckle",
         "tags": [
           "public"
         ]

@@ -352,6 +352,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/public/heckles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Public Heckle */
+        get: operations["getPublicHeckle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/public/heckles/{id}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Claim Public Heckle */
+        post: operations["claimPublicHeckle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/r/{token}": {
         parameters: {
             query?: never;
@@ -928,6 +962,8 @@ export interface components {
             offset_ms: number;
             /** Quote */
             quote: string;
+            /** Speaker */
+            speaker: ("agent" | "heckler") | null;
             /** Turn Id */
             turn_id: string;
         };
@@ -954,6 +990,8 @@ export interface components {
             id: string;
             /** Likely Cause */
             likely_cause: string;
+            /** Locked Test Id */
+            locked_test_id: string | null;
             /** Receipts */
             receipts: components["schemas"]["Receipt"][];
             /** Resolution Reason */
@@ -971,7 +1009,7 @@ export interface components {
          * FindingStatus
          * @enum {string}
          */
-        FindingStatus: "open" | "confirmed" | "not_a_bug";
+        FindingStatus: "open" | "confirmed" | "not_a_bug" | "locked";
         /** FindingUpdate */
         FindingUpdate: {
             /** Reason */
@@ -1192,16 +1230,62 @@ export interface components {
              */
             status: "queued";
         };
+        /** PublicHeckleClaim */
+        PublicHeckleClaim: {
+            /** Signup Token */
+            signup_token: string;
+        };
         /** PublicHeckleRequest */
         PublicHeckleRequest: {
-            /** Heckler Id */
-            heckler_id: string;
+            /** Agent Description */
+            agent_description?: string | null;
+            /**
+             * Heckler Id
+             * @description Defaults to The Mind-Changer.
+             */
+            heckler_id?: string | null;
             /** Phone Number */
             phone_number: string;
             /** Phone Region */
             phone_region?: string;
-            /** Verification Token */
-            verification_token: string;
+            /**
+             * Verification Token
+             * @description A future number-verification flow will issue a short-lived token after the visitor proves control of the number. The token is bound to that number and single-use. Simulated calls can omit it.
+             */
+            verification_token?: string | null;
+        };
+        /** PublicHeckleStatus */
+        PublicHeckleStatus: {
+            /** Id */
+            id: string;
+            /** Signup Token */
+            signup_token: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "dialling" | "heckling" | "judging" | "done" | "failed";
+            teaser: components["schemas"]["Receipt"] | null;
+        };
+        /** RateLimitDetails */
+        RateLimitDetails: {
+            /** Retry After Seconds */
+            retry_after_seconds: number;
+        };
+        /** RateLimitErrorBody */
+        RateLimitErrorBody: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "rate_limited";
+            details: components["schemas"]["RateLimitDetails"];
+            /** Message */
+            message: string;
+        };
+        /** RateLimitResponse */
+        RateLimitResponse: {
+            error: components["schemas"]["RateLimitErrorBody"];
         };
         /** Receipt */
         Receipt: {
@@ -1233,6 +1317,10 @@ export interface components {
             };
             /** Fixes Verified */
             fixes_verified: number;
+            /** Gauntlet Name */
+            gauntlet_name: string | null;
+            /** Hecklers Used */
+            hecklers_used: components["schemas"]["ReportHeckler"][];
             /** Id */
             id: string;
             /** Pass Rate */
@@ -1258,6 +1346,13 @@ export interface components {
              * @enum {string}
              */
             visibility?: "private" | "public";
+        };
+        /** ReportHeckler */
+        ReportHeckler: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** Run */
         Run: {
@@ -1649,7 +1744,7 @@ export interface components {
          * VerificationResult
          * @enum {string}
          */
-        VerificationResult: "fix_verified" | "still_failing" | "new_failure";
+        VerificationResult: "fix_verified" | "still_failing" | "new_failure" | "connection_failed";
         /** VerificationSide */
         VerificationSide: {
             /** Agent Version Label */
@@ -3577,8 +3672,150 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Too Many Requests */
+            /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    /** @description Seconds until the rate limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPublicHeckle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicHeckleStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds until the rate limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    claimPublicHeckle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicHeckleClaim"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportCard"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
