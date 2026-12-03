@@ -5,17 +5,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CallLoader, FixCompare, Icon, Verdict, type Outcome } from "@heckle/ui";
 import { clock } from "@/components/runs/format";
 import type { Schemas } from "@/lib/api/client";
-import { qk, useGetCall, useGetVerification } from "@/lib/api/hooks";
+import { qk, useGetVerification } from "@/lib/api/hooks";
 
 type S = Schemas;
 
-const RESULT: Record<S["VerificationResult"], "fix-verified" | "still-failing" | "new-failure"> = {
+type Judged = Exclude<S["VerificationResult"], "connection_failed">;
+
+const RESULT: Record<Judged, "fix-verified" | "still-failing" | "new-failure"> = {
   fix_verified: "fix-verified",
   still_failing: "still-failing",
   new_failure: "new-failure",
 };
 
-export const RESULT_LABEL: Record<S["VerificationResult"], string> = {
+export const RESULT_LABEL: Record<Judged, string> = {
   fix_verified: "Fix verified",
   still_failing: "Still failing",
   new_failure: "New failure",
@@ -28,7 +30,7 @@ function moment(receipt: S["Receipt"] | null): { quote: string; time?: string } 
   return e ? { quote: e.quote, time: clock(e.offset_ms) } : { quote: "No quote recorded for this side." };
 }
 
-function Compare({ v, outcome }: { v: S["Verification"]; outcome: S["VerificationResult"] }) {
+function Compare({ v, outcome }: { v: S["Verification"]; outcome: Judged }) {
   const before = moment(v.before.receipt);
   const after = moment(v.after?.receipt ?? null);
   const fixed = outcome === "fix_verified";
@@ -49,13 +51,7 @@ function Compare({ v, outcome }: { v: S["Verification"]; outcome: S["Verificatio
 /** Polls a verification and shows what it found. A call that never connected is never a failure. */
 export function VerifyResult({ id, versionLabel }: { id: string; versionLabel: string }) {
   const qc = useQueryClient();
-  // Whether to keep polling depends on the after call, which only exists once the verification has one.
-  const first = useGetVerification(id);
-  const afterCallId = first.data && first.data.outcome === null && first.data.after && !first.data.after.receipt ? first.data.after.call_id : undefined;
-  const afterCall = useGetCall(afterCallId, { poll: true });
-  const afterStatus = afterCall.data?.status;
-  const neverConnected = !!afterStatus && afterStatus !== "done" && !["queued", "dialing", "in_call", "judging"].includes(afterStatus);
-  const q = useGetVerification(id, { poll: !neverConnected });
+  const q = useGetVerification(id, { poll: true });
   const v = q.data;
   const outcome = v?.outcome ?? null;
 
@@ -69,6 +65,19 @@ export function VerifyResult({ id, versionLabel }: { id: string; versionLabel: s
       <div className="fx-note fx-note--error" role="alert">
         <Icon name="alert" size={16} />
         <p>Couldn&apos;t read the verification. Try verifying again.</p>
+      </div>
+    );
+  }
+
+  if (outcome === "connection_failed") {
+    return (
+      <div className="fx-result" data-testid="verify-result" data-outcome="couldnt_connect">
+        <div className="fx-result__head" role="status">
+          <Verdict outcome="couldnt-connect" size="l">
+            Couldn&apos;t connect
+          </Verdict>
+          <p className="fx-result__line">The verification call never connected, so nothing was judged. That is a connection problem, not a failure of {versionLabel}. Verify again to retry.</p>
+        </div>
       </div>
     );
   }
@@ -90,19 +99,6 @@ export function VerifyResult({ id, versionLabel }: { id: string; versionLabel: s
           </p>
         </div>
         <Compare v={v} outcome={outcome} />
-      </div>
-    );
-  }
-
-  if (neverConnected) {
-    return (
-      <div className="fx-result" data-testid="verify-result" data-outcome="couldnt_connect">
-        <div className="fx-result__head" role="status">
-          <Verdict outcome="couldnt-connect" size="l">
-            {afterStatus === "no_answer" ? "Not answered" : "Couldn't connect"}
-          </Verdict>
-          <p className="fx-result__line">The verification call never connected, so nothing was judged. That is a connection problem, not a failure of {versionLabel}. Verify again to retry.</p>
-        </div>
       </div>
     );
   }

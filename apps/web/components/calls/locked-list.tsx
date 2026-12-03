@@ -16,7 +16,7 @@ import "@/components/locked/locked.css";
 
 type S = Schemas;
 
-const VERDICT: Record<S["VerificationResult"], "fix-verified" | "still-failing" | "new-failure"> = {
+const VERDICT: Record<Exclude<S["VerificationResult"], "connection_failed">, "fix-verified" | "still-failing" | "new-failure"> = {
   fix_verified: "fix-verified",
   still_failing: "still-failing",
   new_failure: "new-failure",
@@ -37,7 +37,7 @@ export function LockedList() {
         ) : (
           <ul className="lk-list" aria-label="Locked tests">
             {items.map((t) => (
-              <li key={t.id} data-testid="locked-test">
+              <li key={t.id} id={`test-${t.id}`} data-testid="locked-test">
                 <LockedRow test={t} />
               </li>
             ))}
@@ -54,7 +54,9 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
   const failedOn = findings.data?.items.find((f) => f.id === test.source_finding_id)?.agent_version_id;
   // The "before" side of a verification is the version the failure was first seen on.
   const failedLabel = test.latest_verification?.before.agent_version_label ?? options.find((o) => o.id === failedOn)?.label;
-  const outcome = test.latest_verification?.outcome ?? null;
+  // A verification whose call never connected judged nothing, so the test still reads as not verified.
+  const latest = test.latest_verification?.outcome;
+  const outcome = latest && latest !== "connection_failed" ? latest : null;
   const moment = test.failing_moment.evidence[test.failing_moment.evidence.length - 1];
 
   const [open, setOpen] = useState(false);

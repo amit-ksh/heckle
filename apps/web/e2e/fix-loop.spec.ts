@@ -102,7 +102,7 @@ test.describe("public pages (signed out)", () => {
     await page.getByRole("button", { name: "Heckle my agent" }).click();
     await expect(page.getByTestId("heckle-live")).toBeVisible();
     await expect(page.getByTestId("heckle-teaser")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("link", { name: "Sign up to see the full report" }).first()).toHaveAttribute("href", "/sign-up");
+    await expect(page.getByRole("link", { name: "Sign up to see the full report" }).first()).toHaveAttribute("href", /\/sign-up\?claim=signup_demo_token_900/);
   });
 
   test("pages have no axe violations", async ({ page }) => {

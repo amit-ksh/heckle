@@ -142,7 +142,7 @@ export function receipt(number: number, ...turns: S["TranscriptTurn"][]): S["Rec
     number,
     validated: true,
     snippet: null,
-    evidence: turns.map((t) => ({ turn_id: t.id, quote: t.text, offset_ms: t.start_ms })),
+    evidence: turns.map((t) => ({ turn_id: t.id, quote: t.text, offset_ms: t.start_ms, speaker: t.speaker })),
   };
 }
 
@@ -373,6 +373,7 @@ export const FINDING: S["Finding"] = {
   category: "false_confirmation",
   severity: "high",
   status: "open",
+  locked_test_id: null,
   resolution_reason: null,
   likely_cause: "The booking confirmation used the original time after the correction.",
   expected: "Confirm Tuesday at 4 PM.",
@@ -415,6 +416,7 @@ export const VERIFICATION: S["Verification"] = {
 export const WORKSPACE_STATS: S["WorkspaceStats"] = { runs: 2, calls: 10, contradicted: 3, fixes_verified: 0 };
 
 export const PUBLIC_HECKLE: S["PublicHeckle"] = { id: fixtureId("call", 900), status: "queued" };
+export const SIGNUP_TOKEN = "signup_demo_token_900";
 
 export const REPORT: S["ReportCard"] = {
   id: fixtureId("rpt", 128),
@@ -424,6 +426,11 @@ export const REPORT: S["ReportCard"] = {
   share_url: `/r/${SHARE_TOKEN}`,
   agent_name: AGENT.name,
   agent_version_label: "v3",
+  gauntlet_name: "Booking basics",
+  hecklers_used: [
+    { id: fixtureId("hkl", 1), name: "The Mind-Changer" },
+    { id: fixtureId("hkl", 2), name: "The Straight Shooter" },
+  ],
   pass_rate: 2 / 3,
   findings_by_severity: { high: 1 },
   claims: { consistent: 8, contradicted: 1, unverified: 1 },

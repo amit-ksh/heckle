@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Button, Eyebrow, Frame, Icon, Receipt, Severity, Skeleton, StatTile } from "@heckle/ui";
-import { clock } from "@/components/runs/format";
+import { clock, speakerLabel } from "@/components/runs/format";
 import { ApiError } from "@/lib/api/client";
 import { useGetPublicReportCard } from "@/lib/api/hooks";
 
@@ -75,7 +75,13 @@ export function PublicReport({ token }: { token: string }) {
         <div className="pub__meta">
           <span className="hk-mono">{`Agent ${r.agent_version_label}`}</span>
           <span className="hk-mono">{date(r.created_at)}</span>
+          {r.gauntlet_name ? <span className="hk-mono">{`Gauntlet: ${r.gauntlet_name}`}</span> : null}
         </div>
+        {r.hecklers_used.length ? (
+          <p className="pub__lede" data-testid="hecklers-used">
+            {`Hecklers used: ${r.hecklers_used.map((h) => h.name).join(", ")}`}
+          </p>
+        ) : null}
         <p className="pub__lede">Heckle called this agent with callers built to break it, then checked every claim against what was actually said.</p>
       </header>
 
@@ -106,10 +112,10 @@ export function PublicReport({ token }: { token: string }) {
               index={top.number != null ? String(top.number).padStart(3, "0") : undefined}
               outcome="contradicted"
               claim={moment.quote}
-              speaker="Agent"
+              speaker={speakerLabel(moment.speaker)}
               time={clock(moment.offset_ms)}
               reason="The transcript contradicts this claim."
-              evidence={top.evidence.map((e) => ({ time: clock(e.offset_ms), who: "Call", text: e.quote }))}
+              evidence={top.evidence.map((e) => ({ time: clock(e.offset_ms), who: speakerLabel(e.speaker), text: e.quote }))}
             />
           </div>
         </section>

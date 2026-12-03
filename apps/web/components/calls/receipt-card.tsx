@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Badge, Button, Field, Receipt } from "@heckle/ui";
 import { useLockFinding, useUpdateFinding } from "@/lib/api/hooks";
 import { ApiError, type Schemas } from "@/lib/api/client";
-import { clock, idx } from "@/components/runs/format";
+import { clock, idx, speakerLabel } from "@/components/runs/format";
 
 type S = Schemas;
 
@@ -43,7 +43,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
 
   const evidence = claim.receipt.evidence.map((e) => {
     const t = turns.find((x) => x.id === e.turn_id);
-    return { time: clock(e.offset_ms), who: t ? (t.speaker === "agent" ? "Agent" : "Heckler") : "Call", text: e.quote };
+    return { time: clock(e.offset_ms), who: speakerLabel(e.speaker ?? t?.speaker), text: e.quote };
   });
 
   function submitNotABug() {
@@ -91,7 +91,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
         severity={claim.severity ?? undefined}
         animate={animate}
         claim={claim.text}
-        speaker={turn?.speaker === "heckler" ? "Heckler" : "Agent"}
+        speaker={speakerLabel(turn?.speaker)}
         time={clock(claim.offset_ms)}
         reason={claim.reasoning}
         evidence={evidence}
