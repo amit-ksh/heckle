@@ -4,8 +4,9 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
-from typing import Literal
+from typing import Any, Literal
 
+import httpx
 import structlog
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,9 +15,12 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
+from heckle.api import agents, evidence, gauntlets, integrations, runs
+from heckle.api.auth import ClerkVerifier
+from heckle.api.errors import errors, install_error_handlers
 from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.core.logging import configure_logging
@@ -38,14 +42,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configure_logging()
         engine = create_async_engine(config.database_url, pool_pre_ping=True)
         try:
-            async with Redis.from_url(config.redis_url) as redis:
+            async with (
+                Redis.from_url(config.redis_url) as redis,
+                httpx.AsyncClient(timeout=5) as http,
+            ):
                 app.state.db_engine = engine
+                app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.redis = redis
+                app.state.clerk = ClerkVerifier(config, http)
                 yield
         finally:
             await engine.dispose()
 
-    app = FastAPI(title="Heckle API", version=app_version, lifespan=lifespan)
+    app = FastAPI(title="Heckle API", version=app_version, lifespan=lifespan, responses=errors(500))
+    app.state.settings = config
+    install_error_handlers(app)
+    for router in (
+        agents.router,
+        runs.test_calls,
+        gauntlets.hecklers,
+        gauntlets.gauntlets,
+        runs.router,
+        evidence.calls,
+        evidence.findings,
+        evidence.verification,
+        evidence.reports,
+        integrations.twilio,
+        integrations.public,
+        integrations.relay,
+    ):
+        app.include_router(router)
+
+    default_openapi = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        schema = default_openapi()
+        schema["paths"]["/relay/{call_token}"] = {"x-websocket": integrations.RELAY_OPERATION}
+        schema["components"]["schemas"].update(runs.EVENT_SCHEMA["$defs"])
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.cors_origins,
@@ -63,16 +99,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.info(
                 "http_request",
                 method=request.method,
-                path=request.url.path,
+                path=getattr(request.scope.get("route"), "path", None),
                 status_code=response.status_code,
             )
             return response
 
-    @app.get("/health", tags=["health"])
+    @app.get("/health", tags=["health"], operation_id="getHealth")
     async def health() -> HealthResponse:
         return HealthResponse(version=app_version)
 
-    @app.get("/health/ready", tags=["health"], responses={503: {"description": "Not ready"}})
+    @app.get("/health/ready", tags=["health"], operation_id="getReadiness", responses=errors(503))
     async def ready(request: Request) -> HealthResponse:
         try:
             async with asyncio.timeout(2):

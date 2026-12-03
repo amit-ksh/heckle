@@ -1,0 +1,390 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import select
+from test_data_model import isolated_db as isolated_db
+from test_data_model import sessions as sessions
+from twilio.request_validator import RequestValidator
+
+from heckle.api import fixtures
+from heckle.api.auth import ClerkVerifier
+from heckle.api.main import create_app
+from heckle.core.config import Settings
+from heckle.domain.models import AuditLog, Call, CallEvent, Member, Workspace
+
+
+@pytest.fixture
+async def api(sessions):
+    settings = Settings(
+        _env_file=None,
+        clerk_jwks_url="https://clerk.example/.well-known/jwks.json",
+        clerk_issuer="https://clerk.example",
+        public_base_url="https://api.example",
+        twilio_auth_token="test-callback-secret",
+        twilio_account_sid="AC" + "8" * 32,
+    )
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())) | {"kid": "local"}
+    key_requests = []
+
+    def jwks(request):
+        key_requests.append(str(request.url))
+        return httpx.Response(200, json={"keys": [jwk]})
+
+    def headers(user="user_alex", org="org_alpha", **claims):
+        now = datetime.now(UTC)
+        payload = {
+            "sub": user,
+            "iss": settings.clerk_issuer,
+            "exp": now + timedelta(minutes=5),
+            "nbf": now - timedelta(minutes=1),
+            "azp": "http://localhost:3000",
+            **({"o": {"id": org, "rol": "admin"}} if org else {}),
+        } | claims
+        return {
+            "Authorization": "Bearer "
+            + jwt.encode(payload, key, algorithm="RS256", headers={"kid": "local"})
+        }
+
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.MockTransport(jwks)) as clerk,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=settings.public_base_url
+        ) as client,
+    ):
+        app.state.sessions = sessions
+        app.state.clerk = ClerkVerifier(settings, clerk)
+        yield client, headers, key_requests, settings
+
+
+async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
+    client, headers, key_requests, _ = api
+    assert (await client.get("/agents")).json()["error"]["code"] == "unauthenticated"
+    assert (await client.get("/agents", headers=headers(exp=datetime.now(UTC)))).status_code == 401
+    assert (
+        await client.get("/agents", headers=headers(azp="https://elsewhere.example"))
+    ).status_code == 401
+    for response in await asyncio.gather(
+        *(client.get("/agents", headers=headers()) for _ in range(4))
+    ):
+        assert response.status_code == 200
+    agent = (
+        await client.post(
+            "/agents",
+            headers=headers(),
+            json={
+                "name": "Support line",
+                "description": "Helps customers",
+                "phone_number": "(415) 555-0142",
+            },
+        )
+    ).json()
+    assert agent["phone_number"] == "+14155550142"
+    assert agent["latest_version"]["label"] == "v1"
+
+    other_org = await client.patch(
+        "/agents", headers=headers(org="org_beta"), json={"id": agent["id"], "name": "Wrong"}
+    )
+    assert other_org.status_code == 404
+    teammate = await client.get("/agents", headers=headers(user="user_sam"))
+    assert agent["id"] in [item["id"] for item in teammate.json()["items"]]
+    personal = await client.get("/agents", headers=headers(org=None))
+    assert agent["id"] not in [item["id"] for item in personal.json()["items"]]
+    assert len(key_requests) == 1
+
+    async with sessions() as session:
+        org = await session.scalar(select(Workspace).where(Workspace.clerk_org_id == "org_alpha"))
+        members = await session.scalars(select(Member).where(Member.workspace_id == org.id))
+        assert {member.clerk_user_id: member.role for member in members} == {
+            "user_alex": "admin",
+            "user_sam": "admin",
+        }
+
+
+async def test_run_estimate_confirmation_admission_and_pagination(api, sessions):
+    client, headers, _, _ = api
+    auth = headers()
+    blocked = await client.post(
+        "/agents",
+        headers=auth,
+        json={
+            "name": "Blocked",
+            "description": "Blocked destination",
+            "phone_number": "+1 900 555 1234",
+        },
+    )
+    assert blocked.json()["error"]["code"] == "blocked_number"
+    agent = (
+        await client.post(
+            "/agents",
+            headers=auth,
+            json={
+                "name": "Support line",
+                "description": "Helps customers",
+                "phone_number": "+14155550142",
+            },
+        )
+    ).json()
+    agent_id = agent["id"]
+    gauntlet = await client.post(f"/agents/{agent_id}/gauntlets:generate", headers=auth, json={})
+    assert gauntlet.status_code == 201, gauntlet.text
+    assert len(gauntlet.json()["scenarios"]) == 5
+    target = {
+        "agent_version_id": agent["latest_version"]["id"],
+        "gauntlet_id": gauntlet.json()["id"],
+        "budget_cents": 200,
+        "max_call_duration_ms": 60_000,
+    }
+    estimate = (await client.post("/runs", headers=auth, json=target)).json()
+    assert estimate == {
+        "kind": "estimate",
+        "call_count": 5,
+        "estimated_duration_ms": 300_000,
+        "estimated_cost_cents": 125,
+        "budget_cents": 200,
+    }
+    assert (await client.get("/runs", headers=auth)).json()["items"][0]["id"] == fixtures.RUN_ID
+    assert (await client.post("/runs", headers=auth, json=target | {"confirm": True})).json()[
+        "error"
+    ]["code"] == "not_authorised_number"
+    grant = await client.post(
+        f"/agents/{agent_id}/authorise",
+        headers=auth,
+        json={
+            "kind": "permission",
+            "attested": True,
+            "evidence": "Test permission",
+        },
+    )
+    assert grant.status_code == 200, grant.text
+    assert grant.json()["authorisation"]["kind"] == "permission"
+    assert (
+        await client.post(
+            "/runs", headers=auth, json=target | {"confirm": True, "budget_cents": 124}
+        )
+    ).json()["error"]["code"] == "budget_exceeded"
+    starts = await asyncio.gather(
+        *(client.post("/runs", headers=auth, json=target | {"confirm": True}) for _ in range(2))
+    )
+    assert sorted(reply.status_code for reply in starts) == [200, 429]
+    run = next(reply.json() for reply in starts if reply.status_code == 200)
+    refused = next(reply.json() for reply in starts if reply.status_code == 429)
+    assert refused["error"]["details"]["reason"] == "concurrency_limit"
+    assert run["kind"] == "run" and run["status"] == "queued" and len(run["calls"]) == 5
+    assert (
+        await client.get(f"/runs/{run['id']}", headers=headers(org="org_beta"))
+    ).status_code == 404
+
+    first = (await client.get("/runs?limit=1", headers=auth)).json()
+    assert first["items"][0]["id"] == fixtures.RUN_ID
+    second = (
+        await client.get("/runs", headers=auth, params={"cursor": first["next_cursor"], "limit": 1})
+    ).json()
+    assert second["items"][0]["id"] == run["id"] and second["next_cursor"] is None
+
+    private = (await client.post(f"/runs/{run['id']}/report-card", headers=auth, json={})).json()
+    assert private["visibility"] == "private" and private["share_token"] is None
+    public = (
+        await client.post(
+            f"/runs/{run['id']}/report-card", headers=auth, json={"visibility": "public"}
+        )
+    ).json()
+    assert (await client.get(public["share_url"])).json()["id"] == public["id"]
+    await client.post(
+        f"/runs/{run['id']}/report-card", headers=auth, json={"visibility": "private"}
+    )
+    assert (await client.get(public["share_url"])).status_code == 404
+
+    cancelled = (await client.post(f"/runs/{run['id']}/cancel", headers=auth)).json()
+    assert cancelled["status"] == "cancelled"
+    assert {call["status"] for call in cancelled["calls"]} == {"cancelled"}
+    changed = await client.patch(
+        "/agents", headers=auth, json={"id": agent_id, "phone_number": "+14155550143"}
+    )
+    assert changed.json()["authorisation"] is None
+    assert (
+        await client.post(f"/agents/{agent_id}/test-call", headers=auth, json={"budget_cents": 30})
+    ).status_code == 403
+
+    async with sessions() as session:
+        assert (
+            await session.scalar(select(AuditLog).where(AuditLog.target == agent_id))
+        ).action == "agent.authorised"
+
+
+async def test_canvas_receipts_and_sse(api):
+    client, headers, _, _ = api
+    auth = headers()
+    run = (await client.get(f"/runs/{fixtures.RUN_ID}", headers=auth)).json()
+    assert run["number"] == 128 and run["agent_name"] == "Clinic booking line"
+    assert [call["verdict"] for call in run["calls"]] == ["fail", "pass", "pass", None, None]
+    assert [call["status"] for call in run["calls"]] == [
+        "done",
+        "done",
+        "done",
+        "judging",
+        "no_answer",
+    ]
+    call = (await client.get(f"/calls/{run['calls'][0]['id']}", headers=auth)).json()
+    assert [claim["receipt"]["number"] for claim in call["claims"]] == [3, 4, 5]
+    assert call["claims"][0]["offset_ms"] == 102_000
+    assert {91_000, 96_000, 102_000, 111_000} <= {turn["start_ms"] for turn in call["turns"]}
+    locked = (await client.post(f"/findings/{fixtures.FINDING_ID}/lock", headers=auth)).json()
+    assert locked["number"] == 14
+    verification = (await client.get(f"/verifications/{fixtures.VERIFY_ID}", headers=auth)).json()
+    assert verification["outcome"] == "fix_verified" and verification["like_for_like"]
+    events = await client.get(f"/runs/{fixtures.RUN_ID}/events", headers=auth)
+    assert events.headers["content-type"].startswith("text/event-stream")
+    frames = [
+        json.loads(line[6:]) for line in events.text.splitlines() if line.startswith("data: ")
+    ]
+    assert {frame["type"] for frame in frames} == {
+        "call.status",
+        "call.verdict",
+        "run.progress",
+        "run.done",
+    }
+    assert frames[-1]["type"] == "run.done"
+    assert (await client.get(f"/r/{fixtures.SHARE_TOKEN}")).status_code == 200
+
+
+async def test_twilio_callbacks_are_signed_scoped_and_idempotent(api, sessions):
+    client, headers, _, settings = api
+    auth = headers()
+    agent = (
+        await client.post(
+            "/agents",
+            headers=auth,
+            json={
+                "name": "Support line",
+                "description": "Helps customers",
+                "phone_number": "+14155550142",
+            },
+        )
+    ).json()
+    await client.post(
+        f"/agents/{agent['id']}/authorise", headers=auth, json={"kind": "owned", "attested": True}
+    )
+    queued = await client.post(
+        f"/agents/{agent['id']}/test-call", headers=auth, json={"budget_cents": 30}
+    )
+    assert queued.status_code == 202, queued.text
+    call_id = queued.json()["id"]
+    call_sid = "CA" + "a" * 32
+    async with sessions.begin() as session:
+        row = await session.scalar(select(Call).where(Call.id == call_id))
+        row.twilio_call_sid = call_sid
+        workspace_id = row.workspace_id
+    data = {
+        "CallSid": call_sid,
+        "CallStatus": "no-answer",
+        "AccountSid": settings.twilio_account_sid,
+    }
+    path = f"/twilio/status?workspace_id={workspace_id}"
+    rejected = await client.post(path, data=data)
+    assert rejected.status_code == 401, rejected.text
+    signed = RequestValidator(settings.twilio_auth_token.get_secret_value()).compute_signature(
+        settings.public_base_url + path, data
+    )
+    for _ in range(2):
+        accepted = await client.post(path, data=data, headers={"X-Twilio-Signature": signed})
+        assert accepted.status_code == 200, accepted.text
+    call = (await client.get(f"/calls/{call_id}", headers=auth)).json()
+    assert call["status"] == "no_answer" and call["verdict"] is None
+    async with sessions() as session:
+        events = await session.scalars(
+            select(CallEvent).where(
+                CallEvent.workspace_id == workspace_id, CallEvent.call_id == call_id
+            )
+        )
+        assert [event.type for event in events] == ["twilio.status.no-answer"]
+
+
+async def test_a_mismatched_receipt_makes_a_verdict_inconclusive(api, sessions):
+    from heckle.core.ids import new_id
+    from heckle.domain.models import Timeline, Verdict
+
+    client, headers, _, settings = api
+    await client.get("/agents", headers=headers())
+    async with sessions.begin() as session:
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.clerk_org_id == "org_alpha")
+        )
+        workspace_id = workspace.id
+    agent = (
+        await client.post(
+            "/agents",
+            headers=headers(),
+            json={
+                "name": "Support line",
+                "description": "Helps customers",
+                "phone_number": "+14155550142",
+            },
+        )
+    ).json()
+    await client.post(
+        f"/agents/{agent['id']}/authorise",
+        headers=headers(),
+        json={
+            "kind": "permission",
+            "attested": True,
+        },
+    )
+    queued = await client.post(
+        f"/agents/{agent['id']}/test-call", headers=headers(), json={"budget_cents": 30}
+    )
+    call_id = queued.json()["id"]
+    turn_id = new_id("trn")
+    async with sessions.begin() as session:
+        call = await session.scalar(
+            select(Call).where(Call.workspace_id == workspace_id, Call.id == call_id)
+        )
+        call.status = "done"
+        session.add(
+            Timeline(
+                workspace_id=workspace_id,
+                call_id=call_id,
+                turns=[
+                    {
+                        "id": turn_id,
+                        "speaker": "agent",
+                        "text": "Tuesday at 4 PM.",
+                        "start_ms": 1000,
+                        "end_ms": 2000,
+                    }
+                ],
+                metrics={},
+                truth_ledger=[],
+            )
+        )
+        for dimension, quote, offset in (
+            ("claim_truth", "Tuesday at 3 PM.", 1000),
+            ("task_outcome", "Tuesday at 4 PM.", 999),
+        ):
+            session.add(
+                Verdict(
+                    workspace_id=workspace_id,
+                    call_id=call_id,
+                    dimension=dimension,
+                    outcome="fail",
+                    explanation="A failing verdict",
+                    judge_version="v1",
+                    judge_model=settings.llm_smart_model,
+                    validated=True,
+                    receipt={
+                        "evidence": [{"turn_id": turn_id, "quote": quote, "offset_ms": offset}]
+                    },
+                )
+            )
+    response = await client.get(f"/calls/{call_id}", headers=headers())
+    assert response.status_code == 200, response.text
+    assert response.json()["verdict"] == "inconclusive"
+    for verdict in response.json()["verdicts"]:
+        assert verdict["outcome"] == "inconclusive" and not verdict["receipt"]["validated"]

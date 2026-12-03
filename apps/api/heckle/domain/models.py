@@ -175,6 +175,8 @@ class Agent(WorkspaceRecord, UpdatedRecord):
 
     id: Mapped[str] = entity_id("agt")
     project_id: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(server_default="Agent")
+    prompt: Mapped[str | None]
     phone_number: Mapped[str] = mapped_column(String(16))
     description: Mapped[str]
     language: Mapped[str] = mapped_column(server_default="en")
@@ -193,6 +195,7 @@ class AgentVersion(WorkspaceRecord):
     label: Mapped[str]
     notes: Mapped[str] = mapped_column(server_default="")
     description: Mapped[str]
+    prompt: Mapped[str | None]
 
 
 class Heckler(WorkspaceRecord, UpdatedRecord):
@@ -373,6 +376,7 @@ class Finding(WorkspaceRecord, UpdatedRecord):
     severity: Mapped[Severity]
     status: Mapped[FindingStatus] = mapped_column(server_default=FindingStatus.OPEN)
     likely_cause: Mapped[str]
+    resolution_reason: Mapped[str | None]
 
 
 class LockedTest(WorkspaceRecord):
@@ -402,7 +406,7 @@ class Verification(WorkspaceRecord):
     locked_test_id: Mapped[str] = mapped_column(String(40))
     before_call_id: Mapped[str] = mapped_column(String(40))
     after_call_id: Mapped[str] = mapped_column(String(40))
-    outcome: Mapped[VerificationResult]
+    outcome: Mapped[VerificationResult | None]
 
 
 class ReportCard(WorkspaceRecord, UpdatedRecord):

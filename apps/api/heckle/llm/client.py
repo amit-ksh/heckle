@@ -1,7 +1,7 @@
-"""Language model contract, Anthropic placeholder, and offline test client."""
+"""Language model contract, typed refusals and offline test client."""
 
 from collections.abc import AsyncIterator
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -16,19 +16,10 @@ class LLMClient(Protocol):
     ) -> T: ...
 
 
-class AnthropicLLMClient:
-    """Placeholder until the provider integration is implemented."""
-
-    async def complete(self, prompt: str, *, system: str = "") -> str:
-        raise NotImplementedError("Anthropic integration is not implemented")
-
-    def stream(self, prompt: str, *, system: str = "") -> AsyncIterator[str]:
-        raise NotImplementedError("Anthropic integration is not implemented")
-
-    async def structured[T: BaseModel](
-        self, prompt: str, schema: type[T], *, system: str = ""
-    ) -> T:
-        raise NotImplementedError("Anthropic integration is not implemented")
+class LLMRefusal(RuntimeError):
+    def __init__(self, reason: Literal["safety_block", "empty_response", "invalid_output"]) -> None:
+        self.reason = reason
+        super().__init__(reason)
 
 
 class FakeLLMClient:

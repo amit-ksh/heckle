@@ -1,0 +1,385 @@
+"""Calls, findings, locked tests, verification, and public report cards."""
+
+import secrets
+from collections import Counter
+from typing import cast
+
+from fastapi import APIRouter, Request
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from heckle.api import fixtures
+from heckle.api import schemas as s
+from heckle.api.auth import Context
+from heckle.api.call_data import call_view
+from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
+from heckle.api.dependencies import Session
+from heckle.api.errors import ApiError, errors, missing
+from heckle.api.gauntlets import get_heckler, scenario_view
+from heckle.api.runs import admit, estimate_run, queue_run, run_summary, run_view
+from heckle.core.config import Settings
+from heckle.domain import models as m
+from heckle.domain.repo import (
+    AgentRepository,
+    CallRepository,
+    RunRepository,
+    WorkspaceScopedRepository,
+)
+
+calls = APIRouter(tags=["calls"], responses=errors(401, 404, 422, 503))
+findings = APIRouter(tags=["findings"], responses=errors(401, 404, 409, 422, 503))
+verification = APIRouter(tags=["verification"], responses=errors(401, 403, 404, 409, 422, 429, 503))
+reports = APIRouter(tags=["reportCards"], responses=errors(404, 422))
+
+
+@calls.get("/calls/{id}", operation_id="getCall")
+async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Call:
+    if id in fixtures.CALLS:
+        return fixtures.CALLS[id]
+    row = await require(CallRepository(session, ctx.workspace_id), id)
+    return await call_view(session, row, request.app.state.settings)
+
+
+async def finding_view(
+    session: AsyncSession,
+    finding: m.Finding,
+    settings: Settings | None = None,
+) -> s.Finding:
+    workspace_id = finding.workspace_id
+    row = await require(CallRepository(session, workspace_id), finding.call_id)
+    call = await call_view(session, row, settings)
+    run = await require(RunRepository(session, workspace_id), row.run_id)
+    claim = next((claim for claim in call.claims if claim.id == finding.claim_id), None)
+    verdict = next((verdict for verdict in call.verdicts if verdict.id == finding.verdict_id), None)
+    receipts = [
+        receipt
+        for receipt in (
+            claim.receipt if claim else None,
+            verdict.receipt if verdict else None,
+        )
+        if receipt is not None and receipt.validated
+    ]
+    return s.Finding(
+        id=finding.id,
+        call_id=row.id,
+        scenario_id=row.scenario_id,
+        heckler_name=call.heckler_name,
+        agent_version_id=run.agent_version_id,
+        title=finding.category.replace("_", " ").capitalize(),
+        category=finding.category,
+        severity=finding.severity,
+        status=finding.status,
+        likely_cause=finding.likely_cause,
+        resolution_reason=finding.resolution_reason,
+        expected=row.scenario_snapshot.get("expected_behaviour", ""),
+        actual=claim.text if claim else (verdict.explanation if verdict else ""),
+        receipts=receipts,
+        created_at=finding.created_at,
+    )
+
+
+@findings.get("/findings", operation_id="listFindings")
+async def list_findings(
+    request: Request,
+    session: Session,
+    ctx: Context,
+    cursor: Cursor = None,
+    limit: Limit = 20,
+) -> s.Page[s.Finding]:
+    rows = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding).page(
+        cursor, limit + 1
+    )
+    items = [await finding_view(session, row, request.app.state.settings) for row in rows]
+    if cursor is None or cursor < fixtures.FINDING.id:
+        items.append(fixtures.FINDING)
+    items, next_cursor = paginate(items, limit)
+    return s.Page[s.Finding](items=items, next_cursor=next_cursor)
+
+
+@findings.patch("/findings/{id}", operation_id="updateFinding")
+async def update_finding(
+    id: s.Id,
+    body: s.FindingUpdate,
+    request: Request,
+    session: Session,
+    ctx: Context,
+) -> s.Finding:
+    if body.status == m.FindingStatus.NOT_A_BUG and body.reason is None:
+        raise ApiError(
+            422, "validation_error", "Provide a reason when marking a finding as not a bug"
+        )
+    if id == fixtures.FINDING_ID:
+        return fixtures.FINDING.model_copy(
+            update={"status": body.status, "resolution_reason": body.reason}
+        )
+    row = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding).update(
+        id,
+        status=body.status,
+        resolution_reason=body.reason,
+    )
+    if row is None:
+        raise missing("Finding")
+    return await finding_view(session, row, request.app.state.settings)
+
+
+def locked_view(row: m.LockedTest) -> s.LockedTest:
+    return s.LockedTest(
+        id=row.id,
+        number=None,
+        source_finding_id=row.source_finding_id,
+        scenario=s.Scenario.model_validate(row.frozen_scenario),
+        heckler_name=row.frozen_heckler["name"],
+        identity=s.Identity.model_validate(row.frozen_identity),
+        failing_moment=s.Receipt.model_validate(row.failing_moment),
+        created_at=row.created_at,
+    )
+
+
+@findings.post("/findings/{id}/lock", operation_id="lockFinding", status_code=201)
+async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest:
+    if id == fixtures.FINDING_ID:
+        return fixtures.LOCKED_TEST
+    await lock_workspace(session, ctx)
+    row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding), id)
+    repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest)
+    existing = await repo.page(None, 1, m.LockedTest.source_finding_id == id)
+    if existing:
+        return locked_view(existing[0])
+    finding = await finding_view(session, row)
+    if not finding.receipts:
+        raise ApiError(409, "invalid_receipt", "A validated receipt is required to lock a finding")
+    call = await require(CallRepository(session, ctx.workspace_id), finding.call_id)
+    scenario = await require(
+        WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario),
+        call.scenario_id,
+    )
+    fields = scenario_view(scenario).model_dump(mode="json")
+    fields.update({key: value for key, value in call.scenario_snapshot.items() if key in fields})
+    frozen = s.Scenario.model_validate(fields)
+    heckler = await get_heckler(session, ctx.workspace_id, frozen.heckler_id)
+    frozen_heckler = call.scenario_snapshot.get("heckler") or s.Heckler.model_validate(
+        heckler
+    ).model_dump(mode="json")
+    saved = await repo.add(
+        source_finding_id=id,
+        frozen_scenario=frozen.model_dump(mode="json"),
+        frozen_heckler=frozen_heckler,
+        frozen_identity=frozen.identity.model_dump(mode="json"),
+        failing_moment=finding.receipts[0].model_dump(mode="json"),
+    )
+    return locked_view(saved)
+
+
+async def verification_view(session: AsyncSession, row: m.Verification) -> s.Verification:
+    locked = await require(
+        WorkspaceScopedRepository(session, row.workspace_id, m.LockedTest),
+        row.locked_test_id,
+    )
+    calls_repo = CallRepository(session, row.workspace_id)
+    before = await require(calls_repo, row.before_call_id)
+    after = await require(calls_repo, row.after_call_id)
+    runs_repo = RunRepository(session, row.workspace_id)
+    before_run = await run_summary(session, await require(runs_repo, before.run_id))
+    after_run = await run_summary(session, await require(runs_repo, after.run_id))
+    after_call = await call_view(session, after)
+    after_receipt = next(
+        (
+            verdict.receipt
+            for verdict in after_call.verdicts
+            if verdict.receipt and verdict.receipt.validated
+        ),
+        None,
+    )
+    comparable = (
+        before_run.judge_version == after_run.judge_version
+        and before.scenario_id == after.scenario_id
+        and all(
+            before.scenario_snapshot.get(field) == after.scenario_snapshot.get(field)
+            for field in (
+                "heckler",
+                "heckler_id",
+                "identity",
+                "goal",
+                "pass_criteria",
+                "fail_conditions",
+            )
+        )
+    )
+    return s.Verification(
+        id=row.id,
+        locked_test_id=row.locked_test_id,
+        outcome=row.outcome,
+        like_for_like=comparable,
+        before=s.VerificationSide(
+            call_id=before.id,
+            run_id=before.run_id,
+            run_number=before_run.number,
+            agent_version_label=before_run.agent_version_label,
+            receipt=locked_view(locked).failing_moment,
+        ),
+        after=s.VerificationSide(
+            call_id=after.id,
+            run_id=after.run_id,
+            run_number=after_run.number,
+            agent_version_label=after_run.agent_version_label,
+            receipt=after_receipt,
+        ),
+        created_at=row.created_at,
+    )
+
+
+@verification.post("/locked-tests/{id}/verify", operation_id="verifyLockedTest", status_code=202)
+async def verify_locked_test(
+    id: s.Id,
+    body: s.VerifyRequest,
+    request: Request,
+    session: Session,
+    ctx: Context,
+) -> s.Verification:
+    if id == fixtures.LOCK_ID and body.agent_version_id == fixtures.VERSION_ID:
+        return fixtures.VERIFICATION
+    settings = cast(Settings, request.app.state.settings)
+    workspace = await lock_workspace(session, ctx)
+    locked = await require(WorkspaceScopedRepository(session, workspace.id, m.LockedTest), id)
+    finding = await require(
+        WorkspaceScopedRepository(session, workspace.id, m.Finding),
+        locked.source_finding_id,
+    )
+    before = await require(CallRepository(session, workspace.id), finding.call_id)
+    version = await require(
+        WorkspaceScopedRepository(session, workspace.id, m.AgentVersion),
+        body.agent_version_id,
+    )
+    before_run = await require(RunRepository(session, workspace.id), before.run_id)
+    old_version = await require(
+        WorkspaceScopedRepository(session, workspace.id, m.AgentVersion),
+        before_run.agent_version_id,
+    )
+    if version.agent_id != old_version.agent_id or version.id == old_version.id:
+        raise ApiError(422, "validation_error", "Choose a different version of the same agent")
+    agent = await require(AgentRepository(session, workspace.id), version.agent_id)
+    scenario = await require(
+        WorkspaceScopedRepository(session, workspace.id, m.Scenario),
+        before.scenario_id,
+    )
+    frozen = locked_view(locked)
+    duration = frozen.scenario.max_call_duration_ms
+    estimate = estimate_run(settings, [duration], body.budget_cents)
+    await admit(session, workspace, agent, estimate, settings)
+    snapshot = frozen.scenario.model_dump(mode="json")
+    snapshot.update(heckler_name=frozen.heckler_name, heckler=locked.frozen_heckler)
+    run = await queue_run(
+        session,
+        version,
+        [scenario],
+        estimate,
+        gauntlet_id=None,
+        max_duration_ms=duration,
+        snapshots=[snapshot],
+    )
+    after = await CallRepository(session, workspace.id).page(None, 1, m.Call.run_id == run.id)
+    row = await WorkspaceScopedRepository(session, workspace.id, m.Verification).add(
+        locked_test_id=id,
+        before_call_id=before.id,
+        after_call_id=after[0].id,
+    )
+    return await verification_view(session, row)
+
+
+@verification.get("/verifications/{id}", operation_id="getVerification")
+async def get_verification(id: s.Id, session: Session, ctx: Context) -> s.Verification:
+    if id == fixtures.VERIFY_ID:
+        return fixtures.VERIFICATION
+    row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Verification), id)
+    return await verification_view(session, row)
+
+
+async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
+    workspace_id = row.workspace_id
+    run = await run_view(session, await require(RunRepository(session, workspace_id), row.run_id))
+    call_ids = [call.id for call in run.calls]
+    findings = await WorkspaceScopedRepository(session, workspace_id, m.Finding).list(
+        m.Finding.call_id.in_(call_ids)
+    )
+    fixes = await WorkspaceScopedRepository(session, workspace_id, m.Verification).list(
+        m.Verification.after_call_id.in_(call_ids),
+        m.Verification.outcome == m.VerificationResult.FIX_VERIFIED,
+    )
+    pass_count = sum(call.verdict == m.VerdictOutcome.PASS for call in run.calls)
+    judged = sum(
+        call.verdict in (m.VerdictOutcome.PASS, m.VerdictOutcome.FAIL) for call in run.calls
+    )
+    visible = row.visibility == "public"
+    receipts = [
+        receipt
+        for finding in findings
+        for receipt in (await finding_view(session, finding)).receipts
+    ]
+    return s.ReportCard(
+        id=row.id,
+        run_id=run.id,
+        visibility="public" if visible else "private",
+        share_token=row.share_token if visible else None,
+        share_url=f"/r/{row.share_token}" if visible else None,
+        agent_name=run.agent_name,
+        agent_version_label=run.agent_version_label,
+        pass_rate=pass_count / judged if judged else None,
+        findings_by_severity=dict(Counter(finding.severity for finding in findings)),
+        claims=s.ClaimCounts(
+            consistent=sum(call.claim_counts.consistent for call in run.calls),
+            contradicted=sum(call.claim_counts.contradicted for call in run.calls),
+            unverified=sum(call.claim_counts.unverified for call in run.calls),
+        ),
+        fixes_verified=len(fixes),
+        receipts=receipts,
+        created_at=row.created_at,
+    )
+
+
+@reports.post("/runs/{id}/report-card", operation_id="createReportCard", responses=errors(401, 503))
+async def create_report_card(
+    id: s.Id,
+    body: s.ReportCardCreate,
+    session: Session,
+    ctx: Context,
+) -> s.ReportCard:
+    if id == fixtures.RUN_ID:
+        if body.visibility == "public":
+            return fixtures.REPORT
+        return fixtures.REPORT.model_copy(
+            update={"visibility": "private", "share_token": None, "share_url": None}
+        )
+    await lock_workspace(session, ctx)
+    run = await require(RunRepository(session, ctx.workspace_id), id)
+    repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.ReportCard)
+    existing = await repo.page(None, 1, m.ReportCard.run_id == run.id)
+    token = f"{ctx.workspace_id}.{secrets.token_urlsafe(32)}"
+    if existing:
+        row = existing[0]
+        if row.visibility != body.visibility:
+            updated = await repo.update(row.id, visibility=body.visibility, share_token=token)
+            assert updated is not None
+            row = updated
+    else:
+        row = await repo.add(run_id=id, visibility=body.visibility, share_token=token)
+    return await report_view(session, row)
+
+
+@reports.get("/r/{token}", operation_id="getPublicReportCard")
+async def get_public_report_card(token: str, session: Session) -> s.ReportCard:
+    if token == fixtures.SHARE_TOKEN:
+        return fixtures.REPORT
+    workspace_id, separator, secret = token.partition(".")
+    if not separator or not workspace_id.startswith("wsp_") or len(secret) != 43:
+        raise missing("Report card")
+    try:
+        TypeAdapter(s.Id).validate_python(workspace_id)
+    except ValidationError as exc:
+        raise missing("Report card") from exc
+    repo = WorkspaceScopedRepository(session, workspace_id, m.ReportCard)
+    rows = await repo.page(
+        None, 1, m.ReportCard.share_token == token, m.ReportCard.visibility == "public"
+    )
+    if not rows:
+        raise missing("Report card")
+    return await report_view(session, rows[0])
