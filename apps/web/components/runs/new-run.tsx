@@ -1,0 +1,202 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Button, Eyebrow, Field, Frame, Icon } from "@heckle/ui";
+import { EmptyState } from "@/components/shell/empty-state";
+import { QueryState } from "@/components/shell/query-state";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { useCreateRun, useGetAgent, useGetGauntlet } from "@/lib/api/hooks";
+import { clock, money } from "./format";
+
+type S = Schemas;
+
+/** Admission refusals from POST /runs, in plain language. */
+export function admissionMessage(e: unknown): { title: string; body: string; code: string } {
+  if (!(e instanceof ApiError)) return { title: "Couldn't reach Heckle", body: "Check your connection and try again.", code: "network_error" };
+  const reason = typeof e.details.reason === "string" ? e.details.reason : undefined;
+  switch (e.code) {
+    case "budget_exceeded": {
+      const est = typeof e.details.estimated_cost_cents === "number" ? ` The estimate is ${money(e.details.estimated_cost_cents)}.` : "";
+      return { title: "Over budget", body: `${e.message}.${est} Raise the budget or run fewer scenarios.`, code: e.code };
+    }
+    case "plan_limit": {
+      const why = reason === "concurrency_limit" ? "Too many calls are already in progress." : reason === "monthly_minute_limit" ? "This would pass your monthly call minutes." : "";
+      return { title: "Plan limit reached", body: `${e.message}. ${why}`.trim(), code: e.code };
+    }
+    case "not_authorised_number":
+      return { title: "Not authorised", body: `${e.message}. Heckle only calls numbers you own or have permission to test.`, code: e.code };
+    case "blocked_number":
+      return { title: "Number blocked", body: `${e.message}. Emergency, premium-rate and short-code numbers are never called.`, code: e.code };
+    default:
+      return { title: "Run refused", body: e.message, code: e.code };
+  }
+}
+
+export function NewRun() {
+  const params = useSearchParams();
+  const gauntletId = params.get("gauntlet") ?? undefined;
+  const g = useGetGauntlet(gauntletId);
+
+  if (!gauntletId) {
+    return (
+      <EmptyState icon="grid" title="Choose a gauntlet first" body="Pick a gauntlet, then start a run from it." action={{ label: "Open gauntlets", href: "/gauntlets" }} />
+    );
+  }
+  return <QueryState query={g}>{(gauntlet) => <Form gauntlet={gauntlet} />}</QueryState>;
+}
+
+function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
+  const router = useRouter();
+  const agent = useGetAgent(gauntlet.agent_id);
+  const create = useCreateRun();
+  const estimateReq = useCreateRun();
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(gauntlet.scenarios.map((s) => s.id)));
+  const [budget, setBudget] = useState("5.00");
+
+  const version = agent.data?.latest_version ?? null;
+  const budgetCents = Math.round(Number(budget) * 100);
+  const maxMs = useMemo(() => Math.max(60_000, ...gauntlet.scenarios.filter((s) => picked.has(s.id)).map((s) => s.max_call_duration_ms)), [gauntlet.scenarios, picked]);
+  const valid = !!version && picked.size > 0 && Number.isFinite(budgetCents) && budgetCents > 0;
+  const body = useMemo(
+    () =>
+      version
+        ? {
+            agent_version_id: version.id,
+            gauntlet_id: gauntlet.id,
+            scenario_ids: gauntlet.scenarios.length === picked.size ? null : [...picked],
+            budget_cents: budgetCents,
+            max_call_duration_ms: maxMs,
+          }
+        : null,
+    [version, gauntlet, picked, budgetCents, maxMs],
+  );
+
+  // Ask for the estimate whenever the inputs change (debounced). confirm:false never starts a run.
+  const { mutate: requestEstimate, reset: resetEstimate } = estimateReq;
+  useEffect(() => {
+    if (!valid || !body) {
+      resetEstimate();
+      return;
+    }
+    const t = setTimeout(() => requestEstimate({ ...body, confirm: false }), 250);
+    return () => clearTimeout(t);
+  }, [valid, body, requestEstimate, resetEstimate]);
+
+  const est = estimateReq.data?.kind === "estimate" ? estimateReq.data : null;
+  const refusal = estimateReq.isError ? admissionMessage(estimateReq.error) : create.isError ? admissionMessage(create.error) : null;
+
+  function start() {
+    if (!body || !est) return;
+    create.mutate(
+      { ...body, confirm: true },
+      { onSuccess: (r) => r.kind === "run" && router.push(`/runs/${r.id}`) },
+    );
+  }
+
+  function toggle(id: string) {
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  }
+
+  return (
+    <div className="nr">
+      <div className="nr__form">
+        <Frame label="Run setup" labelIndex="001">
+          <div className="nr__fields">
+            <div className="hk-field">
+              <span className="hk-field__label" id="nr-agent">
+                Agent version
+              </span>
+              <select className="hk-input" aria-labelledby="nr-agent" value={version?.id ?? ""} disabled={!version} onChange={() => undefined}>
+                {version ? (
+                  <option value={version.id}>{`${agent.data?.name ?? "Agent"} · ${version.label} · ${version.notes}`}</option>
+                ) : (
+                  <option value="">{agent.isPending ? "Loading…" : "No version available"}</option>
+                )}
+              </select>
+              <span className="hk-field__hint">The latest version is used. Older versions can&apos;t be listed yet.</span>
+            </div>
+
+            <fieldset className="nr__scenarios">
+              <legend className="hk-field__label">{`Scenarios (${picked.size} of ${gauntlet.scenarios.length})`}</legend>
+              {gauntlet.scenarios.map((s) => (
+                <div key={s.id} className="nr__scn">
+                  <input type="checkbox" id={`scn-${s.id}`} checked={picked.has(s.id)} onChange={() => toggle(s.id)} />
+                  <label htmlFor={`scn-${s.id}`}>
+                    <b>{s.title}</b>
+                    <span className="hk-table__sub">{s.expected_behaviour}</span>
+                  </label>
+                </div>
+              ))}
+            </fieldset>
+
+            <div className="nr__row">
+              <Field label="Repeat count" type="number" value={1} min={1} max={1} disabled readOnly hint="One pass per scenario for now." />
+              <Field
+                label="Budget (USD)"
+                inputMode="decimal"
+                value={budget}
+                onChange={(e) => setBudget(e.target.value)}
+                error={!Number.isFinite(budgetCents) || budgetCents <= 0 ? "Enter a budget above zero." : undefined}
+                hint="The run stops before it passes this."
+              />
+            </div>
+          </div>
+        </Frame>
+      </div>
+
+      <aside className="nr__est" aria-label="Estimate">
+        <Frame tone="night" label="Estimate" labelIndex="002" stipple>
+          <div className="nr__estin" aria-live="polite">
+            {refusal ? (
+              <div className="nr__refuse" role="alert" data-code={refusal.code}>
+                <Icon name="alert" size={20} />
+                <div>
+                  <b>{refusal.title}</b>
+                  <p>{refusal.body}</p>
+                  <span className="hk-mono">{refusal.code}</span>
+                </div>
+              </div>
+            ) : est ? (
+              <dl className="nr__stats">
+                <div>
+                  <dt>Estimated cost</dt>
+                  <dd>{money(est.estimated_cost_cents)}</dd>
+                </div>
+                <div>
+                  <dt>Calls</dt>
+                  <dd>{est.call_count}</dd>
+                </div>
+                <div>
+                  <dt>Max duration</dt>
+                  <dd>{clock(est.estimated_duration_ms)}</dd>
+                </div>
+                <div>
+                  <dt>Budget</dt>
+                  <dd>{money(est.budget_cents)}</dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="nr__wait">{valid ? "Working out the estimate…" : "Pick at least one scenario and a budget."}</p>
+            )}
+          </div>
+        </Frame>
+        <div className="hk-row">
+          <Button variant="primary" size="l" icon="play" disabled={!est || !!refusal} loading={create.isPending} onClick={start}>
+            Start run
+          </Button>
+          <Button as={Link} href="/gauntlets" variant="ghost" size="l">
+            Cancel
+          </Button>
+        </div>
+        <Eyebrow>Heckle only calls numbers you own or have permission to test.</Eyebrow>
+      </aside>
+    </div>
+  );
+}
