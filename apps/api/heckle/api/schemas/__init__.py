@@ -22,6 +22,7 @@ CallLength = Annotated[int, Field(ge=1_000, le=3_600_000, multiple_of=1_000)]
 NumberRegion = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
 RunStatus = Literal["queued", "running", "judging", "done", "cancelled"]
 Visibility = Literal["private", "public"]
+GenerationStatus = Literal["queued", "ready", "failed"]
 
 
 class Output(BaseModel):
@@ -60,6 +61,7 @@ class AgentCreate(Input):
     description: Text
     language: Literal["en"] = "en"
     prompt: str | None = None
+    simulated_agent_bug: StrictBool = False
 
 
 class AgentUpdate(Input):
@@ -69,6 +71,7 @@ class AgentUpdate(Input):
     phone_region: NumberRegion = "US"
     language: Literal["en"] | None = None
     prompt: str | None = None
+    simulated_agent_bug: StrictBool | None = None
 
 
 class VersionCreate(Input):
@@ -87,6 +90,8 @@ class AgentVersion(Output):
 
 
 class Agent(Output):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=False)
+
     id: Id
     project_id: Id
     name: str
@@ -96,6 +101,7 @@ class Agent(Output):
     prompt: str | None
     authorisation: Authorisation | None
     latest_version: AgentVersion | None
+    simulated_agent_bug: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -106,9 +112,12 @@ class TestCallRequest(Input):
 
 
 class TestCall(Output):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=False)
+
     id: Id
     agent_id: Id
     status: CallStatus
+    answered: bool | None = None
 
 
 class HecklerTraits(Input):
@@ -187,10 +196,13 @@ class GauntletUpdate(Input):
 
 
 class Gauntlet(Output):
+    model_config = ConfigDict(json_schema_serialization_defaults_required=False)
+
     id: Id
     agent_id: Id
     name: str
     scenarios: list[Scenario]
+    generation_status: GenerationStatus = "ready"
     created_at: datetime
 
 
@@ -277,6 +289,7 @@ class CallMetrics(Output):
     latency_p50_ms: int | None = None
     longest_silence_ms: int | None = None
     overlap_count: int = 0
+    evidence_timing: Literal["relay_events", "audio"] | None = None
 
 
 class AudioSnippet(Output):

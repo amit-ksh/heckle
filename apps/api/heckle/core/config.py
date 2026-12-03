@@ -20,13 +20,16 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     anthropic_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
-    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    llm_provider: Literal["gemini", "anthropic", "fake"] = "gemini"
     llm_fast_model: str = "gemini-flash-latest"
     llm_smart_model: str = "gemini-pro-latest"
     llm_timeout_seconds: PositiveInt = 30
     clerk_issuer: str = ""
     clerk_audience: str = ""
     clerk_jwks_url: str = ""
+    telephony_mode: Literal["simulated", "twilio"] = "simulated"
+    global_calls_per_second: PositiveInt = 1
+    target_concurrent_calls: PositiveInt = 3
     twilio_account_sid: str = ""
     twilio_auth_token: SecretStr = SecretStr("")
     twilio_caller_id: str = ""

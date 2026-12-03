@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 from twilio.request_validator import RequestValidator
 
-from heckle.api.fixtures import PUBLIC_HECKLE, fixture_id
+from heckle.api.fixtures import fixture_id
 from heckle.api.integrations import public_digest
 from heckle.api.main import create_app
 from heckle.core.config import Settings
@@ -35,7 +35,7 @@ def test_public_intake_requires_a_phone_bound_single_use_proof():
             "/public/heckle-me", json=body | {"verification_token": "valid-proof"}
         )
         assert accepted.status_code == 202
-        assert accepted.json() == PUBLIC_HECKLE.model_dump(mode="json")
+        assert accepted.json()["id"].startswith("call_")
         replay = client.post("/public/heckle-me", json=body | {"verification_token": "valid-proof"})
         assert replay.status_code == 403
 

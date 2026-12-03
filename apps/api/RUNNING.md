@@ -1,0 +1,94 @@
+# Run Heckle locally
+
+Use Python 3.12, `uv`, Postgres at `localhost:5432` with database, user and password `heckle`, and Redis at `localhost:6379`. Run these commands from `apps/api`.
+
+```sh
+uv sync
+uv run alembic upgrade head
+uv run python -m heckle.domain.seed
+```
+
+Set `TELEPHONY_MODE=simulated` and `LLM_PROVIDER=fake` in your local `.env` to run T1 without Twilio or an LLM account. The fake model supplies deterministic clinic scenarios and judgments. To try model-backed generation and judging, set `LLM_PROVIDER=gemini` and configure `GEMINI_API_KEY`, `LLM_FAST_MODEL` and `LLM_SMART_MODEL`.
+
+Set `CLERK_ISSUER` and `CLERK_JWKS_URL` to your Clerk instance, and use a session token from that instance for API requests. When you use a Clerk audience, set `CLERK_AUDIENCE` to match. `CORS_ORIGINS` is a JSON array. Include the token's authorized party origin.
+
+Start the API and the two workers in separate terminals.
+
+```sh
+uv run uvicorn heckle.api.main:create_app --factory --port 8000
+uv run python -m heckle.workers.worker dial
+uv run python -m heckle.workers.worker analysis
+```
+
+The API also serves the ConversationRelay gateway at `/relay/{call_token}`. You can run a second copy on port 8001 to host that WebSocket separately. The simulated provider invokes the gateway runtime in the dial worker's process, so simulated calls don't need a public WebSocket or phone connection.
+
+## Run a simulated gauntlet
+
+These examples use Bash or Git Bash, `curl` and `jq`.
+
+```sh
+export CLERK_TOKEN='your-session-token'
+api=http://localhost:8000
+auth="Authorization: Bearer $CLERK_TOKEN"
+post() {
+  curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$2" "$api$1"
+}
+
+agent=$(post /agents '{
+  "name":"T1 booking line","phone_number":"+14155550142",
+  "description":"Books appointments for a synthetic clinic","simulated_agent_bug":true
+}')
+agent_id=$(jq -r .id <<<"$agent")
+version_id=$(jq -r .latest_version.id <<<"$agent")
+post "/agents/$agent_id/authorise" '{"kind":"owned","attested":true}'
+check=$(post "/agents/$agent_id/test-call" '{"budget_cents":30}')
+check_id=$(jq -r .id <<<"$check")
+while :; do
+  check=$(curl -fsS -H "$auth" "$api/agents/$agent_id/test-call/$check_id")
+  answered=$(jq -r .answered <<<"$check")
+  [ "$answered" != null ] && break
+  sleep 1
+done
+printf '%s\n' "$check"
+
+gauntlet=$(post "/agents/$agent_id/gauntlets:generate" '{"scenario_count":5}')
+gauntlet_id=$(jq -r .id <<<"$gauntlet")
+while :; do
+  gauntlet=$(curl -fsS -H "$auth" "$api/gauntlets/$gauntlet_id")
+  status=$(jq -r .generation_status <<<"$gauntlet")
+  [ "$status" = ready ] && break
+  [ "$status" = failed ] && { echo 'Generation failed'; exit 1; }
+  sleep 1
+done
+
+selection=$(jq -c '[.scenarios[:3][].id]' <<<"$gauntlet")
+target=$(jq -nc --arg version "$version_id" --arg gauntlet "$gauntlet_id" \
+  --argjson scenarios "$selection" '{
+    agent_version_id:$version,gauntlet_id:$gauntlet,scenario_ids:$scenarios,
+    budget_cents:100,max_call_duration_ms:60000
+  }')
+post /runs "$target"
+run=$(post /runs "$(jq -c '.confirm=true' <<<"$target")")
+run_id=$(jq -r .id <<<"$run")
+curl -fsSN -H "$auth" "$api/runs/$run_id/events"
+call_id=$(jq -r '.calls[0].id' <<<"$run")
+curl -fsS -H "$auth" "$api/calls/$call_id" | jq '{summary, turns, claims, verdicts}'
+curl -fsS -H "$auth" "$api/findings" | jq
+```
+
+With `simulated_agent_bug=true`, T1 confirms the old appointment time after a correction. Set the flag to `false` for a correct read-back. In simulated mode, `+14155550143` returns no answer. The flag and number convention have no effect on Twilio. Connection checks report `answered: null` while pending, then `true` or `false` based on the provider state.
+
+## Demo data and verification
+
+Optionally load the synthetic design canvas into an existing workspace with `uv run python -m heckle.domain.seed --demo --workspace-id <workspace-id>`. Repeat the command safely in the same workspace.
+
+```sh
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy heckle
+```
+
+Tests use local Postgres and Redis, in-process HTTP and relay transports, and mocked external services. Twilio coverage uses a mocked SDK. Simulated calls have relay-based receipts with no playable audio. Live recording ingestion, audio alignment and snippet upload are pending. The T1 simulator exercises the PoC-A booking and interruption behaviors. The gateway caps individual relay sessions at 180 seconds.
+
+The public Heckle intake remains outside this run flow.

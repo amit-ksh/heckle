@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal, cast
+from typing import Annotated, Any, Literal, Protocol, cast
 from uuid import uuid4
 
 import jwt
@@ -18,14 +18,18 @@ from twilio.request_validator import RequestValidator  # type: ignore[import-unt
 
 from heckle.api.schemas import RelayEnd, RelaySetup
 from heckle.core.config import Settings
+from heckle.domain import models as m
+from heckle.domain.repo import CallRepository
 from heckle.gateway.events import CallLog, EventSink
 from heckle.gateway.heckler import PERSONAS, Heckler, PersonaId, load_persona
+from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient, create_llm_client
 
 router = APIRouter(tags=["gateway"])
 MAX_CALL_SECONDS = 180
 _AUDIENCE = "heckle-relay"
 _MAX_TOKEN_SECONDS = 300
+_INTERNAL_CALL = re.compile(r"call_[0-9A-Z]{26}")
 _CALL_SID = re.compile(r"CA[0-9a-fA-F]{32}")
 
 
@@ -95,15 +99,23 @@ class RelayOptions:
     max_seconds: float = MAX_CALL_SECONDS
     simulated: bool = False
     agent_bug: bool | None = None
+    identity_name: str | None = None
 
 
 def issue_call_token(
-    settings: Settings, call_sid: str, persona: PersonaId, *, expires_in: int = 120
+    settings: Settings,
+    call_sid: str,
+    persona: PersonaId,
+    *,
+    expires_in: int = 120,
+    workspace_id: str | None = None,
+    max_seconds: int = MAX_CALL_SECONDS,
+    identity_name: str | None = None,
 ) -> str:
     secret = settings.relay_token_secret.get_secret_value()
     if (
         not secret
-        or not _CALL_SID.fullmatch(call_sid)
+        or not (_INTERNAL_CALL if workspace_id else _CALL_SID).fullmatch(call_sid)
         or persona not in PERSONAS
         or not 0 < expires_in <= _MAX_TOKEN_SECONDS
     ):
@@ -115,6 +127,9 @@ def issue_call_token(
             "jti": uuid4().hex,
             "exp": int(datetime.now(UTC).timestamp()) + expires_in,
             "persona": persona,
+            "workspace_id": workspace_id,
+            "max_seconds": max_seconds,
+            "identity_name": identity_name,
         },
         secret,
         algorithm="HS256",
@@ -147,12 +162,13 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
             options={"require": ["exp", "jti", "sub"]},
         )
         call_sid = claims["sub"]
+        workspace_id = claims.get("workspace_id")
         persona = claims.get("persona", "mind_changer")
         remaining = claims["exp"] - int(datetime.now(UTC).timestamp())
         if (
             type(remaining) is not int
             or not 0 < remaining <= _MAX_TOKEN_SECONDS
-            or not _CALL_SID.fullmatch(call_sid)
+            or not (_INTERNAL_CALL if workspace_id else _CALL_SID).fullmatch(call_sid)
             or not claims["jti"]
             or persona not in PERSONAS
         ):
@@ -171,13 +187,30 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
         async with asyncio.timeout(5):
             raw_setup = await websocket.receive_json()
             setup = RelaySetup.model_validate(raw_setup)
-        if setup.call_sid != call_sid or (
+        if (not workspace_id and setup.call_sid != call_sid) or (
             settings.twilio_account_sid
             and raw_setup.get("accountSid") != settings.twilio_account_sid
         ):
             await websocket.close(code=1008)
             return
-        log = CallLog(opts.run_root, call_sid, opts.sinks)
+        if workspace_id:
+            async with websocket.app.state.sessions.begin() as session:
+                repo = CallRepository(session, workspace_id)
+                call = await repo.get(call_sid, lock=True)
+                if (
+                    call is None
+                    or call.status not in (m.CallStatus.DIALING, m.CallStatus.IN_CALL)
+                    or call.twilio_call_sid not in (None, setup.call_sid)
+                ):
+                    await websocket.close(code=1008)
+                    return
+                call.twilio_call_sid = setup.call_sid
+            opts = RelayOptions(
+                sinks=(stream_sink(redis),),
+                max_seconds=claims["max_seconds"],
+                identity_name=claims.get("identity_name"),
+            )
+        log = CallLog(opts.run_root, call_sid, opts.sinks, save_file=not workspace_id)
     except WebSocketDisconnect:
         return
     except (TimeoutError, ValueError, FileExistsError):
@@ -194,16 +227,25 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
     await run_session(websocket, settings, cast(PersonaId, persona), log, opts)
 
 
+class RelaySocket(Protocol):
+    async def receive_json(self) -> Any: ...
+    async def send_json(self, data: Any) -> None: ...
+    async def close(self, code: int = 1000) -> None: ...
+
+
 async def run_session(
-    websocket: WebSocket, settings: Settings, persona: PersonaId, log: CallLog, opts: RelayOptions
-) -> None:
+    websocket: RelaySocket, settings: Settings, persona: PersonaId, log: CallLog, opts: RelayOptions
+) -> str:
     async def send_text(token: str, last: bool) -> None:
         await websocket.send_json(Text(token=token, last=last).model_dump())
         await log.emit("text", token=token, last=last)
 
-    runtime = Heckler(
-        load_persona(persona), opts.llm or create_llm_client(settings), log, send_text
-    )
+    profile = load_persona(persona)
+    if opts.identity_name:
+        profile = profile.model_copy(
+            update={"identity": profile.identity.model_copy(update={"name": opts.identity_name})}
+        )
+    runtime = Heckler(profile, opts.llm or create_llm_client(settings), log, send_text)
     await log.emit("truth_initial", **runtime.truth.model_dump(mode="json"))
     reason = "gateway_error"
     disconnected = False
@@ -249,3 +291,4 @@ async def run_session(
                 await websocket.close(code=close_code)
             except WebSocketDisconnect:
                 pass
+    return reason

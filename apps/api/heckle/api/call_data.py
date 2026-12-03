@@ -12,6 +12,7 @@ from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import WorkspaceScopedRepository
+from heckle.judge.analysis import Citation, Turn, validate_receipt
 
 CONNECTION_FAILURES = {
     m.CallStatus.NO_ANSWER,
@@ -76,16 +77,14 @@ def receipt_view(
     valid = (
         validated
         and bool(evidence)
-        and all(
-            (turn := turns.get(quote.turn_id)) is not None
-            and turn.start_ms <= quote.offset_ms <= turn.end_ms
-            and bool(quote.quote.strip())
-            and quote.quote in turn.text
-            for quote in evidence
+        and validate_receipt(
+            [Citation(turn_id=q.turn_id, quote=q.quote, at_ms=q.offset_ms) for q in evidence],
+            {key: Turn.model_validate(turn.model_dump()) for key, turn in turns.items()},
         )
     )
     return s.Receipt(
         id=raw.get("id") or f"rcp_{id.split('_', 1)[-1]}",
+        number=raw.get("number"),
         evidence=evidence,
         snippet=audio_snippet(settings, raw.get("snippet")) if valid else None,
         validated=valid,

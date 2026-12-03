@@ -6,7 +6,6 @@ from typing import Any
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
-from heckle.api import fixtures
 from heckle.api import schemas as s
 from heckle.api.auth import Context
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require, safe_phone
@@ -35,6 +34,7 @@ def agent_view(agent: m.Agent, version: m.AgentVersion | None) -> s.Agent:
         description=agent.description,
         language=agent.language,
         prompt=agent.prompt,
+        simulated_agent_bug=agent.simulated_agent_bug,
         authorisation=authorisation,
         latest_version=s.AgentVersion.model_validate(version) if version else None,
         created_at=agent.created_at,
@@ -80,8 +80,6 @@ async def list_agents(
     rows = await AgentRepository(session, ctx.workspace_id).page(cursor, limit + 1)
     versions = await latest_versions(session, ctx, [row.id for row in rows])
     items = [agent_view(row, versions.get(row.id)) for row in rows]
-    if cursor is None or cursor < fixtures.AGENT.id:
-        items.append(fixtures.AGENT)
     items, next_cursor = paginate(items, limit)
     return s.Page[s.Agent](items=items, next_cursor=next_cursor)
 
@@ -103,6 +101,7 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
         description=body.description,
         language=body.language,
         prompt=body.prompt,
+        simulated_agent_bug=body.simulated_agent_bug,
     )
     version = await WorkspaceScopedRepository(session, ctx.workspace_id, m.AgentVersion).add(
         agent_id=agent.id,
@@ -115,8 +114,6 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
 
 @router.get("/agents/{id}", operation_id="getAgent")
 async def get_agent(id: s.Id, session: Session, ctx: Context) -> s.Agent:
-    if id == fixtures.AGENT_ID:
-        return fixtures.AGENT
     agent = await require(AgentRepository(session, ctx.workspace_id), id)
     versions = await latest_versions(session, ctx, [id])
     return agent_view(agent, versions.get(id))

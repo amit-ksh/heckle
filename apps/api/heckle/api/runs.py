@@ -1,18 +1,17 @@
 """Run estimates, admission, persistence, and the v0 event stream."""
 
-import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import cast
 
+from arq.connections import ArqRedis
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from heckle.api import fixtures
 from heckle.api import schemas as s
 from heckle.api.auth import Context, RequestContext
 from heckle.api.call_data import call_view
@@ -29,18 +28,13 @@ from heckle.domain.repo import (
     RunRepository,
     WorkspaceScopedRepository,
 )
+from heckle.gateway.relay import MAX_CALL_SECONDS
+from heckle.workers.queue import enqueue
+from heckle.workers.status import ACTIVE, TERMINAL, publish, run_channel
 
 router = APIRouter(tags=["runs"], responses=errors(401, 403, 404, 409, 422, 429, 503))
 test_calls = APIRouter(tags=["agents"], responses=errors(401, 403, 404, 422, 429, 503))
-_ACTIVE = (m.CallStatus.QUEUED, m.CallStatus.DIALING, m.CallStatus.IN_CALL)
-_TERMINAL = (
-    m.CallStatus.DONE,
-    m.CallStatus.NO_ANSWER,
-    m.CallStatus.COULDNT_CONNECT,
-    m.CallStatus.TIMED_OUT,
-    m.CallStatus.CANCELLED,
-    m.CallStatus.INTERRUPTED_BY_INFRA,
-)
+
 EVENT_SCHEMA = TypeAdapter[s.RunEvent](s.RunEvent).json_schema(
     mode="serialization",
     ref_template="#/components/schemas/{model}",
@@ -75,8 +69,12 @@ async def run_target(
             if set(body.scenario_ids) - by_id.keys():
                 raise missing("Scenario")
             selected = [by_id[id] for id in dict.fromkeys(body.scenario_ids)]
-    if gauntlet_id is not None and (await require(gauntlets, gauntlet_id)).agent_id != agent.id:
-        raise ApiError(422, "validation_error", "The run target belongs to a different agent")
+    if gauntlet_id is not None:
+        gauntlet = await require(gauntlets, gauntlet_id)
+        if gauntlet.agent_id != agent.id:
+            raise ApiError(422, "validation_error", "The run target belongs to a different agent")
+        if gauntlet.generation_status == "queued":
+            raise ApiError(409, "conflict", "Gauntlet generation is still queued")
     if not selected:
         raise ApiError(422, "validation_error", "The run target has no scenarios")
     return agent, version, selected
@@ -113,7 +111,7 @@ async def admit(
         await session.execute(
             select(func.count(m.Call.id), func.coalesce(func.sum(call_cap_ms), 0))
             .join(m.Run, (m.Run.id == m.Call.run_id) & (m.Run.workspace_id == m.Call.workspace_id))
-            .where(m.Call.workspace_id == workspace.id, m.Call.status.in_(_ACTIVE)),
+            .where(m.Call.workspace_id == workspace.id, m.Call.status.in_(ACTIVE)),
         )
     ).one()
     used = await session.scalar(
@@ -146,7 +144,7 @@ async def admit(
             m.Call.workspace_id == workspace.id,
             m.Call.started_at.is_not(None),
             m.Call.ended_at >= month,
-            m.Call.status.not_in(_ACTIVE),
+            m.Call.status.not_in(ACTIVE),
             ~recorded,
         )
     )
@@ -187,6 +185,8 @@ async def admit(
 
 async def queue_run(
     session: AsyncSession,
+    request: Request,
+    agent: m.Agent,
     version: m.AgentVersion,
     scenarios: list[m.Scenario],
     estimate: s.RunEstimate,
@@ -219,7 +219,16 @@ async def queue_run(
             cast(int, snapshot["max_call_duration_ms"]),
             max_duration_ms,
         )
-        await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
+        snapshot["target_number"] = agent.phone_number
+        snapshot["simulated_agent_bug"] = agent.simulated_agent_bug
+        call = await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
+        await enqueue(
+            request.app.state.redis,
+            "dial",
+            workspace_id,
+            call.id,
+            queue=request.app.state.queue_name,
+        )
     return run
 
 
@@ -263,20 +272,21 @@ async def create_run(
     settings = cast(Settings, request.app.state.settings)
     workspace = await lock_workspace(session, ctx) if body.confirm else None
     agent, version, scenarios = await run_target(session, ctx, body)
-    durations = [
-        min(body.max_call_duration_ms, scenario.max_length_seconds * 1000) for scenario in scenarios
-    ]
+    cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
+    durations = [min(cap_ms, scenario.max_length_seconds * 1000) for scenario in scenarios]
     estimate = estimate_run(settings, durations, body.budget_cents)
     if workspace is None:
         return estimate
     await admit(session, workspace, agent, estimate, settings)
     run = await queue_run(
         session,
+        request,
+        agent,
         version,
         scenarios,
         estimate,
         gauntlet_id=body.gauntlet_id,
-        max_duration_ms=body.max_call_duration_ms,
+        max_duration_ms=cap_ms,
     )
     return await run_view(session, run)
 
@@ -290,33 +300,43 @@ async def list_runs(
 ) -> s.Page[s.RunSummary]:
     rows = await RunRepository(session, ctx.workspace_id).page(cursor, limit + 1)
     items = [await run_summary(session, row) for row in rows]
-    if cursor is None or cursor < fixtures.RUN.id:
-        items.append(s.RunSummary.model_validate(fixtures.RUN.model_dump()))
     items, next_cursor = paginate(items, limit)
     return s.Page[s.RunSummary](items=items, next_cursor=next_cursor)
 
 
 @router.get("/runs/{id}", operation_id="getRun")
 async def get_run(id: s.Id, session: Session, ctx: Context) -> s.Run:
-    if id == fixtures.RUN_ID:
-        return fixtures.RUN
     return await run_view(session, await require(RunRepository(session, ctx.workspace_id), id))
 
 
 @router.post("/runs/{id}/cancel", operation_id="cancelRun")
-async def cancel_run(id: s.Id, session: Session, ctx: Context) -> s.Run:
-    if id == fixtures.RUN_ID:
-        return fixtures.RUN.model_copy(update={"status": "cancelled"})
+async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Run:
     await lock_workspace(session, ctx)
     repo = RunRepository(session, ctx.workspace_id)
     run = await require(repo, id)
     if run.status not in ("done", "cancelled"):
         calls = CallRepository(session, ctx.workspace_id)
-        for call in await calls.list(m.Call.run_id == id, m.Call.status.in_(_ACTIVE)):
-            await calls.update(call.id, status=m.CallStatus.CANCELLED, ended_at=datetime.now(UTC))
-        updated = await repo.update(id, status="cancelled")
-        assert updated is not None
-        run = updated
+        rows = await calls.list(m.Call.run_id == id)
+        events: list[s.RunEvent] = []
+        for row in rows:
+            call = await calls.get(row.id, lock=True)
+            assert call is not None
+            if call.status not in TERMINAL:
+                call.status = m.CallStatus.CANCELLED
+                call.ended_at = call.ended_at or datetime.now(UTC)
+                events.append(s.CallStatusEvent(call_id=call.id, status=call.status))
+        locked = await repo.get(id, lock=True)
+        assert locked is not None
+        run = locked
+        if run.status != "done":
+            run.status = "cancelled"
+            events.extend(
+                [
+                    s.RunProgressEvent(run_id=id, completed_calls=len(rows), total_calls=len(rows)),
+                    s.RunDoneEvent(run_id=id, status="cancelled"),
+                ]
+            )
+            await publish(request.app.state.redis, ctx.workspace_id, id, events)
     return await run_view(session, run)
 
 
@@ -331,28 +351,12 @@ def event_sequence(run: s.Run) -> list[s.RunEvent]:
                     call_id=call.id, verdict=call.verdict, claim_counts=call.claim_counts
                 )
             )
-        if call.status in _TERMINAL:
+        if call.status in TERMINAL:
             completed += 1
         result.append(
             s.RunProgressEvent(run_id=run.id, completed_calls=completed, total_calls=len(run.calls))
         )
-    if run.id == fixtures.RUN_ID:
-        call_id = run.calls[3].id
-        result.extend(
-            [
-                s.CallStatusEvent(call_id=call_id, status=m.CallStatus.DONE),
-                s.CallVerdictEvent(
-                    call_id=call_id,
-                    verdict=m.VerdictOutcome.INCONCLUSIVE,
-                    claim_counts=s.ClaimCounts(),
-                ),
-                s.RunProgressEvent(
-                    run_id=run.id, completed_calls=len(run.calls), total_calls=len(run.calls)
-                ),
-                s.RunDoneEvent(run_id=run.id, status="done"),
-            ]
-        )
-    elif run.status in ("done", "cancelled"):
+    if run.status in ("done", "cancelled"):
         result.append(s.RunDoneEvent(run_id=run.id, status=run.status))
     return result
 
@@ -366,14 +370,45 @@ def event_sequence(run: s.Run) -> list[s.RunEvent]:
         "x-event-schema": {key: value for key, value in EVENT_SCHEMA.items() if key != "$defs"}
     },
 )
-async def stream_events(id: s.Id, session: Session, ctx: Context) -> StreamingResponse:
+async def stream_events(
+    id: s.Id, request: Request, session: Session, ctx: Context
+) -> StreamingResponse:
     run = await get_run(id, session, ctx)
+    redis: ArqRedis = request.app.state.redis
+    channel = run_channel(ctx.workspace_id, id)
+    adapter = TypeAdapter[s.RunEvent](s.RunEvent)
 
     async def events() -> AsyncIterator[str]:
-        for sequence, event in enumerate(event_sequence(run), 1):
-            yield f"id: {sequence}\nevent: {event.type}\ndata: {event.model_dump_json()}\n\n"
-            if id == fixtures.RUN_ID:
-                await asyncio.sleep(0.05)
+        cursor = "-"
+        async with redis.pubsub() as subscription:
+            await subscription.subscribe(channel)
+            while True:
+                entries = await redis.xrange(channel, min=cursor)
+                if entries:
+                    for sequence, fields in entries:
+                        event = adapter.validate_json(fields[b"event"])
+                        if event.type == "run.done":
+                            # A publisher holds this run lock until its DB transaction commits.
+                            async with request.app.state.sessions.begin() as check_session:
+                                await RunRepository(check_session, ctx.workspace_id).get(
+                                    id, lock=True
+                                )
+                        key = sequence.decode()
+                        yield f"id: {key}\nevent: {event.type}\ndata: {event.model_dump_json()}\n\n"
+                        cursor = f"({key}"
+                        if event.type == "run.done":
+                            return
+                elif cursor == "-":
+                    for event in event_sequence(run):
+                        yield f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"
+                    if run.status in ("done", "cancelled"):
+                        return
+                    cursor = "0-0"
+                if (
+                    await subscription.get_message(ignore_subscribe_messages=True, timeout=10)
+                    is None
+                ):
+                    yield ": keep-alive\n\n"
 
     return StreamingResponse(
         events(),
@@ -393,7 +428,8 @@ async def test_agent_call(
     settings = cast(Settings, request.app.state.settings)
     workspace = await lock_workspace(session, ctx)
     agent = await require(AgentRepository(session, ctx.workspace_id), id)
-    estimate = estimate_run(settings, [body.max_call_duration_ms], body.budget_cents)
+    cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
+    estimate = estimate_run(settings, [cap_ms], body.budget_cents)
     await admit(session, workspace, agent, estimate, settings)
     versions = await WorkspaceScopedRepository(session, workspace.id, m.AgentVersion).list(
         m.AgentVersion.agent_id == id
@@ -408,7 +444,7 @@ async def test_agent_call(
         gauntlet.workspace_id,
         s.ScenarioCreate(
             title="Connection check",
-            heckler_id=fixtures.fixture_id("hkl", 1),
+            heckler_id=f"hkl_{1:026d}",
             identity=s.Identity(
                 name="Taylor Example", backstory="Synthetic caller checking the connection."
             ),
@@ -417,17 +453,38 @@ async def test_agent_call(
             pass_criteria=["Answer the call."],
             fail_conditions=["The call does not connect."],
             severity=m.Severity.LOW,
-            max_call_duration_ms=body.max_call_duration_ms,
+            max_call_duration_ms=cap_ms,
         ),
         gauntlet_id=gauntlet.id,
     )
+    snapshot = scenario_view(scenario).model_dump(mode="json")
+    snapshot.update(connection_check=True, heckler_name="The Straight Shooter")
     run = await queue_run(
         session,
+        request,
+        agent,
         versions[-1],
         [scenario],
         estimate,
         gauntlet_id=None,
-        max_duration_ms=body.max_call_duration_ms,
+        max_duration_ms=cap_ms,
+        snapshots=[snapshot],
     )
     calls = await CallRepository(session, workspace.id).list(m.Call.run_id == run.id)
     return s.TestCall(id=calls[0].id, agent_id=id, status=calls[0].status)
+
+
+@test_calls.get("/agents/{id}/test-call/{call_id}", operation_id="getAgentTestCall")
+async def get_agent_test_call(
+    id: s.Id, call_id: s.Id, session: Session, ctx: Context
+) -> s.TestCall:
+    call = await require(CallRepository(session, ctx.workspace_id), call_id)
+    run = await require(RunRepository(session, ctx.workspace_id), call.run_id)
+    version = await require(
+        WorkspaceScopedRepository(session, ctx.workspace_id, m.AgentVersion),
+        run.agent_version_id,
+    )
+    if version.agent_id != id or not call.scenario_snapshot.get("connection_check"):
+        raise missing("Test call")
+    answered = True if call.started_at else False if call.status in TERMINAL else None
+    return s.TestCall(id=call.id, agent_id=id, status=call.status, answered=answered)

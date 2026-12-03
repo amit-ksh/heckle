@@ -8,10 +8,10 @@ from typing import Any, Literal
 
 import httpx
 import structlog
+from arq.connections import ArqRedis
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,6 +25,7 @@ from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.core.logging import configure_logging
 from heckle.gateway import relay
+from heckle.workers.queue import QUEUE
 
 log = structlog.get_logger(__name__)
 
@@ -44,12 +45,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_async_engine(config.database_url, pool_pre_ping=True)
         try:
             async with (
-                Redis.from_url(config.redis_url) as redis,
+                ArqRedis.from_url(config.redis_url) as redis,
                 httpx.AsyncClient(timeout=5) as http,
             ):
                 app.state.db_engine = engine
                 app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.redis = redis
+                app.state.queue_name = QUEUE
                 app.state.clerk = ClerkVerifier(config, http)
                 yield
         finally:

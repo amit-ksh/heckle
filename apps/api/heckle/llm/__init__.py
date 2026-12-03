@@ -9,6 +9,8 @@ __all__ = ["FakeLLMClient", "LLMClient", "LLMRefusal", "create_llm_client"]
 
 
 def create_llm_client(settings: Settings) -> LLMClient:
+    if settings.llm_provider == "fake":
+        return FakeLLMClient("NONE")
     if settings.llm_provider == "anthropic":
         return AnthropicLLMClient(settings)
     return GeminiLLMClient(settings)

@@ -8,7 +8,6 @@ from fastapi import APIRouter, Request
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from heckle.api import fixtures
 from heckle.api import schemas as s
 from heckle.api.auth import Context
 from heckle.api.call_data import call_view
@@ -25,6 +24,7 @@ from heckle.domain.repo import (
     RunRepository,
     WorkspaceScopedRepository,
 )
+from heckle.gateway.relay import MAX_CALL_SECONDS
 
 calls = APIRouter(tags=["calls"], responses=errors(401, 404, 422, 503))
 findings = APIRouter(tags=["findings"], responses=errors(401, 404, 409, 422, 503))
@@ -34,8 +34,6 @@ reports = APIRouter(tags=["reportCards"], responses=errors(404, 422))
 
 @calls.get("/calls/{id}", operation_id="getCall")
 async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Call:
-    if id in fixtures.CALLS:
-        return fixtures.CALLS[id]
     row = await require(CallRepository(session, ctx.workspace_id), id)
     return await call_view(session, row, request.app.state.settings)
 
@@ -90,8 +88,6 @@ async def list_findings(
         cursor, limit + 1
     )
     items = [await finding_view(session, row, request.app.state.settings) for row in rows]
-    if cursor is None or cursor < fixtures.FINDING.id:
-        items.append(fixtures.FINDING)
     items, next_cursor = paginate(items, limit)
     return s.Page[s.Finding](items=items, next_cursor=next_cursor)
 
@@ -107,10 +103,6 @@ async def update_finding(
     if body.status == m.FindingStatus.NOT_A_BUG and body.reason is None:
         raise ApiError(
             422, "validation_error", "Provide a reason when marking a finding as not a bug"
-        )
-    if id == fixtures.FINDING_ID:
-        return fixtures.FINDING.model_copy(
-            update={"status": body.status, "resolution_reason": body.reason}
         )
     row = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding).update(
         id,
@@ -137,8 +129,6 @@ def locked_view(row: m.LockedTest) -> s.LockedTest:
 
 @findings.post("/findings/{id}/lock", operation_id="lockFinding", status_code=201)
 async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest:
-    if id == fixtures.FINDING_ID:
-        return fixtures.LOCKED_TEST
     await lock_workspace(session, ctx)
     row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding), id)
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest)
@@ -236,8 +226,6 @@ async def verify_locked_test(
     session: Session,
     ctx: Context,
 ) -> s.Verification:
-    if id == fixtures.LOCK_ID and body.agent_version_id == fixtures.VERSION_ID:
-        return fixtures.VERIFICATION
     settings = cast(Settings, request.app.state.settings)
     workspace = await lock_workspace(session, ctx)
     locked = await require(WorkspaceScopedRepository(session, workspace.id, m.LockedTest), id)
@@ -263,13 +251,15 @@ async def verify_locked_test(
         before.scenario_id,
     )
     frozen = locked_view(locked)
-    duration = frozen.scenario.max_call_duration_ms
+    duration = min(frozen.scenario.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
     estimate = estimate_run(settings, [duration], body.budget_cents)
     await admit(session, workspace, agent, estimate, settings)
     snapshot = frozen.scenario.model_dump(mode="json")
     snapshot.update(heckler_name=frozen.heckler_name, heckler=locked.frozen_heckler)
     run = await queue_run(
         session,
+        request,
+        agent,
         version,
         [scenario],
         estimate,
@@ -288,8 +278,6 @@ async def verify_locked_test(
 
 @verification.get("/verifications/{id}", operation_id="getVerification")
 async def get_verification(id: s.Id, session: Session, ctx: Context) -> s.Verification:
-    if id == fixtures.VERIFY_ID:
-        return fixtures.VERIFICATION
     row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Verification), id)
     return await verification_view(session, row)
 
@@ -305,10 +293,13 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
         m.Verification.after_call_id.in_(call_ids),
         m.Verification.outcome == m.VerificationResult.FIX_VERIFIED,
     )
-    pass_count = sum(call.verdict == m.VerdictOutcome.PASS for call in run.calls)
-    judged = sum(
-        call.verdict in (m.VerdictOutcome.PASS, m.VerdictOutcome.FAIL) for call in run.calls
-    )
+    scored = [
+        call
+        for call in run.calls
+        if call.status == m.CallStatus.DONE
+        and call.verdict in (m.VerdictOutcome.PASS, m.VerdictOutcome.FAIL)
+    ]
+    pass_count = sum(call.verdict == m.VerdictOutcome.PASS for call in scored)
     visible = row.visibility == "public"
     receipts = [
         receipt
@@ -323,7 +314,7 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
         share_url=f"/r/{row.share_token}" if visible else None,
         agent_name=run.agent_name,
         agent_version_label=run.agent_version_label,
-        pass_rate=pass_count / judged if judged else None,
+        pass_rate=pass_count / len(scored) if scored else None,
         findings_by_severity=dict(Counter(finding.severity for finding in findings)),
         claims=s.ClaimCounts(
             consistent=sum(call.claim_counts.consistent for call in run.calls),
@@ -343,12 +334,6 @@ async def create_report_card(
     session: Session,
     ctx: Context,
 ) -> s.ReportCard:
-    if id == fixtures.RUN_ID:
-        if body.visibility == "public":
-            return fixtures.REPORT
-        return fixtures.REPORT.model_copy(
-            update={"visibility": "private", "share_token": None, "share_url": None}
-        )
     await lock_workspace(session, ctx)
     run = await require(RunRepository(session, ctx.workspace_id), id)
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.ReportCard)
@@ -367,8 +352,6 @@ async def create_report_card(
 
 @reports.get("/r/{token}", operation_id="getPublicReportCard")
 async def get_public_report_card(token: str, session: Session) -> s.ReportCard:
-    if token == fixtures.SHARE_TOKEN:
-        return fixtures.REPORT
     workspace_id, separator, secret = token.partition(".")
     if not separator or not workspace_id.startswith("wsp_") or len(secret) != 43:
         raise missing("Report card")

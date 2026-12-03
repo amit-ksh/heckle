@@ -19,12 +19,16 @@ type EventSink = Callable[[str, Event], Awaitable[None]]
 
 
 class CallLog:
-    def __init__(self, root: Path, call_id: str, sinks: Iterable[EventSink] = ()) -> None:
+    def __init__(
+        self, root: Path, call_id: str, sinks: Iterable[EventSink] = (), *, save_file: bool = True
+    ) -> None:
         self.call_id = call_id
         self.directory = root / call_id
-        self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory / "events.jsonl"
-        self.path.touch(exist_ok=False)
+        self.save_file = save_file
+        if save_file:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            self.path.touch(exist_ok=False)
         self.sinks = tuple(sinks)
         self.started_ns = perf_counter_ns()
         self.seq = 0
@@ -37,8 +41,9 @@ class CallLog:
         event = Event(seq=self.seq, offset_ms=self.now(), type=kind, data=data)
         if kind == "truth_change":
             event.data["at"] = event.offset_ms
-        with self.path.open("a", encoding="utf-8") as output:
-            output.write(event.model_dump_json() + "\n")
+        if self.save_file:
+            with self.path.open("a", encoding="utf-8") as output:
+                output.write(event.model_dump_json() + "\n")
         for sink in self.sinks:
             await sink(self.call_id, event)
         return event

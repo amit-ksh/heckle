@@ -180,6 +180,7 @@ class Agent(WorkspaceRecord, UpdatedRecord):
     phone_number: Mapped[str] = mapped_column(String(16))
     description: Mapped[str]
     language: Mapped[str] = mapped_column(server_default="en")
+    simulated_agent_bug: Mapped[bool] = mapped_column(server_default=text("false"))
     authorisation_kind: Mapped[AuthorisationKind | None]
     authorisation_attested_by: Mapped[str | None]
     authorisation_evidence: Mapped[dict[str, Any] | None]
@@ -223,6 +224,8 @@ class Gauntlet(WorkspaceRecord, UpdatedRecord):
     id: Mapped[str] = entity_id("gnt")
     agent_id: Mapped[str] = mapped_column(String(40))
     name: Mapped[str]
+
+    generation_status: Mapped[str] = mapped_column(server_default="ready")
 
 
 class Scenario(WorkspaceRecord, UpdatedRecord):
