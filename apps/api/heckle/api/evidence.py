@@ -65,6 +65,8 @@ async def finding_view(
     session: AsyncSession,
     finding: m.Finding,
     settings: Settings | None = None,
+    *,
+    locked_test_id: str | None = None,
 ) -> s.Finding:
     workspace_id = finding.workspace_id
     row = await require(CallRepository(session, workspace_id), finding.call_id)
@@ -91,6 +93,7 @@ async def finding_view(
         category=finding.category,
         severity=finding.severity,
         status=finding.status,
+        locked_test_id=locked_test_id,
         likely_cause=finding.likely_cause,
         resolution_reason=finding.resolution_reason,
         expected=row.scenario_snapshot.get("expected_behaviour", ""),
@@ -111,8 +114,17 @@ async def list_findings(
     rows = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding).page(
         cursor, limit + 1
     )
-    items = [await finding_view(session, row, request.app.state.settings) for row in rows]
-    items, next_cursor = paginate(items, limit)
+    rows, next_cursor = paginate(rows, limit)
+    locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest).page(
+        None, limit, m.LockedTest.source_finding_id.in_([row.id for row in rows])
+    )
+    by_finding = {row.source_finding_id: row.id for row in locked}
+    items = [
+        await finding_view(
+            session, row, request.app.state.settings, locked_test_id=by_finding.get(row.id)
+        )
+        for row in rows
+    ]
     return s.Page[s.Finding](items=items, next_cursor=next_cursor)
 
 
@@ -135,7 +147,12 @@ async def update_finding(
     )
     if row is None:
         raise missing("Finding")
-    return await finding_view(session, row, request.app.state.settings)
+    locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest).page(
+        None, 1, m.LockedTest.source_finding_id == id
+    )
+    return await finding_view(
+        session, row, request.app.state.settings, locked_test_id=locked[0].id if locked else None
+    )
 
 
 def locked_view(row: m.LockedTest) -> s.LockedTest:
@@ -154,10 +171,14 @@ def locked_view(row: m.LockedTest) -> s.LockedTest:
 @findings.post("/findings/{id}/lock", operation_id="lockFinding", status_code=201)
 async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest:
     await lock_workspace(session, ctx)
-    row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding), id)
+    findings_repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding)
+    row = await findings_repo.get(id, lock=True)
+    if row is None:
+        raise missing("Finding")
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest)
     existing = await repo.page(None, 1, m.LockedTest.source_finding_id == id)
     if existing:
+        row.status = m.FindingStatus.LOCKED
         return locked_view(existing[0])
     finding = await finding_view(session, row)
     if not finding.receipts:
@@ -181,6 +202,7 @@ async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest
         frozen_identity=frozen.identity.model_dump(mode="json"),
         failing_moment=finding.receipts[0].model_dump(mode="json"),
     )
+    row.status = m.FindingStatus.LOCKED
     return locked_view(saved)
 
 
@@ -364,7 +386,9 @@ async def get_verification(id: s.Id, session: Session, ctx: Context) -> s.Verifi
     return await verification_view(session, row)
 
 
-async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
+async def report_view(
+    session: AsyncSession, row: m.ReportCard, *, receipts: list[s.Receipt] | None = None
+) -> s.ReportCard:
     workspace_id = row.workspace_id
     run = await run_view(session, await require(RunRepository(session, workspace_id), row.run_id))
     call_ids = [call.id for call in run.calls]
@@ -372,11 +396,26 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
         m.Finding.call_id.in_(call_ids)
     )
     visible = row.visibility == "public"
-    receipts = [
-        receipt
-        for finding in findings
-        for receipt in (await finding_view(session, finding)).receipts
-    ]
+    if receipts is None:
+        receipts = [
+            receipt
+            for finding in findings
+            for receipt in (await finding_view(session, finding)).receipts
+        ]
+    gauntlet = (
+        await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(run.gauntlet_id)
+        if run.gauntlet_id
+        else None
+    )
+    hecklers: dict[str, s.ReportHeckler] = {}
+    for call in await CallRepository(session, workspace_id).list(m.Call.run_id == run.id):
+        if heckler_id := call.scenario_snapshot.get("heckler_id"):
+            hecklers.setdefault(
+                heckler_id,
+                s.ReportHeckler(
+                    id=heckler_id, name=call.scenario_snapshot.get("heckler_name", "Heckler")
+                ),
+            )
     return s.ReportCard(
         id=row.id,
         run_id=run.id,
@@ -385,6 +424,8 @@ async def report_view(session: AsyncSession, row: m.ReportCard) -> s.ReportCard:
         share_url=f"/r/{row.share_token}" if visible else None,
         agent_name=run.agent_name,
         agent_version_label=run.agent_version_label,
+        gauntlet_name=gauntlet.name if gauntlet else None,
+        hecklers_used=list(hecklers.values()),
         pass_rate=run.pass_rate,
         findings_by_severity=dict(Counter(finding.severity for finding in findings)),
         claims=s.ClaimCounts(

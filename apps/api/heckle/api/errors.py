@@ -1,11 +1,11 @@
 """The shared API error contract."""
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, JsonValue
+from pydantic import BaseModel, JsonValue, PositiveInt
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException
 
@@ -20,6 +20,32 @@ class ErrorResponse(BaseModel):
     error: ErrorBody
 
 
+class RateLimitDetails(BaseModel):
+    retry_after_seconds: PositiveInt
+
+
+class RateLimitErrorBody(BaseModel):
+    code: Literal["rate_limited"]
+    message: str
+    details: RateLimitDetails
+
+
+class RateLimitResponse(BaseModel):
+    error: RateLimitErrorBody
+
+
+RATE_LIMIT_RESPONSE = {
+    "model": RateLimitResponse,
+    "description": "Rate limit exceeded",
+    "headers": {
+        "Retry-After": {
+            "description": "Seconds until the rate limit resets.",
+            "schema": {"type": "integer", "minimum": 1},
+        }
+    },
+}
+
+
 class ApiError(HTTPException):
     def __init__(self, status_code: int, code: str, message: str, **details: JsonValue) -> None:
         self.body = ErrorBody(code=code, message=message, details=details)
@@ -28,6 +54,12 @@ class ApiError(HTTPException):
             message,
             {"WWW-Authenticate": "Bearer"} if code == "unauthenticated" else None,
         )
+
+
+class RateLimited(ApiError):
+    def __init__(self, message: str, retry_after_seconds: int) -> None:
+        super().__init__(429, "rate_limited", message, retry_after_seconds=retry_after_seconds)
+        self.headers = {"Retry-After": str(retry_after_seconds)}
 
 
 def missing(entity: str) -> ApiError:

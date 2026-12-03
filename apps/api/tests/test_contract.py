@@ -36,6 +36,8 @@ OPERATIONS = {
     "/runs/{id}/report-card": {"post": "createReportCard"},
     "/r/{token}": {"get": "getPublicReportCard"},
     "/public/heckle-me": {"post": "requestPublicHeckle"},
+    "/public/heckles/{id}": {"get": "getPublicHeckle"},
+    "/public/heckles/{id}/claim": {"post": "claimPublicHeckle"},
     "/twilio/status": {"post": "receiveTwilioStatus"},
     "/twilio/recording": {"post": "receiveTwilioRecording"},
     "/relay/{call_token}": {"x-websocket": "relayConversation"},

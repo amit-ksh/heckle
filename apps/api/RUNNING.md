@@ -91,4 +91,27 @@ uv run mypy heckle
 
 Tests use local Postgres and Redis, in-process HTTP and relay transports, and mocked external services. Twilio coverage uses a mocked SDK. Simulated calls have relay-based receipts with no playable audio. Live recording ingestion, audio alignment and snippet upload are pending. The T1 simulator exercises the PoC-A booking and interruption behaviors. The gateway caps individual relay sessions at 180 seconds.
 
-The public Heckle intake remains outside this run flow.
+## Public heckles
+
+With the API and both workers running in simulated mode, send
+`POST /public/heckle-me` with a `phone_number` and an optional
+`agent_description` of up to 200 characters. Omit `heckler_id` to select The
+Mind-Changer. Poll `GET /public/heckles/{id}` using the returned call ID.
+Completed calls return a teaser with up to three rows of validated evidence
+and a `signup_token`. After sign-up, send that token in the JSON body of
+`POST /public/heckles/{id}/claim` with a Clerk bearer token to retrieve the
+full private report card. The first successful claim binds the report to the
+signed-in workspace, which can use the same request to retrieve it again.
+
+Public submissions allow one call per number and five per source IP per UTC
+day. Status polling allows 120 requests per source IP per UTC minute. A
+`429` includes `Retry-After` in seconds and the same delay in
+`error.details.retry_after_seconds`.
+
+Simulated calls can omit `verification_token`. Live calls require phone
+verification before they can be queued. The future verification flow will
+issue an opaque, short-lived token after a successful challenge for the
+normalized number. It will store the number under
+`heckle:verified-phone:<sha256(token)>` in Redis with a TTL. Intake checks that
+the token matches the requested number and consumes it once when accepting
+the call.

@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 
 from arq.connections import ArqRedis
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
@@ -81,6 +81,15 @@ async def set_status(
         call.started_at = datetime.now(UTC)
     if status == m.CallStatus.JUDGING or status in TERMINAL:
         call.ended_at = call.ended_at or datetime.now(UTC)
+    if status in CONNECTION_FAILURES and status != m.CallStatus.CANCELLED:
+        await session.execute(
+            update(m.Verification)
+            .where(
+                m.Verification.workspace_id == call.workspace_id,
+                m.Verification.after_call_id == call.id,
+            )
+            .values(outcome=m.VerificationResult.CONNECTION_FAILED)
+        )
     await session.flush()
     calls = await CallRepository(session, call.workspace_id).list(m.Call.run_id == call.run_id)
     completed = sum(row.status in TERMINAL for row in calls)
