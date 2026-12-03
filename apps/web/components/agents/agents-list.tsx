@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Badge, Button, LiveStatus } from "@heckle/ui";
-import { useListAgents, useListRuns } from "@/lib/api/hooks";
+import { useListAgents } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
@@ -10,7 +10,6 @@ import "./agents.css";
 
 export function AgentsList() {
   const agents = useListAgents();
-  const runs = useListRuns();
   return (
     <QueryState query={agents}>
       {({ items }) =>
@@ -19,7 +18,7 @@ export function AgentsList() {
         ) : (
           <ul className="agents-list" aria-label="Agents">
             {items.map((a) => {
-              const last = runs.data?.items.find((r) => r.agent_name === a.name);
+              const last = a.last_run;
               return (
                 <li key={a.id} className="agent-row">
                   <div style={{ minWidth: 0 }}>
@@ -30,7 +29,13 @@ export function AgentsList() {
                   </div>
                   <span className="hk-mono">{a.phone_number}</span>
                   <span>{a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : <Badge>No version</Badge>}</span>
-                  <span aria-label="Latest run">{last ? <LiveStatus state={runState(last.status)}>{`Run #${last.number ?? "?"}`}</LiveStatus> : <span className="muted">No runs yet</span>}</span>
+                  <span aria-label="Latest run">{last ? (
+                      <Link href={`/runs/${last.id}`} className="agent-row__last">
+                        <LiveStatus state={runState(last.status)}>{last.pass_rate != null ? `${Math.round(last.pass_rate * 100)}% pass` : "No verdicts yet"}</LiveStatus>
+                      </Link>
+                    ) : (
+                      <span className="muted">No runs yet</span>
+                    )}</span>
                   <div className="agent-row__actions">
                     <Button as={Link} href={`/agents/${a.id}`} variant="secondary" size="s">
                       Open

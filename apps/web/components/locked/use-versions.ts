@@ -1,37 +1,38 @@
 "use client";
 
 import { useMemo } from "react";
-import { useListAgents, useListRuns } from "@/lib/api/hooks";
+import { useQueries } from "@tanstack/react-query";
+import { api, unwrap } from "@/lib/api/client";
+import { qk, useListAgents } from "@/lib/api/hooks";
 
 export interface VersionOption {
   id: string;
   label: string;
+  agentId: string;
   agentName: string;
   /** Newest first. */
   at: string;
 }
 
-/**
- * Every agent version the app can name. The contract has no "list versions" operation, so versions
- * come from each agent's latest version and from the runs that used them.
- */
+/** Every version of every agent, from listAgentVersions. Newest first. */
 export function useVersionOptions(): { options: VersionOption[]; isPending: boolean } {
   const agents = useListAgents();
-  const runs = useListRuns();
+  const list = useMemo(() => agents.data?.items ?? [], [agents.data]);
+  // Same cache key as useListAgentVersions(agent.id), so agent pages share these results.
+  const versions = useQueries({
+    queries: list.map((a) => ({
+      queryKey: [...qk.agent(a.id), "versions", { limit: undefined }],
+      queryFn: () => unwrap(api.GET("/agents/{id}/versions", { params: { path: { id: a.id }, query: {} } })),
+    })),
+  });
   const options = useMemo(() => {
     const byId = new Map<string, VersionOption>();
-    for (const a of agents.data?.items ?? []) {
-      const v = a.latest_version;
-      if (v) byId.set(v.id, { id: v.id, label: v.label, agentName: a.name, at: v.created_at });
-    }
-    for (const r of runs.data?.items ?? []) {
-      if (!byId.has(r.agent_version_id)) {
-        byId.set(r.agent_version_id, { id: r.agent_version_id, label: r.agent_version_label, agentName: r.agent_name, at: r.created_at });
-      }
-    }
+    list.forEach((a, i) => {
+      for (const v of versions[i]?.data?.items ?? []) byId.set(v.id, { id: v.id, label: v.label, agentId: a.id, agentName: a.name, at: v.created_at });
+    });
     return [...byId.values()].sort((a, b) => b.at.localeCompare(a.at) || b.label.localeCompare(a.label));
-  }, [agents.data, runs.data]);
-  return { options, isPending: agents.isPending || runs.isPending };
+  }, [list, versions]);
+  return { options, isPending: agents.isPending || versions.some((v) => v.isPending) };
 }
 
 export const versionName = (o: VersionOption): string => `${o.agentName} · ${o.label}`;

@@ -60,11 +60,41 @@ const BLOCKED = fx.errorBody("blocked_number", "Emergency numbers, premium-rate 
 /** Verifications started through the app: the first poll is still queued, the next one has the result. */
 const verifications = new Map<string, { versionId: string; polls: number }>();
 
+/** Locked tests, versions made in the app, agents that generated a gauntlet, and scenario regeneration jobs. */
+let lockedIds: string[] = [];
+let extraVersions: S["AgentVersion"][] = [];
+let generatedFor = new Set<string>();
+const regenerations = new Map<string, { scenarioId: string; polls: number }>();
+let regenCount = 0;
+let verifyCount = 0;
+
+const versionsOf = (a: S["Agent"]): S["AgentVersion"][] => {
+  const made = extraVersions.filter((v) => v.agent_id === a.id);
+  const base = a.id === fx.AGENT_ID ? [fx.VERSION, fx.PREV_VERSION] : a.latest_version ? [a.latest_version] : [];
+  return [...made, ...base.filter((b) => !made.some((m) => m.id === b.id))].sort((x, y) => y.created_at.localeCompare(x.created_at));
+};
+
 function versionLabel(id: string): string {
   if (id === fx.VERSION_ID) return "v3";
   if (id === fx.PREV_VERSION_ID) return "v2";
-  return allAgents().find((a) => a.latest_version?.id === id)?.latest_version?.label ?? "v?";
+  return extraVersions.find((v) => v.id === id)?.label ?? allAgents().find((a) => a.latest_version?.id === id)?.latest_version?.label ?? "v?";
 }
+
+/** The most recent verification of the locked test that reached an outcome (a call that never connected has none). */
+function latestVerification(lockId: string): S["Verification"] | null {
+  for (const id of [...verifications.keys()].reverse()) {
+    const v = verificationFor(id, false);
+    if (v && v.locked_test_id === lockId && v.outcome !== null) return v;
+  }
+  return null;
+}
+
+const lockedTests = (): S["LockedTest"][] => lockedIds.map(() => ({ ...fx.LOCKED_TEST, latest_verification: latestVerification(fx.LOCK_ID) }));
+
+const workspaceStats = (): S["WorkspaceStats"] => ({
+  ...fx.WORKSPACE_STATS,
+  fixes_verified: [...verifications.keys()].filter((id) => verificationFor(id, false)?.outcome === "fix_verified").length,
+});
 
 /**
  * v3 fixes the bug, v2 still has it, anything else (a version made in the app) never connects:
@@ -92,6 +122,12 @@ function verificationFor(id: string, advance: boolean): S["Verification"] | unde
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
   verifications.clear();
+  lockedIds = [];
+  extraVersions = [];
+  generatedFor = new Set();
+  regenerations.clear();
+  regenCount = 0;
+  verifyCount = 0;
   mainAgent = fx.AGENT;
   runFinished = false;
   createdAgents = [];
@@ -153,7 +189,12 @@ export const handlers = [
       created_at: new Date().toISOString(),
     } as S["AgentVersion"];
     saveAgent({ ...a, latest_version: version });
+    extraVersions = [version, ...extraVersions];
     return json(version, 201);
+  }),
+  http.get(`${B}/agents/:id/versions`, ({ params }) => {
+    const a = findAgent(params.id);
+    return a ? json(page(versionsOf(a))) : notFound("Agent");
   }),
   http.post(`${B}/agents/:id/test-call`, ({ params }) => {
     const a = findAgent(params.id);
@@ -169,10 +210,17 @@ export const handlers = [
   // The path contains a literal colon ("gauntlets:generate"); escape it so MSW doesn't read a param.
   http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => {
     const a = findAgent(params.id);
-    return a ? json({ ...currentGauntlet(), agent_id: a.id }, 201) : notFound("Agent");
+    if (!a) return notFound("Agent");
+    generatedFor.add(a.id);
+    return json({ ...currentGauntlet(), agent_id: a.id }, 201);
   }),
 
   // gauntlets + scenarios
+  http.get(`${B}/gauntlets`, ({ request }) => {
+    const agentId = new URL(request.url).searchParams.get("agent_id");
+    if (!agentId) return json(page([currentGauntlet()]));
+    return json(page(agentId === fx.AGENT_ID ? [currentGauntlet()] : generatedFor.has(agentId) ? [{ ...currentGauntlet(), agent_id: agentId }] : []));
+  }),
   http.get(`${B}/gauntlets/:id`, ({ params }) => (params.id === fx.GAUNTLET_ID ? json(currentGauntlet()) : notFound("Gauntlet"))),
   http.patch(`${B}/gauntlets/:id`, async ({ params, request }) => {
     if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
@@ -194,6 +242,27 @@ export const handlers = [
     scenarioState = scenarioState.map((s) => (s.id === next.id ? next : s));
     return json(next);
   }),
+  http.post(`${B}/scenarios/:id/regenerate`, ({ params }) => {
+    if (!scenarioState.some((s) => s.id === params.id)) return notFound("Scenario");
+    const job_id = `job_${String(++regenCount).padStart(26, "0")}`;
+    regenerations.set(job_id, { scenarioId: String(params.id), polls: 0 });
+    return json({ job_id, status: "queued", scenario: null } as S["ScenarioRegeneration"], 202);
+  }),
+  http.get(`${B}/scenarios/:id/regenerate/:job_id`, ({ params }) => {
+    const job = regenerations.get(String(params.job_id));
+    const scenario = scenarioState.find((s) => s.id === params.id);
+    if (!job || !scenario || job.scenarioId !== scenario.id) return notFound("Regeneration job");
+    job.polls += 1;
+    if (job.polls < 2) return json({ job_id: String(params.job_id), status: "queued", scenario: null } as S["ScenarioRegeneration"]);
+    // The regenerated scenario keeps its place and heckler but gets fresh wording.
+    const next: S["Scenario"] = {
+      ...scenario,
+      title: scenario.title.endsWith(" (regenerated)") ? scenario.title : `${scenario.title} (regenerated)`,
+      goal: "Ask for the same outcome in different words.",
+    };
+    scenarioState = scenarioState.map((x) => (x.id === next.id ? next : x));
+    return json({ job_id: String(params.job_id), status: "ready", scenario: next } as S["ScenarioRegeneration"]);
+  }),
   http.delete(`${B}/scenarios/:id`, ({ params }) => {
     if (!scenarioState.some((s) => s.id === params.id)) return notFound("Scenario");
     scenarioState = scenarioState.filter((s) => s.id !== params.id);
@@ -212,11 +281,13 @@ export const handlers = [
   http.post(`${B}/runs`, async ({ request }) => {
     const body = (await request.json()) as S["RunCreate"];
     if (!body.confirm) {
+      // $1.00 and two minutes per call: the fixture run (5 calls) estimates $5.00 and ten minutes.
+      const calls = (body.scenario_ids?.length ?? scenarioState.length) * (body.repeat ?? 1);
       return json({
         kind: "estimate",
-        call_count: fx.RUN.calls.length,
-        estimated_duration_ms: 600_000,
-        estimated_cost_cents: fx.RUN.estimated_cost_cents,
+        call_count: calls,
+        estimated_duration_ms: calls * 120_000,
+        estimated_cost_cents: calls * 100,
         budget_cents: body.budget_cents,
       });
     }
@@ -266,11 +337,16 @@ export const handlers = [
     const body = (await request.json()) as S["FindingUpdate"];
     return json({ ...fx.FINDING, status: body.status, resolution_reason: body.reason ?? null } as S["Finding"]);
   }),
-  http.post(`${B}/findings/:id/lock`, ({ params }) => (params.id === fx.FINDING_ID ? json(fx.LOCKED_TEST, 201) : notFound("Finding"))),
+  http.post(`${B}/findings/:id/lock`, ({ params }) => {
+    if (params.id !== fx.FINDING_ID) return notFound("Finding");
+    if (!lockedIds.includes(fx.LOCK_ID)) lockedIds = [...lockedIds, fx.LOCK_ID];
+    return json({ ...fx.LOCKED_TEST, latest_verification: latestVerification(fx.LOCK_ID) }, 201);
+  }),
+  http.get(`${B}/locked-tests`, () => json(page(lockedTests()))),
   http.post(`${B}/locked-tests/:id/verify`, async ({ params, request }) => {
     if (params.id !== fx.LOCK_ID) return notFound("Locked test");
     const body = (await request.json()) as S["VerifyRequest"];
-    const id = fx.fixtureId("ver", 2 + verifications.size);
+    const id = fx.fixtureId("ver", 2 + verifyCount++);
     verifications.set(id, { versionId: body.agent_version_id, polls: 0 });
     return json(verificationFor(id, false)!, 202);
   }),
@@ -279,6 +355,9 @@ export const handlers = [
     const v = verificationFor(String(params.id), true);
     return v ? json(v) : notFound("Verification");
   }),
+
+  // workspace
+  http.get(`${B}/workspace/stats`, () => json(workspaceStats())),
 
   // public
   http.post(`${B}/public/heckle-me`, async ({ request }) => {

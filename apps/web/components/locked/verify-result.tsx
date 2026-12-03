@@ -21,8 +21,6 @@ export const RESULT_LABEL: Record<S["VerificationResult"], string> = {
   new_failure: "New failure",
 };
 
-/** Where the latest verification of a locked test is remembered for the list. */
-export const latestVerificationKey = (lockedTestId: string) => ["locked-tests", lockedTestId, "latest-verification"] as const;
 
 /** The contradicted moment of a receipt: its last piece of evidence, as quote and clock time. */
 function moment(receipt: S["Receipt"] | null): { quote: string; time?: string } {
@@ -49,7 +47,7 @@ function Compare({ v, outcome }: { v: S["Verification"]; outcome: S["Verificatio
 }
 
 /** Polls a verification and shows what it found. A call that never connected is never a failure. */
-export function VerifyResult({ id, versionLabel, lockedTestId }: { id: string; versionLabel: string; lockedTestId: string }) {
+export function VerifyResult({ id, versionLabel }: { id: string; versionLabel: string }) {
   const qc = useQueryClient();
   // Whether to keep polling depends on the after call, which only exists once the verification has one.
   const first = useGetVerification(id);
@@ -63,9 +61,8 @@ export function VerifyResult({ id, versionLabel, lockedTestId }: { id: string; v
 
   useEffect(() => {
     if (!v || outcome === null) return;
-    qc.setQueryData(latestVerificationKey(lockedTestId), v);
-    void Promise.all([qc.invalidateQueries({ queryKey: qk.runs }), qc.invalidateQueries({ queryKey: qk.findings })]);
-  }, [v, outcome, qc, lockedTestId]);
+    void Promise.all([qk.runs, qk.findings, qk.lockedTests, qk.workspaceStats].map((queryKey) => qc.invalidateQueries({ queryKey })));
+  }, [v, outcome, qc]);
 
   if (q.isError) {
     return (

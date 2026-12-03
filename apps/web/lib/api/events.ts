@@ -71,6 +71,7 @@ export function applyRunEvent(qc: QueryClient, runId: string, ev: RunEvent): voi
       patchRun((run) => ({ ...run, status: ev.status }));
       void qc.invalidateQueries({ queryKey: qk.runs });
       void qc.invalidateQueries({ queryKey: qk.findings });
+      void qc.invalidateQueries({ queryKey: qk.workspaceStats });
       break;
   }
 }

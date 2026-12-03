@@ -20,6 +20,19 @@ export const FINDING_ID = fixtureId("fnd", 1);
 export const VERIFY_ID = fixtureId("ver", 1);
 export const SHARE_TOKEN = "demo-clinic-booking-line-128";
 
+export const PREV_VERSION_ID = fixtureId("av", 2);
+export const RUN_PREV_ID = fixtureId("run", 121);
+
+export const PREV_VERSION: S["AgentVersion"] = {
+  id: PREV_VERSION_ID,
+  agent_id: AGENT_ID,
+  label: "v2",
+  notes: "old booking prompt",
+  description: "Books appointments for a synthetic clinic.",
+  prompt: null,
+  created_at: new Date(Date.parse(STAMP) - 86_400_000).toISOString(),
+};
+
 export const VERSION: S["AgentVersion"] = {
   id: VERSION_ID,
   agent_id: AGENT_ID,
@@ -41,6 +54,7 @@ export const AGENT: S["Agent"] = {
   simulated_agent_bug: false,
   authorisation: null,
   latest_version: VERSION,
+  last_run: { id: RUN_ID, status: "done", pass_rate: 2 / 3, started_at: STAMP },
   created_at: STAMP,
   updated_at: STAMP,
 };
@@ -200,7 +214,18 @@ const emptyCall = (summary: S["CallSummary"]): S["Call"] => ({
   summary: summary.scenario_title,
   turns: [],
   truth_ledger: [],
-  metrics: { latency_p50_ms: null, longest_silence_ms: null, overlap_count: 0, evidence_timing: null },
+  audio: null,
+  metrics: {
+    latency_p50_ms: null,
+    latency_p95_ms: null,
+    agent_latency_p50_ms: null,
+    agent_latency_p95_ms: null,
+    heckler_latency_p50_ms: null,
+    heckler_latency_p95_ms: null,
+    longest_silence_ms: null,
+    overlap_count: 0,
+    evidence_timing: null,
+  },
   claims: [],
   verdicts: [],
 });
@@ -229,7 +254,17 @@ function buildCalls(): Record<string, S["Call"]> {
         "The caller requested Tuesday at 4 PM after initially agreeing to 3 PM. The agent confirmed 3 PM, then acknowledged the requested time.";
       call.turns = TURNS;
       call.truth_ledger = [{ turn_id: TURNS[1].id, field: "time", before: "15:00", after: "16:00", offset_ms: 96_000 }];
-      call.metrics = { latency_p50_ms: 1800, longest_silence_ms: 4800, overlap_count: 0, evidence_timing: "audio" };
+      call.metrics = {
+        latency_p50_ms: 1800,
+        latency_p95_ms: 3000,
+        agent_latency_p50_ms: 1800,
+        agent_latency_p95_ms: 3000,
+        heckler_latency_p50_ms: 1000,
+        heckler_latency_p95_ms: 1200,
+        longest_silence_ms: 4800,
+        overlap_count: 0,
+        evidence_timing: "audio",
+      };
       call.claims = CLAIMS;
       call.verdicts = [
         {
@@ -293,6 +328,13 @@ export const RUN: S["Run"] = {
   agent_version_id: VERSION_ID,
   agent_version_label: "v3",
   agent_name: AGENT.name,
+  agent_id: AGENT_ID,
+  pass_rate: 2 / 3,
+  contradicted_count: 1,
+  fixes_verified_count: 0,
+  verdict_counts: { pass: 2, fail: 1, inconclusive: 0 },
+  latency_p50_ms: 1000,
+  latency_p95_ms: 3000,
   gauntlet_id: GAUNTLET_ID,
   scenario_id: null,
   budget_cents: 500,
@@ -319,12 +361,14 @@ export const RUN_SUMMARY: S["RunSummary"] = (({ kind: _kind, calls: _calls, ...r
   return rest;
 })(RUN);
 
+/** The failure was first seen on v2: the locked test's "before" side is v2 too. */
 export const FINDING: S["Finding"] = {
   id: FINDING_ID,
+  run_id: RUN_PREV_ID,
   call_id: CALL_SUMMARIES[0].id,
   scenario_id: SCENARIOS[0].id,
   heckler_name: "The Mind-Changer",
-  agent_version_id: VERSION_ID,
+  agent_version_id: PREV_VERSION_ID,
   title: "Confirmed the old time",
   category: "false_confirmation",
   severity: "high",
@@ -345,6 +389,7 @@ export const LOCKED_TEST: S["LockedTest"] = {
   heckler_name: FINDING.heckler_name,
   identity: SCENARIOS[0].identity,
   failing_moment: RECEIPTS[0],
+  latest_verification: null,
   created_at: STAMP,
 };
 
@@ -366,6 +411,9 @@ export const VERIFICATION: S["Verification"] = {
   created_at: STAMP,
 };
 
+/** GET /workspace/stats. The mock handler adds the verifications made in the app. */
+export const WORKSPACE_STATS: S["WorkspaceStats"] = { runs: 2, calls: 10, contradicted: 3, fixes_verified: 0 };
+
 export const PUBLIC_HECKLE: S["PublicHeckle"] = { id: fixtureId("call", 900), status: "queued" };
 
 export const REPORT: S["ReportCard"] = {
@@ -386,8 +434,6 @@ export const REPORT: S["ReportCard"] = {
 
 /* ---- F9: an earlier run on v2, for version comparison and the "before" side of verifications ---- */
 
-export const PREV_VERSION_ID = fixtureId("av", 2);
-export const RUN_PREV_ID = fixtureId("run", 121);
 const PREV_STATES: [S["CallStatus"], S["VerdictOutcome"] | null][] = [
   ["done", "fail"],
   ["done", "pass"],
@@ -404,6 +450,11 @@ export const RUN_PREV: S["Run"] = {
   agent_version_id: PREV_VERSION_ID,
   agent_version_label: "v2",
   actual_cost_cents: 500,
+  pass_rate: 0.5,
+  contradicted_count: 2,
+  verdict_counts: { pass: 2, fail: 2, inconclusive: 0 },
+  latency_p50_ms: 2500,
+  latency_p95_ms: 4000,
   calls: CALL_SUMMARIES.map((c, i) => ({
     ...c,
     id: fixtureId("call", 121 + i),

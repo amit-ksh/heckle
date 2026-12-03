@@ -19,6 +19,7 @@ export const qk = {
   call: (id: string) => ["calls", id] as const,
   findings: ["findings"] as const,
   lockedTests: ["locked-tests"] as const,
+  workspaceStats: ["workspace", "stats"] as const,
   verification: (id: string) => ["verifications", id] as const,
   report: (token: string) => ["reports", token] as const,
 };
@@ -34,6 +35,38 @@ export const useListAgents = (limit?: number) =>
   useQuery({ queryKey: [...qk.agents, { limit }], queryFn: () => unwrap(api.GET("/agents", { params: { query: { limit } } })) });
 export const useGetAgent = (id: string | undefined) =>
   useQuery({ queryKey: qk.agent(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/agents/{id}", idParam(id!))) });
+
+export const useListAgentVersions = (agentId: string | undefined, limit?: number) =>
+  useQuery({
+    queryKey: [...qk.agent(agentId ?? ""), "versions", { limit }],
+    enabled: !!agentId,
+    queryFn: () => unwrap(api.GET("/agents/{id}/versions", { params: { path: { id: agentId! }, query: { limit } } })),
+  });
+
+/** Gauntlets, optionally only those of one agent. */
+export const useListGauntlets = (opts?: { agentId?: string | null; limit?: number }) =>
+  useQuery({
+    queryKey: [...qk.gauntlets, "list", { agentId: opts?.agentId ?? null, limit: opts?.limit }],
+    queryFn: () => unwrap(api.GET("/gauntlets", { params: { query: { agent_id: opts?.agentId ?? undefined, limit: opts?.limit } } })),
+  });
+
+export const useListLockedTests = (opts?: { agentId?: string | null; limit?: number }) =>
+  useQuery({
+    queryKey: [...qk.lockedTests, "list", { agentId: opts?.agentId ?? null, limit: opts?.limit }],
+    queryFn: () => unwrap(api.GET("/locked-tests", { params: { query: { agent_id: opts?.agentId ?? undefined, limit: opts?.limit } } })),
+  });
+
+export const useGetWorkspaceStats = () => useQuery({ queryKey: qk.workspaceStats, queryFn: () => unwrap(api.GET("/workspace/stats")) });
+
+/** Polls a scenario regeneration job until it is no longer queued. */
+export const useGetScenarioRegeneration = (scenarioId: string | undefined, jobId: string | undefined, intervalMs = 1000) =>
+  useQuery({
+    queryKey: ["scenarios", scenarioId ?? "", "regenerate", jobId ?? ""],
+    enabled: !!scenarioId && !!jobId,
+    staleTime: 0,
+    queryFn: () => unwrap(api.GET("/scenarios/{id}/regenerate/{job_id}", { params: { path: { id: scenarioId!, job_id: jobId! } } })),
+    refetchInterval: (q) => (q.state.data && q.state.data.status !== "queued" ? false : intervalMs),
+  });
 
 export const useGetGauntlet = (id: string | undefined) =>
   useQuery({ queryKey: qk.gauntlet(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/gauntlets/{id}", idParam(id!))) });
@@ -51,7 +84,8 @@ export const useGetCall = (id: string | undefined, opts?: { poll?: boolean }) =>
   useQuery({
     queryKey: qk.call(id ?? ""),
     enabled: !!id,
-    queryFn: () => unwrap(api.GET("/calls/{id}", idParam(id!))),
+    // openapi-fetch widens the fixed `audio.channels` tuple to an array; the contract guarantees the tuple.
+    queryFn: () => unwrap(api.GET("/calls/{id}", idParam(id!))).then((c) => c as S["Call"]),
     refetchInterval: opts?.poll ? (q) => (q.state.data && TERMINAL_STATUSES.includes(q.state.data.status) ? false : 1000) : false,
   });
 
@@ -182,6 +216,11 @@ export function useDeleteScenario() {
   });
 }
 
+/** Starts a regeneration job; poll it with useGetScenarioRegeneration. The gauntlet refreshes once the job is ready. */
+export function useRegenerateScenario(id: string) {
+  return useMutation({ mutationFn: () => unwrap(api.POST("/scenarios/{id}/regenerate", idParam(id))) });
+}
+
 export function useCreateHeckler() {
   const qc = useQueryClient();
   return useMutation({
@@ -231,7 +270,7 @@ export function useLockFinding() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => unwrap(api.POST("/findings/{id}/lock", idParam(id))),
-    onSuccess: () => invalidate(qc, qk.findings, qk.lockedTests),
+    onSuccess: () => invalidate(qc, qk.findings, qk.lockedTests, qk.workspaceStats),
   });
 }
 
@@ -241,7 +280,7 @@ export function useVerifyLockedTest(id: string) {
     mutationFn: (body: S["VerifyRequest"]) => unwrap(api.POST("/locked-tests/{id}/verify", { ...idParam(id), body })),
     onSuccess: (v) => {
       qc.setQueryData(qk.verification(v.id), v);
-      return invalidate(qc, qk.lockedTests, qk.findings, qk.runs);
+      return invalidate(qc, qk.lockedTests, qk.findings, qk.runs, qk.workspaceStats);
     },
   });
 }

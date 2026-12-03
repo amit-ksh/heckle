@@ -3,14 +3,13 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useQueries } from "@tanstack/react-query";
-import { Badge, Button, LiveStatus, Tabs, Verdict } from "@heckle/ui";
+import { Badge, Button, LiveStatus, StatTile, Tabs, Verdict } from "@heckle/ui";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
-import { api, unwrap, type Schemas } from "@/lib/api/client";
-import { qk, useListRuns } from "@/lib/api/hooks";
+import type { Schemas } from "@/lib/api/client";
+import { useGetWorkspaceStats, useListGauntlets, useListRuns } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
-import { contradictedCount, passRate, startedLabel } from "./format";
+import { startedLabel } from "./format";
 
 type S = Schemas;
 
@@ -24,7 +23,24 @@ const ACTIVE = new Set(["queued", "running", "judging"]);
 
 export function RunsList() {
   const q = useListRuns();
-  return <QueryState query={q}>{({ items }) => (items.length ? <Table runs={items} /> : <Empty />)}</QueryState>;
+  return (
+    <>
+      <WorkspaceTiles />
+      <QueryState query={q}>{({ items }) => (items.length ? <Table runs={items} /> : <Empty />)}</QueryState>
+    </>
+  );
+}
+
+/** Workspace-wide numbers from GET /workspace/stats. */
+function WorkspaceTiles() {
+  const stats = useGetWorkspaceStats();
+  // Stats are a nicety: while loading or on error the runs table still renders.
+  if (!stats.data) return null;
+  return (
+    <div className="stats rl__tiles" aria-label="Workspace stats">
+      <StatTile label="Fixes verified (7 days)" index="001" value={stats.data.fixes_verified} countUp tone="lime" delta="Locked failures now passing" />
+    </div>
+  );
 }
 
 function Empty() {
@@ -38,17 +54,8 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
   const [agent, setAgent] = useState("all");
   const [status, setStatus] = useState("all");
 
-  // The list payload has no pass rate or claim counts, so read each run's detail (cached under qk.run).
-  const details = useQueries({
-    queries: runs.slice(0, 25).map((r) => ({ queryKey: qk.run(r.id), queryFn: () => unwrap(api.GET("/runs/{id}", { params: { path: { id: r.id } } })) })),
-  });
-  const detail = (id: string): S["Run"] | undefined => details.find((d) => d.data?.id === id)?.data;
-
-  const gauntletIds = [...new Set(runs.map((r) => r.gauntlet_id).filter((g): g is string => !!g))];
-  const gauntlets = useQueries({
-    queries: gauntletIds.map((id) => ({ queryKey: qk.gauntlet(id), queryFn: () => unwrap(api.GET("/gauntlets/{id}", { params: { path: { id } } })) })),
-  });
-  const gName = (id: string | null) => (id ? (gauntlets.find((g) => g.data?.id === id)?.data?.name ?? "Gauntlet") : "Single scenario");
+  const gauntlets = useListGauntlets();
+  const gName = (id: string | null) => (id ? (gauntlets.data?.items.find((g) => g.id === id)?.name ?? "Gauntlet") : "Single scenario");
 
   const agents = useMemo(() => [...new Set(runs.map((r) => r.agent_name))], [runs]);
   const shown = runs.filter(
@@ -94,8 +101,6 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
             </thead>
             <tbody>
               {shown.map((r) => {
-                const d = detail(r.id);
-                const pr = d ? passRate(d.calls) : null;
                 const go = () => router.push(`/runs/${r.id}`);
                 return (
                   <tr
@@ -117,17 +122,9 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
                     <td>
                       <LiveStatus state={runState(r.status)} />
                     </td>
-                    <td className="hk-mono">{pr && pr.rate != null ? `${pr.rate}%` : "—"}</td>
+                    <td className="hk-mono">{r.pass_rate != null ? `${Math.round(r.pass_rate * 100)}%` : "—"}</td>
                     <td>
-                      {d ? (
-                        contradictedCount(d.calls) ? (
-                          <Verdict outcome="contradicted">{contradictedCount(d.calls)}</Verdict>
-                        ) : (
-                          <span className="hk-mono">0</span>
-                        )
-                      ) : (
-                        <span className="hk-mono">—</span>
-                      )}
+                      {r.contradicted_count ? <Verdict outcome="contradicted">{r.contradicted_count}</Verdict> : <span className="hk-mono">0</span>}
                     </td>
                     <td className="hk-mono">{startedLabel(r.created_at)}</td>
                   </tr>

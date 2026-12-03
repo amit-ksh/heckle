@@ -42,7 +42,7 @@ test.describe("fix loop", () => {
   test("a call that couldn't connect is not a failure", async ({ page }) => {
     await lockAndOpen(page);
     // Make a new version first: the mock agent never picks up for it.
-    // Client navigation only: the locked test lives in this session's cache.
+    // Client navigation only: the mock API's state lives in this page.
     await page.getByRole("link", { name: "Agents", exact: true }).first().click();
     await page.getByRole("link", { name: "Clinic booking line" }).click();
     await page.getByLabel("What changed").fill("flaky");

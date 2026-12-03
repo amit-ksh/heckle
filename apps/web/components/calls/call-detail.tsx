@@ -40,8 +40,12 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
   const [focusTurn, setFocusTurn] = useState<string | undefined>();
   const [locked, setLocked] = useState<Record<string, string>>({});
 
-  // Audio: real playback only when the payload carries a signed clip.
-  const snippet = useMemo(() => call.claims.find((c) => c.receipt.snippet)?.receipt.snippet ?? null, [call.claims]);
+  // Audio: the whole recording when the call carries one, else a receipt's signed clip, else illustrative only.
+  const clipUrl = useMemo(() => call.claims.find((c) => c.receipt.snippet)?.receipt.snippet ?? null, [call.claims]);
+  const snippet = useMemo(
+    () => (call.audio ? { url: call.audio.url, start_ms: 0 } : clipUrl ? { url: clipUrl.url, start_ms: clipUrl.start_ms } : null),
+    [call.audio, clipUrl],
+  );
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const durationMs = call.duration_ms ?? Math.max(1000, ...call.turns.map((t) => t.end_ms));
   const [pos, setPos] = useState(0);
@@ -140,7 +144,7 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
 
   const onLocked = (claim: S["Claim"]) => (test: S["LockedTest"]) => {
     setLocked((l) => ({ ...l, [claim.receipt.id]: String(test.number ?? "") }));
-    qc.setQueryData<S["LockedTest"][]>(qk.lockedTests, (old) => [test, ...(old ?? []).filter((t) => t.id !== test.id)]);
+    void qc.invalidateQueries({ queryKey: qk.lockedTests });
     push({ text: `Locked as test #${test.number ?? ""}.`, href: "/locked", linkLabel: "Open locked tests" });
   };
 
@@ -317,10 +321,15 @@ function TurnRow({ turn, call, focused, onSeek }: { turn: S["TranscriptTurn"]; c
   );
 }
 
+const ms = (v: number | null): string => (v != null ? formatMs(v) : "n/a");
+
 function Timeline({ call, durationMs }: { call: S["Call"]; durationMs: number }) {
   const m = call.metrics;
   const rows: [string, string][] = [
-    ["Latency p50", m.latency_p50_ms != null ? formatMs(m.latency_p50_ms) : "n/a"],
+    ["Latency p50", ms(m.latency_p50_ms)],
+    ["Latency p95", ms(m.latency_p95_ms)],
+    ["Agent latency p50 · p95", `${ms(m.agent_latency_p50_ms)} · ${ms(m.agent_latency_p95_ms)}`],
+    ["Heckler latency p50 · p95", `${ms(m.heckler_latency_p50_ms)} · ${ms(m.heckler_latency_p95_ms)}`],
     ["Dead air (longest silence)", m.longest_silence_ms != null ? formatMs(m.longest_silence_ms) : "n/a"],
     ["Overlaps", String(m.overlap_count)],
     ["Duration", clock(durationMs)],

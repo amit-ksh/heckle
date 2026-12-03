@@ -130,8 +130,10 @@ test.describe("call detail", () => {
   test("timeline lists the metrics", async ({ page }) => {
     await page.goto(`/runs/${RUN_ID}/calls/${CALL_ID}`);
     await page.getByRole("tab", { name: "Timeline" }).click();
-    await expect(page.getByText("Latency p50")).toBeVisible();
-    await expect(page.getByText("1.8 s")).toBeVisible();
+    await expect(page.getByText("Latency p50", { exact: true })).toBeVisible();
+    await expect(page.getByText("Latency p95", { exact: true }).locator("xpath=following-sibling::dd")).toHaveText("3.0 s");
+    await expect(page.getByText("Agent latency p50 · p95").locator("xpath=following-sibling::dd")).toHaveText("1.8 s · 3.0 s");
+    await expect(page.getByText("Heckler latency p50 · p95").locator("xpath=following-sibling::dd")).toHaveText("1.0 s · 1.2 s");
     await expect(page.getByText("4.8 s")).toBeVisible();
   });
 
@@ -155,10 +157,11 @@ test.describe("findings and locked", () => {
     await expect(page.locator(".rc.is-open")).toBeVisible();
   });
 
-  test("locked tests shows the empty state with a note", async ({ page }) => {
+  test("locked tests shows the empty state when nothing is locked", async ({ page }) => {
     await page.goto("/locked");
     await expect(page.getByTestId("empty-state")).toBeVisible();
-    await expect(page.getByText(/can't be listed until the API offers a list operation/)).toBeVisible();
+    await expect(page.getByText(/this session/)).toHaveCount(0);
+    await expect(page.getByText(/can't be listed/)).toHaveCount(0);
   });
 });
 

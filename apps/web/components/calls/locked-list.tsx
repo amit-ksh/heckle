@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Eyebrow, Frame, Verdict } from "@heckle/ui";
 import { SelectField } from "@/components/agents/controls";
-import { latestVerificationKey, RESULT_LABEL, VerifyResult } from "@/components/locked/verify-result";
+import { RESULT_LABEL, VerifyResult } from "@/components/locked/verify-result";
 import { useVersionOptions, versionName } from "@/components/locked/use-versions";
 import { clock, idx } from "@/components/runs/format";
 import { EmptyState } from "@/components/shell/empty-state";
+import { QueryState } from "@/components/shell/query-state";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/client";
-import { qk, useListFindings, useVerifyLockedTest } from "@/lib/api/hooks";
+import { useListFindings, useListLockedTests, useVerifyLockedTest } from "@/lib/api/hooks";
 import "@/components/locked/locked.css";
 
 type S = Schemas;
@@ -22,43 +22,29 @@ const VERDICT: Record<S["VerificationResult"], "fix-verified" | "still-failing" 
   new_failure: "new-failure",
 };
 
-/**
- * The contract has no "list locked tests" operation, and findings have no "locked" status, so this
- * shows the tests locked in this browser session (written to the cache by the lock flow). Once a list
- * operation exists, swap the queryFn.
- */
 export function LockedList() {
-  const qc = useQueryClient();
-  const q = useQuery({
-    queryKey: qk.lockedTests,
-    queryFn: () => qc.getQueryData<S["LockedTest"][]>(qk.lockedTests) ?? [],
-    staleTime: Infinity,
-  });
-  const items = q.data ?? [];
-  if (items.length === 0) {
-    return (
-      <>
-        <EmptyState
-          icon="lock"
-          title="No locked tests yet"
-          body="Lock a finding to keep its heckler and failing moment as a test you can rerun after every fix."
-          action={{ label: "See findings", href: "/findings" }}
-        />
-        <p className="hk-mono live-note">Locked tests from earlier sessions can&apos;t be listed until the API offers a list operation.</p>
-      </>
-    );
-  }
+  const q = useListLockedTests();
   return (
-    <>
-      <ul className="lk-list" aria-label="Locked tests">
-        {items.map((t) => (
-          <li key={t.id} data-testid="locked-test">
-            <LockedRow test={t} />
-          </li>
-        ))}
-      </ul>
-      <p className="hk-mono live-note">Showing tests locked in this session. The API has no list operation yet.</p>
-    </>
+    <QueryState query={q}>
+      {({ items }) =>
+        items.length === 0 ? (
+          <EmptyState
+            icon="lock"
+            title="No locked tests yet"
+            body="Lock a finding to keep its heckler and failing moment as a test you can rerun after every fix."
+            action={{ label: "See findings", href: "/findings" }}
+          />
+        ) : (
+          <ul className="lk-list" aria-label="Locked tests">
+            {items.map((t) => (
+              <li key={t.id} data-testid="locked-test">
+                <LockedRow test={t} />
+              </li>
+            ))}
+          </ul>
+        )
+      }
+    </QueryState>
   );
 }
 
@@ -66,9 +52,9 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
   const findings = useListFindings();
   const { options } = useVersionOptions();
   const failedOn = findings.data?.items.find((f) => f.id === test.source_finding_id)?.agent_version_id;
-  const failedLabel = options.find((o) => o.id === failedOn)?.label;
-  const latest = useQuery<S["Verification"] | null>({ queryKey: latestVerificationKey(test.id), queryFn: () => null, enabled: false, staleTime: Infinity });
-  const outcome = latest.data?.outcome ?? null;
+  // The "before" side of a verification is the version the failure was first seen on.
+  const failedLabel = test.latest_verification?.before.agent_version_label ?? options.find((o) => o.id === failedOn)?.label;
+  const outcome = test.latest_verification?.outcome ?? null;
   const moment = test.failing_moment.evidence[test.failing_moment.evidence.length - 1];
 
   const [open, setOpen] = useState(false);
@@ -105,15 +91,17 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
       </div>
       {open ? (
         <div id={panelId} className="lk__panel">
-          <VerifyForm test={test} />
+          <VerifyForm test={test} agentId={options.find((o) => o.id === failedOn)?.agentId} />
         </div>
       ) : null}
     </Frame>
   );
 }
 
-function VerifyForm({ test }: { test: S["LockedTest"] }) {
-  const { options, isPending } = useVersionOptions();
+function VerifyForm({ test, agentId }: { test: S["LockedTest"]; agentId?: string }) {
+  const all = useVersionOptions();
+  const isPending = all.isPending;
+  const options = all.options.filter((o) => !agentId || o.agentId === agentId);
   const verify = useVerifyLockedTest(test.id);
   const [choice, setChoice] = useState("");
   const [started, setStarted] = useState<{ id: string; label: string } | null>(null);
@@ -149,7 +137,7 @@ function VerifyForm({ test }: { test: S["LockedTest"] }) {
           {verify.error instanceof ApiError ? verify.error.message : "Couldn't start the verification."}
         </p>
       ) : null}
-      {started ? <VerifyResult key={started.id} id={started.id} versionLabel={started.label} lockedTestId={test.id} /> : null}
+      {started ? <VerifyResult key={started.id} id={started.id} versionLabel={started.label} /> : null}
     </div>
   );
 }
