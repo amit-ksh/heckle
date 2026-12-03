@@ -63,7 +63,6 @@ class AgentCreate(Input):
 
 
 class AgentUpdate(Input):
-    id: Id
     name: Text | None = None
     description: Text | None = None
     phone_number: Text | None = None

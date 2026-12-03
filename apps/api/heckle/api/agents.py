@@ -113,12 +113,21 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
     return agent_view(agent, version)
 
 
-@router.patch("/agents", operation_id="updateAgent")
-async def update_agent(body: s.AgentUpdate, session: Session, ctx: Context) -> s.Agent:
+@router.get("/agents/{id}", operation_id="getAgent")
+async def get_agent(id: s.Id, session: Session, ctx: Context) -> s.Agent:
+    if id == fixtures.AGENT_ID:
+        return fixtures.AGENT
+    agent = await require(AgentRepository(session, ctx.workspace_id), id)
+    versions = await latest_versions(session, ctx, [id])
+    return agent_view(agent, versions.get(id))
+
+
+@router.patch("/agents/{id}", operation_id="updateAgent")
+async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Context) -> s.Agent:
     await lock_workspace(session, ctx)
     repo = AgentRepository(session, ctx.workspace_id)
-    agent = await require(repo, body.id)
-    values = body.model_dump(exclude_unset=True, exclude={"id", "phone_region", "phone_number"})
+    agent = await require(repo, id)
+    values = body.model_dump(exclude_unset=True, exclude={"phone_region", "phone_number"})
     changes: dict[str, Any] = {
         key: value for key, value in values.items() if value is not None or key == "prompt"
     }

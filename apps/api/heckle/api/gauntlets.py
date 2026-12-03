@@ -172,7 +172,7 @@ async def update_gauntlet(
 
 
 @gauntlets.post(
-    "/scenarios/{id}",
+    "/gauntlets/{id}/scenarios",
     operation_id="createScenario",
     status_code=201,
     description="Create a scenario in the gauntlet identified by id.",

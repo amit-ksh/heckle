@@ -89,12 +89,17 @@ async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
     assert agent["phone_number"] == "+14155550142"
     assert agent["latest_version"]["label"] == "v1"
 
-    other_org = await client.patch(
-        "/agents", headers=headers(org="org_beta"), json={"id": agent["id"], "name": "Wrong"}
-    )
-    assert other_org.status_code == 404
+    agent_path = f"/agents/{agent['id']}"
+    other_org = headers(org="org_beta")
+    assert (await client.get(agent_path, headers=other_org)).status_code == 404
+    assert (
+        await client.patch(agent_path, headers=other_org, json={"name": "Wrong"})
+    ).status_code == 404
     teammate = await client.get("/agents", headers=headers(user="user_sam"))
     assert agent["id"] in [item["id"] for item in teammate.json()["items"]]
+    detail = await client.get(agent_path, headers=headers(user="user_sam"))
+    assert detail.status_code == 200, detail.text
+    assert detail.json() == agent
     personal = await client.get("/agents", headers=headers(org=None))
     assert agent["id"] not in [item["id"] for item in personal.json()["items"]]
     assert len(key_requests) == 1
@@ -206,8 +211,10 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
     assert cancelled["status"] == "cancelled"
     assert {call["status"] for call in cancelled["calls"]} == {"cancelled"}
     changed = await client.patch(
-        "/agents", headers=auth, json={"id": agent_id, "phone_number": "+14155550143"}
+        f"/agents/{agent_id}", headers=auth, json={"phone_number": "+14155550143"}
     )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["phone_number"] == "+14155550143"
     assert changed.json()["authorisation"] is None
     assert (
         await client.post(f"/agents/{agent_id}/test-call", headers=auth, json={"budget_cents": 30})
@@ -219,9 +226,56 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
         ).action == "agent.authorised"
 
 
+@pytest.fixture
+def scenario_body():
+    return fixtures.SCENARIOS[0].model_dump(mode="json", exclude={"id", "gauntlet_id"})
+
+
+async def test_scenario_create_update_and_delete(api, scenario_body):
+    client, headers, _, _ = api
+    auth = headers()
+    agent = await client.post(
+        "/agents",
+        headers=auth,
+        json={
+            "name": "Support line",
+            "description": "Helps customers",
+            "phone_number": "+14155550142",
+        },
+    )
+    assert agent.status_code == 201, agent.text
+    gauntlet = await client.post(
+        f"/agents/{agent.json()['id']}/gauntlets:generate", headers=auth, json={}
+    )
+    assert gauntlet.status_code == 201, gauntlet.text
+    gauntlet_id = gauntlet.json()["id"]
+    gauntlet_path = f"/gauntlets/{gauntlet_id}"
+    create_path = f"{gauntlet_path}/scenarios"
+    other_org = await client.post(create_path, headers=headers(org="org_beta"), json=scenario_body)
+    assert other_org.status_code == 404
+    created = await client.post(create_path, headers=auth, json=scenario_body)
+    assert created.status_code == 201, created.text
+    scenario = created.json()
+    assert scenario["gauntlet_id"] == gauntlet_id
+    assert scenario["title"] == scenario_body["title"]
+
+    scenario_path = f"/scenarios/{scenario['id']}"
+    updated = await client.patch(scenario_path, headers=auth, json={"title": "Updated scenario"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json() == scenario | {"title": "Updated scenario"}
+    deleted = await client.delete(scenario_path, headers=auth)
+    assert deleted.status_code == 204, deleted.text
+    detail = await client.get(gauntlet_path, headers=auth)
+    assert detail.status_code == 200, detail.text
+    assert scenario["id"] not in {item["id"] for item in detail.json()["scenarios"]}
+
+
 async def test_canvas_receipts_and_sse(api):
     client, headers, _, _ = api
     auth = headers()
+    agent = await client.get(f"/agents/{fixtures.AGENT_ID}", headers=auth)
+    assert agent.status_code == 200, agent.text
+    assert agent.json() == fixtures.AGENT.model_dump(mode="json")
     run = (await client.get(f"/runs/{fixtures.RUN_ID}", headers=auth)).json()
     assert run["number"] == 128 and run["agent_name"] == "Clinic booking line"
     assert [call["verdict"] for call in run["calls"]] == ["fail", "pass", "pass", None, None]

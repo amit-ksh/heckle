@@ -4,15 +4,16 @@ from heckle.api.main import create_app
 
 # HTTP and WebSocket operations listed in System Architecture section 7.
 OPERATIONS = {
-    "/agents": {"post": "createAgent", "get": "listAgents", "patch": "updateAgent"},
+    "/agents": {"post": "createAgent", "get": "listAgents"},
+    "/agents/{id}": {"get": "getAgent", "patch": "updateAgent"},
     "/agents/{id}/authorise": {"post": "authoriseAgent"},
     "/agents/{id}/test-call": {"post": "testAgentCall"},
     "/agents/{id}/versions": {"post": "createAgentVersion"},
     "/hecklers": {"get": "listHecklers", "post": "createHeckler"},
     "/agents/{id}/gauntlets:generate": {"post": "generateGauntlet"},
     "/gauntlets/{id}": {"get": "getGauntlet", "patch": "updateGauntlet"},
+    "/gauntlets/{id}/scenarios": {"post": "createScenario"},
     "/scenarios/{id}": {
-        "post": "createScenario",
         "patch": "updateScenario",
         "delete": "deleteScenario",
     },
@@ -39,6 +40,7 @@ OPERATIONS = {
 def test_architecture_operations_are_exported(path, methods):
     paths = create_app().openapi()["paths"]
     assert path in paths
+    assert paths[path].keys() == methods.keys()
     for method, operation_id in methods.items():
         operation = paths[path][method]
         assert operation["operationId"] == operation_id
