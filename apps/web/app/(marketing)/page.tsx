@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { Eyebrow, Frame, HecklerCard, Icon, LiveStatus, Logo, LogoMark, NumberedCard, VoiceOrb } from "@heckle/ui";
-import { ButtonLink } from "@/components/marketing/button-link";
+import Link from "next/link";
+import { Button, Eyebrow, Frame, HecklerCard, Icon, LiveStatus, Logo, LogoMark, NumberedCard, VoiceOrb } from "@heckle/ui";
 import { AnimatedFixCompare, AnimatedReceipt } from "@/components/marketing/animated";
 import { ClaimCheckList } from "@/components/marketing/claim-check";
 import { CtaForm } from "@/components/marketing/cta-form";
@@ -36,7 +36,7 @@ export default function LandingPage() {
       <SiteNav />
       <main>
         <section id="product" className="lp-wrap lp-hero" aria-labelledby="hero-title">
-          <Frame tone="night" stipple>
+          <Frame tone="night" stipple stipplePosition="top">
             <div className="lp-hero__copy">
               <Eyebrow index="001">Voice agent QA</Eyebrow>
               <h1 id="hero-title" className="lp-h1">
@@ -46,12 +46,12 @@ export default function LandingPage() {
                 AI callers that interrupt, change their minds and push back on your voice agent, then show you the receipts for every claim it got wrong.
               </p>
               <div className="hk-row">
-                <ButtonLink href="/get-heckled" variant="primary" arrow>
+                <Button as={Link} href="/get-heckled" variant="primary" size="l" arrow>
                   Get heckled
-                </ButtonLink>
-                <ButtonLink href="#claim-check" variant="inverse" icon="report">
+                </Button>
+                <Button as={Link} href="#claim-check" variant="inverse" size="l" icon="report">
                   See a receipt
-                </ButtonLink>
+                </Button>
               </div>
             </div>
             <div className="lp-orb">

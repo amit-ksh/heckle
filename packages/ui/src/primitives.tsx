@@ -37,16 +37,11 @@ export function Button({
   loading,
   children,
   className,
-  type = "button",
-  ...rest
+  ...props
 }: ButtonProps) {
-  return (
-    <button
-      type={type}
-      {...rest}
-      className={cx("hk-btn", `hk-btn--${variant}`, `hk-btn--${size}`, loading && "is-loading", className)}
-      aria-busy={loading ? true : undefined}
-    >
+  const classes = cx("hk-btn", `hk-btn--${variant}`, `hk-btn--${size}`, loading && "is-loading", className);
+  const inner = (
+    <>
       {loading ? <Meter label="Working" /> : null}
       {icon ? (
         <span style={{ display: "inline-flex" }}>
@@ -64,6 +59,22 @@ export function Button({
           <Icon name="arrow" />
         </span>
       ) : null}
+    </>
+  );
+  if (props.href !== undefined) {
+    const { as: As = "a", href, ...anchor } = props;
+    return (
+      <As {...anchor} href={href} className={classes} style={{ textDecoration: "none", ...anchor.style }} aria-busy={loading ? true : undefined}>
+        {inner}
+      </As>
+    );
+  }
+  const { type = "button", as: _as, href: _href, ...rest } = props;
+  void _as;
+  void _href;
+  return (
+    <button type={type} {...rest} className={classes} aria-busy={loading ? true : undefined}>
+      {inner}
     </button>
   );
 }
@@ -123,10 +134,10 @@ export function Eyebrow({ index, children, className }: EyebrowProps) {
   );
 }
 
-export function Frame({ tone, stipple, ticks = true, bare, label, labelIndex, style, className, children }: FrameProps) {
+export function Frame({ tone, stipple, stipplePosition = "right", ticks = true, bare, label, labelIndex, style, className, children }: FrameProps) {
   return (
     <div className={cx("hk-frame", tone === "night" && "hk-frame--night", bare && "hk-frame--bare", className)} style={style}>
-      {stipple ? <div className="hk-stipple" aria-hidden="true" /> : null}
+      {stipple ? <div className={cx("hk-stipple", stipplePosition === "top" && "hk-stipple--top")} aria-hidden="true" /> : null}
       {ticks ? (
         <>
           <i className="hk-tick hk-tick--tl" />

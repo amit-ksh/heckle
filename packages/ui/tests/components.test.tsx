@@ -146,3 +146,28 @@ describe("reduced motion", () => {
     spy.mockRestore();
   });
 });
+
+describe("F3.0 follow-ups", () => {
+  it("Button with href renders an anchor with button classes", () => {
+    render(<Button href="/x" variant="primary">Go</Button>);
+    const a = screen.getByRole("link", { name: "Go" });
+    expect(a).toHaveAttribute("href", "/x");
+    expect(a).toHaveClass("hk-btn", "hk-btn--primary");
+  });
+  it("TopNav takes link objects, cta/login hrefs and has a built-in menu", () => {
+    render(<TopNav links={[{ label: "Docs", href: "/docs" }]} ctaHref="/get-heckled" loginHref="/sign-in" />);
+    expect(screen.getAllByRole("link", { name: "Docs" })[0]).toHaveAttribute("href", "/docs");
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/sign-in");
+    expect(screen.getByRole("link", { name: "Get heckled" })).toHaveAttribute("href", "/get-heckled");
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.getByRole("navigation", { name: "Menu" })).toBeInTheDocument();
+  });
+  it("Frame stipplePosition top adds the modifier class", () => {
+    const { container } = render(<Frame stipple stipplePosition="top">x</Frame>);
+    expect(container.querySelector(".hk-stipple--top")).not.toBeNull();
+  });
+  it("SideNav renders links with aria-current", () => {
+    render(<SideNav active="agents" groups={[{ label: "Test", items: [{ id: "agents", label: "Agents", icon: "phone", href: "/agents" }] }]} />);
+    expect(screen.getByRole("link", { name: "Agents" })).toHaveAttribute("aria-current", "page");
+  });
+});
