@@ -18,7 +18,8 @@ test-results/
 !.env.example
 # local data
 temp/
-runs/
+/runs/
+apps/api/runs/
 *.log
 .DS_Store
 .pytest_cache/
