@@ -1,0 +1,64 @@
+name: API
+
+on:
+  push:
+    paths:
+      - "apps/api/**"
+      - "contracts/openapi.json"
+      - ".github/workflows/api.yml"
+  pull_request:
+    paths:
+      - "apps/api/**"
+      - "contracts/openapi.json"
+      - ".github/workflows/api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      DATABASE_URL: postgresql+asyncpg://heckle:heckle@localhost:5432/heckle
+      REDIS_URL: redis://localhost:6379/0
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: heckle
+          POSTGRES_USER: heckle
+          POSTGRES_PASSWORD: heckle
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U heckle -d heckle"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - "6379:6379"
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy heckle
+      - run: uv run alembic upgrade head
+      - run: uv run pytest
+      - run: uv run python -m heckle.tools.export_openapi
+      - run: git ls-files --error-unmatch ../../contracts/openapi.json
+      - run: git diff --exit-code -- ../../contracts/openapi.json
