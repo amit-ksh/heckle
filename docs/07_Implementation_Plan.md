@@ -63,7 +63,7 @@ heckle/
 
 ## 3. Stack decisions (from the architecture, made concrete)
 
-**Backend (Codex):** FastAPI · Pydantic v2 · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (Neon in prod) · Redis 7 · arq workers · `twilio` SDK · `anthropic` SDK behind `LLMClient` (`claude-opus-5-5`; effort `low` for live heckler turns, `high` for judging; structured outputs; prompt caching; server-side refusal fallback) · `boto3` for R2 · ffmpeg + `webrtcvad`/energy VAD for evidence · structlog + OpenTelemetry → Sentry · pytest, pytest-asyncio, ruff, mypy.
+**Backend (Codex):** FastAPI · Pydantic v2 · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (Neon in prod) · Redis 7 · arq workers · `twilio` SDK · `google-genai` SDK behind `LLMClient` (Gemini: a fast Flash model for live heckler turns, a Pro model for generation and judging; JSON-schema structured output; context caching for the stable persona prefix; ids from settings, pinned after the PoC; Anthropic kept as an alternate implementation) · `boto3` for R2 · ffmpeg + `webrtcvad`/energy VAD for evidence · structlog + OpenTelemetry → Sentry · pytest, pytest-asyncio, ruff, mypy.
 
 **Frontend (Sonnet):** Next.js 15 (App Router, TypeScript strict) · `packages/ui` = the design system's 29 components ported to TSX with CSS modules built on `tokens.css` (no Tailwind: the tokens are the system) · GSAP 3 + `@gsap/react` (`useGSAP`) for orchestrated motion, CSS for micro-interactions, all gated by reduced motion · TanStack Query · `openapi-typescript` + `openapi-fetch` · native `EventSource` for SSE · Clerk (`@clerk/nextjs`) · MSW for mocks · Vitest + Testing Library · Playwright for e2e and visual snapshots · fonts via `next/font/google` (Instrument Sans, Instrument Serif, Geist Mono).
 

@@ -32,7 +32,7 @@
 | Queue, rate limits, live events | **Redis** | Job queues, token buckets, Redis Streams for call events, pub/sub for live UI |
 | Object storage | **Cloudflare R2** (S3-compatible) | Recordings and audio snippets; no egress fees on report-card playback |
 | Voice | **Twilio Programmable Voice + ConversationRelay** | Outbound calls; Twilio handles speech-to-text, text-to-speech and turn-taking; dual-channel recording. ConversationRelay is an eligible hackathon API |
-| LLM | **Claude via the Anthropic SDK**, behind one internal `LLMClient` interface | Heckler brain, gauntlet generation, Claim Check and verdicts; one seam to swap or mix models |
+| LLM | **Google Gemini via the `google-genai` SDK**, behind one internal `LLMClient` interface | Heckler brain (Flash), gauntlet generation, Claim Check and verdicts (Pro); one seam to swap or mix providers |
 | Auth | **Clerk** | Hosted sign-in and organisations without building auth |
 | Hosting | **Render** (web, API, gateway, workers) + **Cloudflare** (DNS, CDN, R2) | Long-lived WebSockets supported; autoscaling per service |
 | Observability | **OpenTelemetry → Sentry**, structured JSON logs | One trace per run and per call across all services |
@@ -154,17 +154,19 @@ Domain logic in the API, with no separate service.
 
 ## 5. LLM design
 
-| Use | Model (default) | Notes |
-|---|---|---|
-| Heckler brain (live turns) | `claude-opus-5-5`, effort `low`, streaming | Latency matters most. Stable prefix (heckler persona + scenario + identity) is **prompt-cached**; only new turns are added. If latency measured in the proof of concept is too high, **fast mode** on Opus 5.5 or a smaller model is the lever. That is your call once there are numbers. |
-| Gauntlet generation | `claude-opus-5-5`, effort `medium`, structured output | Runs once per gauntlet; quality over speed |
-| Summary, claim extraction, Claim Check, verdicts | `claude-opus-5-5`, effort `high`, structured output | Accuracy is the product; runs off the live path |
-| Scheduled and bulk re-judging (later) | Same model via **Message Batches** | Half the cost for jobs that aren't urgent |
+**Provider (decided Dec 3, 2026): Google Gemini**, through the `google-genai` SDK behind the internal `LLMClient` interface. Model ids are settings, never code: `LLM_FAST_MODEL` and `LLM_SMART_MODEL`. They start on Google's `-latest` aliases and are **pinned to specific versions after the proof of concept** measures latency and quality with the real key. An Anthropic implementation stays behind the same interface as a fallback.
 
-- **One `LLMClient` interface** so the model for each use is configuration, not code.
-- **Refusals:** the Social Engineer heckler role-plays manipulation attempts, which can trigger safety refusals. Requests enable Anthropic's **server-side refusal fallback** (`fallbacks: "default"`), and the gateway has a scripted fallback line so a refusal never leaves dead air on a live call.
-- **Judging is versioned:** every verdict stores the judge prompt version and model, so comparisons can tell when the judge, not the agent, changed.
-- **Evaluation of the evaluator:** a labelled set of calls is re-judged on every judge change; agreement with human labels is tracked (target 90% or better).
+| Use | Model setting | Notes |
+|---|---|---|
+| Heckler brain (live turns) | `LLM_FAST_MODEL` (a Flash model), streaming | Latency matters most. The stable prefix (persona + scenario + identity) uses context caching where the model supports it; only new turns are added. Keep lines short. |
+| Gauntlet generation | `LLM_SMART_MODEL` (a Pro model), JSON-schema structured output | Runs once per gauntlet; quality over speed |
+| Summary, claim extraction, Claim Check, verdicts | `LLM_SMART_MODEL`, JSON-schema structured output | Accuracy is the product; runs off the live path |
+| Scheduled and bulk re-judging (later) | `LLM_SMART_MODEL` via batch mode | Lower cost for jobs that aren't urgent |
+
+- **One `LLMClient` interface** (`complete`, `stream`, `structured`) so provider and model are configuration.
+- **Refusals and safety blocks:** the Social Engineer heckler role-plays manipulation attempts, which can trip safety filters. The client maps a blocked or empty response to a typed error; the gateway answers with a scripted fallback line so a refusal never leaves dead air, and retries once with the alternate model.
+- **Judging is versioned:** every verdict stores the judge prompt version and model id, so comparisons can tell when the judge, not the agent, changed.
+- **Evaluation of the evaluator:** a labelled set of calls is re-judged on every judge or model change; agreement with human labels is tracked (target 90% or better).
 
 ## 6. Data model
 
@@ -276,7 +278,7 @@ Build this thin slice before anything else:
 **Questions to answer:**
 - Does ConversationRelay behave well on **outbound** calls where our side never speaks first?
 - How should the heckler handle the agent's greeting or IVR menu?
-- Is turn latency acceptable with Opus 5.5 at low effort, or is fast mode needed?
+- Which Gemini Flash model gives acceptable turn latency? Pin it and the Pro model in settings.
 
 ## 12. Build order for the hackathon
 

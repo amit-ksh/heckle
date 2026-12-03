@@ -20,7 +20,7 @@ These rules apply to every coding agent (Codex, Claude) working here.
 ## Backend conventions (apps/api)
 - Python 3.12, `uv`. Run: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy heckle`.
 - FastAPI + Pydantic v2, SQLAlchemy 2 async, Alembic, arq on Redis.
-- LLM calls only through `heckle.llm.LLMClient` (provider-agnostic). Default model `claude-opus-5-5`.
+- LLM calls only through `heckle.llm.LLMClient` (provider-agnostic). Default provider is **Google Gemini** (`google-genai` SDK, `GEMINI_API_KEY`); model ids come from settings `LLM_FAST_MODEL` (live heckler turns) and `LLM_SMART_MODEL` (generation, Claim Check, verdicts) — never hardcode a model id. Keep the Anthropic client as a second implementation behind the same interface.
 - Regenerate the contract after API changes: `uv run python -m heckle.tools.export_openapi` → `contracts/openapi.json`.
 - Tests must not need the internet. Twilio and Anthropic are faked in tests.
 
