@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, CallLoader, Eyebrow, Field, Frame, Icon, Verdict } from "@heckle/ui";
 import { ApiError } from "@/lib/api/client";
-import { useAuthoriseAgent, useCreateAgent, useGetCall, useTestAgentCall, useUpdateAgent } from "@/lib/api/hooks";
+import { useAuthoriseAgent, useCreateAgent, useGetAgentTestCall, useTestAgentCall, useUpdateAgent } from "@/lib/api/hooks";
 import { toE164 } from "@/lib/phone";
 import { SelectField, TextAreaField } from "./controls";
 import { GenerateGauntlet } from "./generate-gauntlet";
@@ -219,19 +219,13 @@ export function NewAgentFlow() {
 
 function TestCallStep({ agentId, phone, testCall }: { agentId: string; phone: string; testCall: ReturnType<typeof useTestAgentCall> }) {
   const callId = testCall.data?.id;
-  const call = useGetCall(callId);
+  // The POST only starts the call; the GET reports whether it was answered.
+  const call = useGetAgentTestCall(agentId, callId);
   const status = call.data?.status;
   const finished = !!status && TERMINAL.includes(status);
-  const { refetch } = call;
-
-  useEffect(() => {
-    if (!callId || finished) return;
-    const t = setInterval(() => void refetch(), 1000);
-    return () => clearInterval(t);
-  }, [callId, finished, refetch]);
 
   const calling = testCall.isPending || (!!callId && !finished && !call.isError);
-  const answered = status === "done";
+  const answered = status === "done" && call.data?.answered !== false;
 
   return (
     <div className="step__body">

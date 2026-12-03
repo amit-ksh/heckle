@@ -1,0 +1,54 @@
+/* Locked tests, verification results, fix compare, version compare. Tokens only. */
+.lk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.lk { display: flex; flex-direction: column; gap: var(--space-4); }
+.lk__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.lk__title { margin: 0; font: 600 20px/28px var(--font-sans); letter-spacing: -0.01em; }
+.lk__facts { margin: 0; display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.lk__facts > div { min-width: 0; }
+.lk__facts dt { font: 500 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+.lk__facts dd { margin: var(--space-1) 0 0; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.lk__actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.lk__panel { border-top: 1px solid var(--line); padding-top: var(--space-4); }
+.lk__verify { display: flex; flex-direction: column; gap: var(--space-4); }
+.lk__form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: end; }
+@media (max-width: 767px) {
+  .lk__facts { grid-template-columns: 1fr; gap: var(--space-3); }
+  .lk__form { grid-template-columns: 1fr; }
+  .lk__actions > .hk-btn { flex: 1 1 auto; justify-content: center; }
+}
+
+/* Verification result */
+.fx-pending { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-5) 0; text-align: center; }
+.fx-pending p { margin: 0; }
+.fx-result { position: relative; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--paper-sunken); }
+.fx-result__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+.fx-result__line { margin: 0; color: var(--ink-muted); max-width: 60ch; }
+.fx-result--verified { border-color: var(--ink); isolation: isolate; }
+/* The lime moment: one soft wash that blooms and settles. Skipped under reduced motion. */
+.fx-result--verified::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--lime-soft); opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .fx-result--verified::before { opacity: 0; animation: fx-bloom 1400ms cubic-bezier(.2,.7,.2,1) 200ms both; }
+  @keyframes fx-bloom { 0% { opacity: 0; transform: scale(.96); } 35% { opacity: 1; transform: scale(1); } 100% { opacity: .55; transform: scale(1); } }
+}
+.fx-note { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-3) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-sunken); font-size: 14px; }
+.fx-note p { margin: 0; }
+.fx-note--error { border-color: var(--fail); background: var(--fail-soft); color: var(--fail); }
+
+/* FixCompare is side by side from tablet up and stacked below it. */
+@media (max-width: 767px) {
+  .fx-compare .hk-fix { grid-template-columns: minmax(0, 1fr); }
+  .fx-compare .hk-fix__arrow { border-left: 0; border-right: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: var(--space-2) 0; }
+  .fx-compare .hk-fix__arrow svg { transform: rotate(90deg); }
+  .fx-compare .hk-fix__foot { flex-wrap: wrap; }
+}
+.fx-compare .hk-fix__quote { overflow-wrap: anywhere; }
+
+/* Version comparison */
+.vc { display: flex; flex-direction: column; gap: var(--space-4); }
+.vc__pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+@media (max-width: 599px) { .vc__pick { grid-template-columns: 1fr; } }
+.vc__table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.vc__table th, .vc__table td { text-align: left; padding: var(--space-3) var(--space-2); border-top: 1px solid var(--line); vertical-align: middle; }
+.vc__table th { font: 500 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); border-top: 0; }
+.vc__table td:first-child { overflow-wrap: anywhere; }
+@media (max-width: 599px) { .vc__table th, .vc__table td { padding: var(--space-2) var(--space-1); font-size: 13px; } }

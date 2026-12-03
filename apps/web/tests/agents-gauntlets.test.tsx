@@ -98,7 +98,11 @@ describe("new agent flow", () => {
   });
 
   it("reports a call that was not answered as a connection problem", async () => {
-    server.use(http.get(`${API_URL}/calls/:id`, () => HttpResponse.json({ id: "call_x", status: "no_answer" })));
+    server.use(
+      http.get(`${API_URL}/agents/:id/test-call/:call_id`, ({ params }) =>
+        HttpResponse.json({ id: String(params.call_id), agent_id: String(params.id), status: "no_answer", answered: false }),
+      ),
+    );
     renderWithClient(<NewAgentFlow />);
     type("Agent name", "Front desk");
     type("Phone number", "+14155550199");
