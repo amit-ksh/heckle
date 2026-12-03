@@ -5052,36 +5052,211 @@
       "x-websocket": {
         "messages": {
           "inbound": {
-            "properties": {
-              "callSid": {
-                "pattern": "^CA[0-9a-fA-F]{32}$",
-                "title": "Callsid",
-                "type": "string"
+            "oneOf": [
+              {
+                "properties": {
+                  "callSid": {
+                    "pattern": "^CA[0-9a-fA-F]{32}$",
+                    "title": "Callsid",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "setup",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "callSid"
+                ],
+                "title": "RelaySetup",
+                "type": "object"
               },
-              "type": {
-                "const": "setup",
-                "title": "Type",
-                "type": "string"
+              {
+                "properties": {
+                  "last": {
+                    "title": "Last",
+                    "type": "boolean"
+                  },
+                  "turnState": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "start",
+                          "interim",
+                          "end"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Turnstate"
+                  },
+                  "type": {
+                    "const": "prompt",
+                    "title": "Type",
+                    "type": "string"
+                  },
+                  "voicePrompt": {
+                    "maxLength": 8192,
+                    "title": "Voiceprompt",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "voicePrompt",
+                  "last"
+                ],
+                "title": "Prompt",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "durationUntilInterruptMs": {
+                    "minimum": 0,
+                    "title": "Durationuntilinterruptms",
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "interrupt",
+                    "title": "Type",
+                    "type": "string"
+                  },
+                  "utteranceUntilInterrupt": {
+                    "title": "Utteranceuntilinterrupt",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "utteranceUntilInterrupt",
+                  "durationUntilInterruptMs"
+                ],
+                "title": "Interrupt",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "digit": {
+                    "pattern": "^[0-9*#]$",
+                    "title": "Digit",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "dtmf",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "digit"
+                ],
+                "title": "Dtmf",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "description": {
+                    "title": "Description",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "error",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "description"
+                ],
+                "title": "RelayError",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "name": {
+                    "title": "Name",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "info",
+                    "title": "Type",
+                    "type": "string"
+                  },
+                  "value": {
+                    "additionalProperties": true,
+                    "title": "Value",
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "type",
+                  "name",
+                  "value"
+                ],
+                "title": "Info",
+                "type": "object"
               }
-            },
-            "required": [
-              "type",
-              "callSid"
-            ],
-            "title": "RelaySetup",
-            "type": "object"
+            ]
           },
           "outbound": {
-            "properties": {
-              "type": {
-                "const": "end",
-                "default": "end",
-                "title": "Type",
-                "type": "string"
+            "oneOf": [
+              {
+                "properties": {
+                  "last": {
+                    "title": "Last",
+                    "type": "boolean"
+                  },
+                  "token": {
+                    "title": "Token",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "text",
+                    "default": "text",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token",
+                  "last"
+                ],
+                "title": "Text",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "handoffData": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Handoffdata"
+                  },
+                  "type": {
+                    "const": "end",
+                    "default": "end",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "title": "RelayEnd",
+                "type": "object"
               }
-            },
-            "title": "RelayEnd",
-            "type": "object"
+            ]
           }
         },
         "operationId": "relayConversation",
@@ -5100,7 +5275,7 @@
             "TwilioSignature": []
           }
         ],
-        "summary": "ConversationRelay WebSocket v0 handshake",
+        "summary": "ConversationRelay WebSocket",
         "tags": [
           "gateway"
         ]
