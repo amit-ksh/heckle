@@ -1,13 +1,10 @@
 """Service-authenticated callbacks, public intake and relay handshake."""
 
-import asyncio
 import hashlib
-import re
 from datetime import UTC, datetime
 from typing import Annotated, cast
 
-import jwt
-from fastapi import APIRouter, Form, Query, Request, Security, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Form, Query, Request, Security
 from fastapi.security import APIKeyHeader
 from redis.asyncio import Redis
 from sqlalchemy import func, select
@@ -24,7 +21,6 @@ from heckle.domain.repo import CallRepository, WorkspaceScopedRepository
 
 twilio = APIRouter(tags=["twilio"], responses=errors(401, 404, 422, 503))
 public = APIRouter(tags=["public"], responses=errors(403, 404, 422, 429, 503))
-relay = APIRouter(tags=["gateway"])
 signature_header = APIKeyHeader(
     name="X-Twilio-Signature", scheme_name="TwilioSignature", auto_error=False
 )
@@ -173,68 +169,3 @@ async def receive_recording(
         {"recording_sid": body.recording_sid, "recording_status": body.recording_status},
     )
     return s.WebhookAck()
-
-
-RELAY_OPERATION = {
-    "operationId": "relayConversation",
-    "tags": ["gateway"],
-    "summary": "ConversationRelay WebSocket v0 handshake",
-    "parameters": [
-        {"name": "call_token", "in": "path", "required": True, "schema": {"type": "string"}}
-    ],
-    "security": [{"TwilioSignature": []}],
-    "messages": {
-        "inbound": s.RelaySetup.model_json_schema(),
-        "outbound": s.RelayEnd.model_json_schema(),
-    },
-}
-
-
-@relay.websocket("/relay/{call_token}", name="relayConversation")
-async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
-    settings = cast(Settings, websocket.app.state.settings)
-    secret = settings.relay_token_secret.get_secret_value()
-    twilio_secret = settings.twilio_auth_token.get_secret_value()
-    signature = websocket.headers.get("x-twilio-signature")
-    url = f"{settings.gateway_public_wss.rstrip('/')}{websocket.url.path}"
-    if (
-        not secret
-        or not twilio_secret
-        or not signature
-        or not RequestValidator(twilio_secret).validate(url, {}, signature)
-    ):
-        await websocket.close(code=1008)
-        return
-    try:
-        claims = jwt.decode(
-            call_token,
-            secret,
-            algorithms=["HS256"],
-            audience="heckle-relay",
-            options={"require": ["exp", "jti", "sub"]},
-        )
-        remaining = claims["exp"] - int(datetime.now(UTC).timestamp())
-        if not 0 < remaining <= 300 or not re.fullmatch(r"CA[0-9a-fA-F]{32}", claims["sub"]):
-            raise jwt.InvalidTokenError("Invalid relay token")
-    except (jwt.PyJWTError, TypeError, ValueError):
-        await websocket.close(code=1008)
-        return
-    redis: Redis[bytes] = websocket.app.state.redis
-    if not await redis.set(
-        f"heckle:relay:{public_digest(claims['jti'])}", "used", nx=True, ex=remaining
-    ):
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
-    try:
-        async with asyncio.timeout(5):
-            setup = s.RelaySetup.model_validate(await websocket.receive_json())
-        if setup.call_sid != claims["sub"]:
-            await websocket.close(code=1008)
-            return
-        await websocket.send_json(s.RelayEnd().model_dump(mode="json"))
-        await websocket.close()
-    except WebSocketDisconnect:
-        return
-    except (TimeoutError, ValueError):
-        await websocket.close(code=1008)

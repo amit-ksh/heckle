@@ -24,6 +24,7 @@ from heckle.api.errors import errors, install_error_handlers
 from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.core.logging import configure_logging
+from heckle.gateway import relay
 
 log = structlog.get_logger(__name__)
 
@@ -69,7 +70,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         evidence.reports,
         integrations.twilio,
         integrations.public,
-        integrations.relay,
+        relay.router,
     ):
         app.include_router(router)
 
@@ -77,7 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def openapi() -> dict[str, Any]:
         schema = default_openapi()
-        schema["paths"]["/relay/{call_token}"] = {"x-websocket": integrations.RELAY_OPERATION}
+        schema["paths"]["/relay/{call_token}"] = {"x-websocket": relay.RELAY_OPERATION}
         schema["components"]["schemas"].update(runs.EVENT_SCHEMA["$defs"])
         return schema
 

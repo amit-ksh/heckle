@@ -452,6 +452,7 @@ class RelaySetup(BaseModel):
 
 class RelayEnd(BaseModel):
     type: Literal["end"] = "end"
+    handoff_data: str | None = Field(None, alias="handoffData")
 
 
 class WebhookAck(Output):

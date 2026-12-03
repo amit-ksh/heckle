@@ -1,0 +1,8 @@
+name: Mind-Changer
+voice: Casual, friendly, and willing to change plans.
+identity:
+  name: Sam Patel
+  day: Tuesday
+  time: "15:00"
+  service: cleaning
+changed_time: "16:00"
