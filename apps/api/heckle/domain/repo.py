@@ -1,8 +1,9 @@
 """Workspace-scoped data access and append-only evidence enforcement."""
 
+import builtins
 from typing import Any
 
-from sqlalchemy import Select, event, inspect, select, update
+from sqlalchemy import ColumnElement, Select, event, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -34,14 +35,26 @@ class WorkspaceScopedRepository[T: WorkspaceRecord]:
     def _select(self) -> Select[T]:
         return select(self._model).where(self._model.workspace_id == self._workspace_id)
 
-    async def get(self, entity_id: str) -> T | None:
-        result = await self._session.execute(self._select().where(self._model.id == entity_id))
+    async def get(self, entity_id: str, *, lock: bool = False) -> T | None:
+        statement = self._select().where(self._model.id == entity_id)
+        if lock:
+            statement = statement.with_for_update().execution_options(populate_existing=True)
+        result = await self._session.execute(statement)
         return result.scalar_one_or_none()
 
-    async def list(self) -> list[T]:
+    async def list(self, *criteria: ColumnElement[bool]) -> list[T]:
         rows = await self._session.scalars(
-            self._select().order_by(self._model.created_at, self._model.id)
+            self._select().where(*criteria).order_by(self._model.created_at, self._model.id)
         )
+        return list(rows)
+
+    async def page(
+        self, cursor: str | None, limit: int, *criteria: ColumnElement[bool]
+    ) -> builtins.list[T]:
+        statement = self._select().where(*criteria)
+        if cursor is not None:
+            statement = statement.where(self._model.id > cursor)
+        rows = await self._session.scalars(statement.order_by(self._model.id).limit(limit))
         return list(rows)
 
     async def add(self, **values: Any) -> T:

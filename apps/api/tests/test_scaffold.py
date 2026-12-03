@@ -47,7 +47,9 @@ def test_settings_load_env_file_and_environment_overrides(tmp_path, monkeypatch)
 
     assert settings.anthropic_api_key.get_secret_value() == "fake"
     assert settings.r2_bucket == "from-environment"
-    assert settings.llm_model == "claude-opus-5-5"
+    assert settings.llm_provider == "gemini"
+    assert settings.llm_fast_model == "gemini-flash-latest"
+    assert settings.llm_smart_model == "gemini-pro-latest"
 
 
 def test_openapi_export_is_deterministic(tmp_path):

@@ -1,8 +1,9 @@
 """Backend configuration from process environment and local dotenv files."""
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -18,12 +19,21 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://heckle:heckle@localhost:5432/heckle"
     redis_url: str = "redis://localhost:6379/0"
     anthropic_api_key: SecretStr = SecretStr("")
-    llm_model: str = "claude-opus-5-5"
+    gemini_api_key: SecretStr = SecretStr("")
+    llm_provider: Literal["gemini", "anthropic"] = "gemini"
+    llm_fast_model: str = "gemini-flash-latest"
+    llm_smart_model: str = "gemini-pro-latest"
+    llm_timeout_seconds: PositiveInt = 30
     clerk_issuer: str = ""
+    clerk_audience: str = ""
     clerk_jwks_url: str = ""
     twilio_account_sid: str = ""
     twilio_auth_token: SecretStr = SecretStr("")
     twilio_caller_id: str = ""
+    relay_token_secret: SecretStr = SecretStr("")
+    free_concurrent_calls: PositiveInt = 5
+    free_monthly_minutes: PositiveInt = 100
+    estimated_cents_per_minute: PositiveInt = 25
     public_base_url: str = "http://localhost:8000"
     gateway_public_wss: str = "wss://localhost:8001"
     r2_endpoint: str = ""

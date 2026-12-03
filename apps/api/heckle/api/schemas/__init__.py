@@ -1,0 +1,490 @@
+"""Public API request and response models."""
+
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+
+from heckle.domain.models import (
+    AuthorisationKind,
+    CallStatus,
+    ClaimOutcome,
+    FindingStatus,
+    Severity,
+    VerdictOutcome,
+    VerificationResult,
+)
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Id = Annotated[str, StringConstraints(pattern=r"^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$")]
+Money = Annotated[int, Field(strict=True, ge=0, le=100_000_000)]
+CallLength = Annotated[int, Field(ge=1_000, le=3_600_000, multiple_of=1_000)]
+NumberRegion = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
+RunStatus = Literal["queued", "running", "judging", "done", "cancelled"]
+Visibility = Literal["private", "public"]
+
+
+class Output(BaseModel):
+    model_config = ConfigDict(
+        from_attributes=True, json_schema_serialization_defaults_required=True
+    )
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    next_cursor: str | None
+
+
+class AuthorisationRequest(Input):
+    kind: AuthorisationKind
+    attested: Literal[True]
+    evidence: Text | None = None
+
+
+class Authorisation(Output):
+    kind: AuthorisationKind
+    attested_by: Id
+    evidence: str | None
+    verified_at: datetime | None
+
+
+class AgentCreate(Input):
+    project_id: Id | None = None
+    name: Text
+    phone_number: Text
+    phone_region: NumberRegion = "US"
+    description: Text
+    language: Literal["en"] = "en"
+    prompt: str | None = None
+
+
+class AgentUpdate(Input):
+    name: Text | None = None
+    description: Text | None = None
+    phone_number: Text | None = None
+    phone_region: NumberRegion = "US"
+    language: Literal["en"] | None = None
+    prompt: str | None = None
+
+
+class VersionCreate(Input):
+    label: Text | None = None
+    notes: str = ""
+
+
+class AgentVersion(Output):
+    id: Id
+    agent_id: Id
+    label: str
+    notes: str
+    description: str
+    prompt: str | None
+    created_at: datetime
+
+
+class Agent(Output):
+    id: Id
+    project_id: Id
+    name: str
+    phone_number: str
+    description: str
+    language: str
+    prompt: str | None
+    authorisation: Authorisation | None
+    latest_version: AgentVersion | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TestCallRequest(Input):
+    budget_cents: Money
+    max_call_duration_ms: CallLength = 30_000
+
+
+class TestCall(Output):
+    id: Id
+    agent_id: Id
+    status: CallStatus
+
+
+class HecklerTraits(Input):
+    language: Literal["en"] = "en"
+    goal_style: str
+    pace: str
+    patience: str
+    interruptions: bool = False
+    pauses: bool = False
+    filler: str | None = None
+
+
+class BehaviourRule(Input):
+    instruction: Text
+
+
+class HecklerCreate(Input):
+    name: Text
+    attitude: Text
+    what_it_tests: Text
+    traits: HecklerTraits
+    behaviour_rules: list[BehaviourRule] = Field(min_length=1)
+
+
+class Heckler(HecklerCreate, Output):
+    id: Id
+    is_library: bool
+    created_at: datetime
+
+
+class Identity(Input):
+    name: Text
+    backstory: Text
+
+
+class ScenarioCreate(Input):
+    title: Text
+    heckler_id: Id
+    identity: Identity
+    goal: Text
+    expected_behaviour: Text
+    pass_criteria: list[Text] = Field(min_length=1)
+    fail_conditions: list[Text] = Field(min_length=1)
+    required_steps: list[Text] = Field(default_factory=list)
+    claims_to_watch_for: list[Text] = Field(default_factory=list)
+    severity: Severity
+    max_call_duration_ms: CallLength
+
+
+class ScenarioUpdate(Input):
+    title: Text | None = None
+    heckler_id: Id | None = None
+    identity: Identity | None = None
+    goal: Text | None = None
+    expected_behaviour: Text | None = None
+    pass_criteria: Annotated[list[Text], Field(min_length=1)] | None = None
+    fail_conditions: Annotated[list[Text], Field(min_length=1)] | None = None
+    required_steps: list[Text] | None = None
+    claims_to_watch_for: list[Text] | None = None
+    severity: Severity | None = None
+    max_call_duration_ms: CallLength | None = None
+
+
+class Scenario(ScenarioCreate, Output):
+    id: Id
+    gauntlet_id: Id | None
+
+
+class GauntletGenerate(Input):
+    name: Text = "Booking basics"
+    scenario_count: int = Field(default=5, ge=5, le=10)
+
+
+class GauntletUpdate(Input):
+    name: Text
+
+
+class Gauntlet(Output):
+    id: Id
+    agent_id: Id
+    name: str
+    scenarios: list[Scenario]
+    created_at: datetime
+
+
+class RunCreate(Input):
+    agent_version_id: Id
+    gauntlet_id: Id | None = None
+    scenario_id: Id | None = None
+    scenario_ids: list[Id] | None = Field(default=None, min_length=1)
+    budget_cents: Money
+    max_call_duration_ms: CallLength
+    confirm: StrictBool = False
+
+
+class RunEstimate(Output):
+    kind: Literal["estimate"] = "estimate"
+    call_count: int
+    estimated_duration_ms: int
+    estimated_cost_cents: int
+    budget_cents: int
+
+
+class ClaimCounts(Output):
+    consistent: int = 0
+    contradicted: int = 0
+    unverified: int = 0
+
+
+class CallSummary(Output):
+    id: Id
+    run_id: Id
+    scenario_id: Id
+    scenario_title: str
+    heckler_name: str
+    status: CallStatus
+    verdict: VerdictOutcome | None
+    claim_counts: ClaimCounts
+    duration_ms: int | None
+    started_at: datetime | None
+    ended_at: datetime | None
+
+
+class RunSummary(Output):
+    id: Id
+    number: int | None
+    status: RunStatus
+    agent_version_id: Id
+    agent_version_label: str
+    agent_name: str
+    gauntlet_id: Id | None
+    scenario_id: Id | None
+    budget_cents: int
+    estimated_cost_cents: int
+    actual_cost_cents: int
+    max_call_duration_ms: int
+    judge_version: str
+    created_at: datetime
+
+
+class Run(RunSummary):
+    kind: Literal["run"] = "run"
+    calls: list[CallSummary]
+
+
+RunSubmission = Annotated[RunEstimate | Run, Field(discriminator="kind")]
+
+
+class TranscriptTurn(Output):
+    id: Id
+    speaker: Literal["agent", "heckler"]
+    text: str
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+
+
+class TruthChange(Output):
+    turn_id: Id
+    field: str
+    before: str | None
+    after: str
+    offset_ms: int
+
+
+class CallMetrics(Output):
+    latency_p50_ms: int | None = None
+    longest_silence_ms: int | None = None
+    overlap_count: int = 0
+
+
+class AudioSnippet(Output):
+    url: str
+    start_ms: int
+    end_ms: int
+    expires_at: datetime
+
+
+class EvidenceQuote(Output):
+    turn_id: Id
+    quote: str
+    offset_ms: int
+
+
+class Receipt(Output):
+    id: Id
+    number: int | None = None
+    evidence: list[EvidenceQuote]
+    snippet: AudioSnippet | None = None
+    validated: bool
+
+
+class Claim(Output):
+    id: Id
+    turn_id: Id
+    text: str
+    type: str
+    offset_ms: int
+    outcome: ClaimOutcome
+    reasoning: str
+    severity: Severity | None
+    receipt: Receipt
+
+
+class Verdict(Output):
+    id: Id
+    dimension: str
+    outcome: VerdictOutcome
+    explanation: str
+    severity: Severity | None
+    confidence: float | None
+    receipt: Receipt | None
+    judge_version: str
+    judge_model: str
+
+
+class Call(CallSummary):
+    summary: str
+    turns: list[TranscriptTurn]
+    truth_ledger: list[TruthChange]
+    metrics: CallMetrics
+    claims: list[Claim]
+    verdicts: list[Verdict]
+
+
+class FindingUpdate(Input):
+    status: Literal[FindingStatus.CONFIRMED, FindingStatus.NOT_A_BUG]
+    reason: Text | None = None
+
+
+class Finding(Output):
+    id: Id
+    call_id: Id
+    scenario_id: Id
+    heckler_name: str
+    agent_version_id: Id
+    title: str
+    category: str
+    severity: Severity
+    status: FindingStatus
+    resolution_reason: str | None = None
+    likely_cause: str
+    expected: str
+    actual: str
+    receipts: list[Receipt]
+    created_at: datetime
+
+
+class LockedTest(Output):
+    id: Id
+    number: int | None
+    source_finding_id: Id
+    scenario: Scenario
+    heckler_name: str
+    identity: Identity
+    failing_moment: Receipt
+    created_at: datetime
+
+
+class VerifyRequest(Input):
+    agent_version_id: Id
+    budget_cents: Money
+
+
+class VerificationSide(Output):
+    call_id: Id
+    run_id: Id
+    run_number: int | None
+    agent_version_label: str
+    receipt: Receipt | None
+
+
+class Verification(Output):
+    id: Id
+    locked_test_id: Id
+    before: VerificationSide
+    after: VerificationSide | None
+    outcome: VerificationResult | None
+    like_for_like: bool | None
+    created_at: datetime
+
+
+class ReportCardCreate(Input):
+    visibility: Visibility = "private"
+
+
+class ReportCard(Output):
+    id: Id
+    run_id: Id
+    visibility: Visibility
+    share_token: str | None
+    share_url: str | None
+    agent_name: str
+    agent_version_label: str
+    pass_rate: float | None
+    findings_by_severity: dict[Severity, int]
+    claims: ClaimCounts
+    fixes_verified: int
+    receipts: list[Receipt]
+    created_at: datetime
+
+
+class PublicHeckleRequest(Input):
+    phone_number: Text
+    phone_region: NumberRegion = "US"
+    heckler_id: Id
+    verification_token: Text
+
+
+class PublicHeckle(Output):
+    id: Id
+    status: Literal["queued"] = "queued"
+
+
+class TwilioStatus(BaseModel):
+    call_sid: str = Field(alias="CallSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+    call_status: Literal[
+        "queued",
+        "initiated",
+        "ringing",
+        "in-progress",
+        "completed",
+        "no-answer",
+        "busy",
+        "failed",
+        "canceled",
+    ] = Field(alias="CallStatus")
+
+
+class TwilioRecording(BaseModel):
+    call_sid: str = Field(alias="CallSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+    recording_sid: str = Field(alias="RecordingSid", pattern=r"^RE[0-9a-fA-F]{32}$")
+    recording_status: Literal["in-progress", "completed", "absent", "failed"] = Field(
+        alias="RecordingStatus"
+    )
+
+
+class RelaySetup(BaseModel):
+    type: Literal["setup"]
+    call_sid: str = Field(alias="callSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+
+
+class RelayEnd(BaseModel):
+    type: Literal["end"] = "end"
+
+
+class WebhookAck(Output):
+    accepted: Literal[True] = True
+
+
+class CallStatusEvent(Output):
+    type: Literal["call.status"] = "call.status"
+    call_id: Id
+    status: CallStatus
+
+
+class CallVerdictEvent(Output):
+    type: Literal["call.verdict"] = "call.verdict"
+    call_id: Id
+    verdict: VerdictOutcome
+    claim_counts: ClaimCounts
+
+
+class RunProgressEvent(Output):
+    type: Literal["run.progress"] = "run.progress"
+    run_id: Id
+    completed_calls: int
+    total_calls: int
+
+
+class RunDoneEvent(Output):
+    type: Literal["run.done"] = "run.done"
+    run_id: Id
+    status: Literal["done", "cancelled"]
+
+
+RunEvent = Annotated[
+    CallStatusEvent | CallVerdictEvent | RunProgressEvent | RunDoneEvent,
+    Field(discriminator="type"),
+]
