@@ -65,6 +65,11 @@
             ],
             "title": "Prompt"
           },
+          "simulated_agent_bug": {
+            "default": false,
+            "title": "Simulated Agent Bug",
+            "type": "boolean"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -139,6 +144,11 @@
               }
             ],
             "title": "Prompt"
+          },
+          "simulated_agent_bug": {
+            "default": false,
+            "title": "Simulated Agent Bug",
+            "type": "boolean"
           }
         },
         "required": [
@@ -216,6 +226,17 @@
               }
             ],
             "title": "Prompt"
+          },
+          "simulated_agent_bug": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulated Agent Bug"
           }
         },
         "title": "AgentUpdate",
@@ -536,6 +557,21 @@
       },
       "CallMetrics": {
         "properties": {
+          "evidence_timing": {
+            "anyOf": [
+              {
+                "enum": [
+                  "relay_events",
+                  "audio"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Timing"
+          },
           "latency_p50_ms": {
             "anyOf": [
               {
@@ -567,7 +603,8 @@
         "required": [
           "latency_p50_ms",
           "longest_silence_ms",
-          "overlap_count"
+          "overlap_count",
+          "evidence_timing"
         ],
         "title": "CallMetrics",
         "type": "object"
@@ -1036,6 +1073,16 @@
           "created_at": {
             "format": "date-time",
             "title": "Created At",
+            "type": "string"
+          },
+          "generation_status": {
+            "default": "ready",
+            "enum": [
+              "queued",
+              "ready",
+              "failed"
+            ],
+            "title": "Generation Status",
             "type": "string"
           },
           "id": {
@@ -2452,6 +2499,17 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "answered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered"
+          },
           "id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Id",
@@ -3663,6 +3721,124 @@
           }
         ],
         "summary": "Test Agent Call",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/{id}/test-call/{call_id}": {
+      "get": {
+        "operationId": "getAgentTestCall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCall"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Agent Test Call",
         "tags": [
           "agents"
         ]
@@ -6238,6 +6414,23 @@
               "title": "Workspace Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "call_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Call Id"
+            }
           }
         ],
         "requestBody": {
@@ -6337,6 +6530,23 @@
               "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
               "title": "Workspace Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "call_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Call Id"
             }
           }
         ],

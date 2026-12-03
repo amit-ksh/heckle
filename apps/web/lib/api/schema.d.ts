@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/test-call/{call_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Agent Test Call */
+        get: operations["getAgentTestCall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/versions": {
         parameters: {
             query?: never;
@@ -516,6 +533,11 @@ export interface components {
             /** Prompt */
             prompt: string | null;
             /**
+             * Simulated Agent Bug
+             * @default false
+             */
+            simulated_agent_bug: boolean;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -544,6 +566,11 @@ export interface components {
             project_id?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /**
+             * Simulated Agent Bug
+             * @default false
+             */
+            simulated_agent_bug: boolean;
         };
         /** AgentUpdate */
         AgentUpdate: {
@@ -562,6 +589,8 @@ export interface components {
             phone_region: string;
             /** Prompt */
             prompt?: string | null;
+            /** Simulated Agent Bug */
+            simulated_agent_bug?: boolean | null;
         };
         /** AgentVersion */
         AgentVersion: {
@@ -663,6 +692,8 @@ export interface components {
         };
         /** CallMetrics */
         CallMetrics: {
+            /** Evidence Timing */
+            evidence_timing: ("relay_events" | "audio") | null;
             /** Latency P50 Ms */
             latency_p50_ms: number | null;
             /** Longest Silence Ms */
@@ -846,6 +877,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Generation Status
+             * @default ready
+             * @enum {string}
+             */
+            generation_status: "queued" | "ready" | "failed";
             /** Id */
             id: string;
             /** Name */
@@ -1307,6 +1344,8 @@ export interface components {
         TestCall: {
             /** Agent Id */
             agent_id: string;
+            /** Answered */
+            answered?: boolean | null;
             /** Id */
             id: string;
             status: components["schemas"]["CallStatus"];
@@ -1953,6 +1992,92 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestCall"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getAgentTestCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3776,6 +3901,7 @@ export interface operations {
             query: {
                 /** @description Workspace encoded in the signed callback URL. */
                 workspace_id: string;
+                call_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -3848,6 +3974,7 @@ export interface operations {
             query: {
                 /** @description Workspace encoded in the signed callback URL. */
                 workspace_id: string;
+                call_id?: string | null;
             };
             header?: never;
             path?: never;
