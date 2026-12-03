@@ -14,6 +14,9 @@ export const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 /** 1800 -> "1.8 s" */
 export const formatMs = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
+/** Who said a piece of evidence: the agent under test, or the synthetic caller. */
+export const speakerLabel = (s: "agent" | "heckler" | null | undefined): "Agent" | "Caller" => (s === "heckler" ? "Caller" : "Agent");
+
 export const idx =(n: number): string => String(n).padStart(3, "0");
 
 const SEV: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };

@@ -11,7 +11,7 @@ import { clock, idx, severityRank } from "@/components/runs/format";
 
 type S = Schemas;
 
-const STATUS_LABEL: Record<S["FindingStatus"], string> = { open: "Open", confirmed: "Confirmed", not_a_bug: "Not a bug" };
+const STATUS_LABEL: Record<S["FindingStatus"], string> = { open: "Open", confirmed: "Confirmed", not_a_bug: "Not a bug", locked: "Locked" };
 
 export function FindingsList() {
   const q = useListFindings();
@@ -47,6 +47,7 @@ function List({ items }: { items: S["Finding"][] }) {
           { id: "open", label: "Open", count: count("open") },
           { id: "confirmed", label: "Confirmed", count: count("confirmed") },
           { id: "not_a_bug", label: "Not a bug", count: count("not_a_bug") },
+          { id: "locked", label: "Locked", count: count("locked") },
         ]}
       />
       {shown.length === 0 ? (
@@ -84,13 +85,20 @@ function FindingRow({ finding: f, index }: { finding: S["Finding"]; index: numbe
         {f.resolution_reason ? <p className="fl__body hk-mono">{`Reason: ${f.resolution_reason}`}</p> : null}
         <span className="hk-mono">{f.heckler_name}</span>
       </div>
-      {href ? (
-        <Link className="hk-link fl__link" href={href}>
-          {`View receipt${at != null ? ` at ${clock(at)}` : ""}`}
-        </Link>
-      ) : (
-        <span className="hk-mono">Loading…</span>
-      )}
+      <div className="fl__main">
+        {href ? (
+          <Link className="hk-link fl__link" href={href}>
+            {`View receipt${at != null ? ` at ${clock(at)}` : ""}`}
+          </Link>
+        ) : (
+          <span className="hk-mono">Loading…</span>
+        )}
+        {f.locked_test_id ? (
+          <Link className="hk-link fl__link" href={`/locked#test-${f.locked_test_id}`}>
+            View locked test
+          </Link>
+        ) : null}
+      </div>
     </li>
   );
 }

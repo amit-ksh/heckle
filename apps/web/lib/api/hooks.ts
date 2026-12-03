@@ -120,6 +120,15 @@ export const useGetPublicReportCard = (token: string | undefined) =>
     queryFn: () => unwrap(api.GET("/r/{token}", { params: { path: { token: token! } } })),
   });
 
+/** Polls a public heckle until it is done or failed. */
+export const useGetPublicHeckle = (id: string | undefined, opts?: { intervalMs?: number }) =>
+  useQuery({
+    queryKey: ["public-heckle", id ?? ""] as const,
+    enabled: !!id,
+    queryFn: () => unwrap(api.GET("/public/heckles/{id}", idParam(id!))),
+    refetchInterval: (q) => (q.state.data && (q.state.data.status === "done" || q.state.data.status === "failed") ? false : (opts?.intervalMs ?? 1500)),
+  });
+
 /* ---- mutations ---- */
 
 function invalidate(qc: QueryClient, ...keys: readonly (readonly unknown[])[]) {
@@ -287,4 +296,8 @@ export function useVerifyLockedTest(id: string) {
 
 export function useRequestPublicHeckle() {
   return useMutation({ mutationFn: (body: S["PublicHeckleRequest"]) => unwrap(api.POST("/public/heckle-me", { body })) });
+}
+
+export function useClaimPublicHeckle(id: string) {
+  return useMutation({ mutationFn: (body: S["PublicHeckleClaim"]) => unwrap(api.POST("/public/heckles/{id}/claim", { ...idParam(id), body })) });
 }

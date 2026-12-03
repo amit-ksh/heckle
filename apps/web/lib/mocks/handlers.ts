@@ -80,14 +80,17 @@ function versionLabel(id: string): string {
   return extraVersions.find((v) => v.id === id)?.label ?? allAgents().find((a) => a.latest_version?.id === id)?.latest_version?.label ?? "v?";
 }
 
-/** The most recent verification of the locked test that reached an outcome (a call that never connected has none). */
+/** The most recent verification of the locked test that reached an outcome (a call that never connected is not a verification result). */
 function latestVerification(lockId: string): S["Verification"] | null {
   for (const id of [...verifications.keys()].reverse()) {
     const v = verificationFor(id, false);
-    if (v && v.locked_test_id === lockId && v.outcome !== null) return v;
+    if (v && v.locked_test_id === lockId && v.outcome !== null && v.outcome !== "connection_failed") return v;
   }
   return null;
 }
+
+/** Once the finding is locked it reads back as locked and links to its locked test. */
+const currentFinding = (): S["Finding"] => (lockedIds.includes(fx.LOCK_ID) ? { ...fx.FINDING, status: "locked", locked_test_id: fx.LOCK_ID } : fx.FINDING);
 
 const lockedTests = (): S["LockedTest"][] => lockedIds.map(() => ({ ...fx.LOCKED_TEST, latest_verification: latestVerification(fx.LOCK_ID) }));
 
@@ -116,13 +119,26 @@ function verificationFor(id: string, advance: boolean): S["Verification"] | unde
   });
   if (st.versionId === fx.VERSION_ID) return { ...base, after: fx.VERIFICATION.after, outcome: "fix_verified", like_for_like: true };
   if (st.versionId === fx.PREV_VERSION_ID) return { ...base, after: side(fx.RECEIPTS[0], fx.fixtureId("call", 130)), outcome: "still_failing", like_for_like: true };
-  return { ...base, after: side(null, fx.FLAKY_CALL_ID), outcome: null, like_for_like: null };
+  return { ...base, after: side(null, fx.FLAKY_CALL_ID), outcome: "connection_failed", like_for_like: null };
+}
+
+/**
+ * Public heckles walk through the real phases, one per poll: dialling, heckling, judging, done.
+ * A number ending 0199 never connects, which ends as "failed".
+ */
+const publicHeckles = new Map<string, { polls: number; fails: boolean }>();
+function publicHeckleStatus(id: string, st: { polls: number; fails: boolean }): S["PublicHeckleStatus"] {
+  const phases: S["PublicHeckleStatus"]["status"][] = ["queued", "dialling", "heckling", "judging"];
+  if (st.fails && st.polls >= 2) return { id, status: "failed", signup_token: null, teaser: null };
+  if (st.polls <= phases.length - 1) return { id, status: phases[st.polls], signup_token: null, teaser: null };
+  return { id, status: "done", signup_token: fx.SIGNUP_TOKEN, teaser: fx.RECEIPTS[0] };
 }
 
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
   verifications.clear();
   lockedIds = [];
+  publicHeckles.clear();
   extraVersions = [];
   generatedFor = new Set();
   regenerations.clear();
@@ -331,11 +347,11 @@ export const handlers = [
   }),
 
   // findings + locked tests
-  http.get(`${B}/findings`, () => json(page([fx.FINDING]))),
+  http.get(`${B}/findings`, () => json(page([currentFinding()]))),
   http.patch(`${B}/findings/:id`, async ({ params, request }) => {
     if (params.id !== fx.FINDING_ID) return notFound("Finding");
     const body = (await request.json()) as S["FindingUpdate"];
-    return json({ ...fx.FINDING, status: body.status, resolution_reason: body.reason ?? null } as S["Finding"]);
+    return json({ ...currentFinding(), status: body.status, resolution_reason: body.reason ?? null } as S["Finding"]);
   }),
   http.post(`${B}/findings/:id/lock`, ({ params }) => {
     if (params.id !== fx.FINDING_ID) return notFound("Finding");
@@ -368,7 +384,22 @@ export const handlers = [
       return json(fx.errorBody("rate_limited", "Too many heckles from this number. Try again later.", { retry_after_seconds: 90 } as never), 429);
     }
     if (body.phone_number.endsWith("0403")) return json(fx.errorBody("not_authorised_number", "We can't confirm you may test this number"), 403);
-    return json(fx.PUBLIC_HECKLE, 202);
+    const id = fx.fixtureId("pub", 900 + publicHeckles.size);
+    publicHeckles.set(id, { polls: 0, fails: body.phone_number.endsWith("0199") });
+    return json({ ...fx.PUBLIC_HECKLE, id }, 202);
+  }),
+  http.get(`${B}/public/heckles/:id`, ({ params }) => {
+    const st = publicHeckles.get(String(params.id));
+    if (!st) return notFound("Heckle");
+    st.polls += 1;
+    return json(publicHeckleStatus(String(params.id), st));
+  }),
+  http.post(`${B}/public/heckles/:id/claim`, async ({ params, request }) => {
+    const st = publicHeckles.get(String(params.id));
+    if (!st) return notFound("Heckle");
+    const body = (await request.json().catch(() => ({}))) as Partial<S["PublicHeckleClaim"]>;
+    if (body.signup_token !== fx.SIGNUP_TOKEN) return json(fx.errorBody("unauthorized", "That sign-up token isn't valid"), 401);
+    return json(fx.REPORT);
   }),
   http.get(`${B}/r/:token`, ({ params }) => (params.token === fx.SHARE_TOKEN ? json(fx.REPORT) : notFound("Report card"))),
 

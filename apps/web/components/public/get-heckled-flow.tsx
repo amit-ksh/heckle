@@ -1,19 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, CallLoader, Eyebrow, Field, Frame, Icon, Receipt } from "@heckle/ui";
-import { ApiError } from "@/lib/api/client";
-import { useRequestPublicHeckle } from "@/lib/api/hooks";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { clock, speakerLabel } from "@/components/runs/format";
+import { useGetPublicHeckle, useRequestPublicHeckle } from "@/lib/api/hooks";
 import { toE164 } from "@/lib/phone";
 
-/**
- * Library heckler "The Straight Shooter". The public endpoint needs a heckler id but the contract
- * has no public way to list them, so the try-it flow uses the seeded id.
- */
-export const PUBLIC_HECKLER_ID = "hkl_00000000000000000000000001";
-
 const PHASES = ["Dialling…", "Heckling…", "Judging…"] as const;
+const PHASE_OF: Record<string, number> = { queued: 0, dialling: 0, heckling: 1, judging: 2 };
 
 /** "90" -> "1 minute 30 seconds" */
 export function retryAfterText(seconds: number): string {
@@ -26,7 +22,7 @@ export function retryAfterText(seconds: number): string {
 
 function retryAfterSeconds(e: ApiError): number | null {
   const d = e.details;
-  const v = d.retry_after_seconds ?? d.retry_after;
+  const v = d.retry_after_seconds;
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
@@ -41,25 +37,22 @@ function Notice({ children, code }: { children: React.ReactNode; code?: string }
 
 interface Props {
   initialNumber?: string;
-  /** How long each live phase lasts. The contract has no public status operation yet, so the phases are timed. */
-  phaseMs?: number;
+  /** How often the heckle's status is polled. */
+  pollMs?: number;
 }
 
-export function GetHeckledFlow({ initialNumber = "", phaseMs = 2500 }: Props) {
+export function GetHeckledFlow({ initialNumber = "", pollMs = 1500 }: Props) {
   const heckle = useRequestPublicHeckle();
   const [phone, setPhone] = useState(initialNumber);
   const [about, setAbout] = useState("");
   const [attested, setAttested] = useState(false);
   const [errors, setErrors] = useState<{ phone?: string; about?: string; attested?: string }>({});
-  const [phase, setPhase] = useState(0);
   const started = heckle.isSuccess;
-  const done = started && phase >= PHASES.length;
-
-  useEffect(() => {
-    if (!started || phase >= PHASES.length) return;
-    const t = setTimeout(() => setPhase((p) => p + 1), phaseMs);
-    return () => clearTimeout(t);
-  }, [started, phase, phaseMs]);
+  const status = useGetPublicHeckle(heckle.data?.id, { intervalMs: pollMs });
+  const state = status.data?.status ?? heckle.data?.status ?? "queued";
+  const phase = PHASE_OF[state] ?? 0;
+  const done = started && state === "done";
+  const failed = started && state === "failed";
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -70,10 +63,8 @@ export function GetHeckledFlow({ initialNumber = "", phaseMs = 2500 }: Props) {
     if (!attested) next.attested = "Confirm you own this number or have permission to test it.";
     setErrors(next);
     if (!number || Object.keys(next).length) return;
-    setPhase(0);
     heckle.mutate(
-      // `about` isn't part of the contract's request yet, so it only shapes this page for now.
-      { phone_number: number, heckler_id: PUBLIC_HECKLER_ID, phone_region: "US", verification_token: "unverified" },
+      { phone_number: number, phone_region: "US", agent_description: about.trim() },
       {
         onError: (err) => {
           if (err instanceof ApiError && (err.code === "blocked_number" || err.code === "validation_error")) setErrors({ phone: err.message });
@@ -166,10 +157,25 @@ export function GetHeckledFlow({ initialNumber = "", phaseMs = 2500 }: Props) {
             </div>
           </form>
         </Frame>
+      ) : failed ? (
+        <Frame ticks={false}>
+          <div className="pub__empty" data-testid="heckle-unreachable" role="status">
+            <Icon name="phone" size={28} strokeWidth={1.5} />
+            <Eyebrow>Not connected</Eyebrow>
+            <h2 className="pub__h">We couldn&apos;t reach that number.</h2>
+            <p className="pub__lede">
+              The call never connected, so nothing was judged. That says nothing about your agent. Check the number, make sure the line is up, and try again.
+            </p>
+            <Button type="button" variant="primary" onClick={() => heckle.reset()}>
+              Try again
+            </Button>
+          </div>
+        </Frame>
       ) : !done ? (
         <Frame ticks={false}>
           <div className="pub__live" data-testid="heckle-live" data-phase={PHASES[phase]}>
             <CallLoader number={toE164(phone) ?? phone} label={PHASES[phase]} size={160} />
+            {status.isError ? <Notice code="network_error">Couldn&apos;t check on your heckle. Retrying…</Notice> : null}
             <ol className="pub__steps" aria-label="Progress">
               {PHASES.map((p, i) => (
                 <li key={p} aria-current={i === phase ? "step" : undefined}>
@@ -180,27 +186,42 @@ export function GetHeckledFlow({ initialNumber = "", phaseMs = 2500 }: Props) {
           </div>
         </Frame>
       ) : (
-        <section className="pub__form" data-testid="heckle-teaser" aria-label="Your heckle">
-          <h2 className="pub__h">Your heckler has hung up.</h2>
-          <p className="pub__lede">Here is what a receipt looks like. The findings from your call are in the full report.</p>
-          <Receipt
-            animate
-            eyebrow="Receipt · example"
-            outcome="contradicted"
-            claim="You're booked for Tuesday at 3 PM."
-            speaker="Agent"
-            time="01:42"
-            reason="The caller changed the time to 4 PM at 01:36. The agent confirmed the old time."
-          />
-          <p className="pub__sample">Example receipt, not from your call.</p>
-          <div className="pub__cta">
-            <p>Sign up to see the full report.</p>
-            <Button as={Link} href="/sign-up" variant="primary" arrow>
-              Sign up to see the full report
-            </Button>
-          </div>
-        </section>
+        <Teaser teaser={status.data?.teaser ?? null} signupToken={status.data?.signup_token ?? null} />
       )}
     </main>
+  );
+}
+
+function Teaser({ teaser, signupToken }: { teaser: Schemas["Receipt"] | null; signupToken: string | null }) {
+  const moment = teaser?.evidence[teaser.evidence.length - 1];
+  const href = signupToken ? `/sign-up?claim=${encodeURIComponent(signupToken)}` : "/sign-up";
+  return (
+    <section className="pub__form" data-testid="heckle-teaser" aria-label="Your heckle">
+      <h2 className="pub__h">Your heckler has hung up.</h2>
+      {teaser && moment ? (
+        <>
+          <p className="pub__lede">Here is a receipt from your call. The rest of the findings are in the full report.</p>
+          <Receipt
+            animate
+            eyebrow="Receipt · your call"
+            index={teaser.number != null ? String(teaser.number).padStart(3, "0") : undefined}
+            outcome="contradicted"
+            claim={moment.quote}
+            speaker={speakerLabel(moment.speaker)}
+            time={clock(moment.offset_ms)}
+            reason="The transcript contradicts this claim."
+            evidence={teaser.evidence.map((e) => ({ time: clock(e.offset_ms), who: speakerLabel(e.speaker), text: e.quote }))}
+          />
+        </>
+      ) : (
+        <p className="pub__lede">Your call finished without a contradicted claim. The full report has every claim we checked.</p>
+      )}
+      <div className="pub__cta">
+        <p>Sign up to see the full report.</p>
+        <Button as={Link} href={href} variant="primary" arrow>
+          Sign up to see the full report
+        </Button>
+      </div>
+    </section>
   );
 }

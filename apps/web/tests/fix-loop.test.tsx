@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import { FindingsList } from "@/components/calls/findings-list";
 import { LockedList } from "@/components/calls/locked-list";
 import { delta } from "@/components/locked/version-compare";
 import { VersionCompare } from "@/components/locked/version-compare";
@@ -31,6 +32,17 @@ async function startVerify(version: RegExp) {
   fireEvent.change(select, { target: { value: within(select).getByRole("option", { name: version }).getAttribute("value") } });
   fireEvent.click(screen.getByRole("button", { name: "Verify" }));
 }
+
+describe("locked findings", () => {
+  it("filters locked findings and links to the locked test", async () => {
+    await lockFixture();
+    wrap(<FindingsList />);
+    fireEvent.click(await screen.findByRole("tab", { name: /Locked/ }));
+    const link = await screen.findByRole("link", { name: "View locked test" });
+    expect(link).toHaveAttribute("href", `/locked#test-${fx.LOCK_ID}`);
+    expect(screen.getAllByText("Locked").length).toBeGreaterThan(1);
+  });
+});
 
 describe("locked tests and verification", () => {
   it("lists the locked test with its claim, failed-on version and no verdict yet", async () => {
@@ -154,6 +166,15 @@ describe("public report card", () => {
     expect(screen.getByRole("link", { name: /Heckle your own agent/ })).toHaveAttribute("href", "/get-heckled");
   });
 
+  it("shows the gauntlet name, the hecklers used and who spoke", async () => {
+    wrap(<PublicReport token={fx.SHARE_TOKEN} />);
+    expect(await screen.findByText("Gauntlet: Booking basics")).toBeInTheDocument();
+    expect(screen.getByTestId("hecklers-used")).toHaveTextContent("The Mind-Changer, The Straight Shooter");
+    const receipt = screen.getByTestId("public-receipt");
+    expect(within(receipt).getAllByText("Caller").length).toBeGreaterThan(0);
+    expect(within(receipt).queryByText("Call")).toBeNull();
+  });
+
   it("gives an unknown token the friendly not-found state", async () => {
     wrap(<PublicReport token="nope" />);
     expect(await screen.findByTestId("report-not-found")).toBeInTheDocument();
@@ -179,11 +200,23 @@ describe("get heckled", () => {
   });
 
   it("walks through Dialling, Heckling and Judging to the teaser", async () => {
-    wrap(<GetHeckledFlow phaseMs={20} />);
+    wrap(<GetHeckledFlow pollMs={20} />);
     fill("+1 415 555 0142");
-    expect(await screen.findByTestId("heckle-live")).toBeInTheDocument();
+    const live = await screen.findByTestId("heckle-live");
+    expect(live).toBeInTheDocument();
     expect(await screen.findByTestId("heckle-teaser")).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Sign up to see the full report" }).length).toBeGreaterThan(0);
+    const links = screen.getAllByRole("link", { name: "Sign up to see the full report" });
+    expect(links[0]).toHaveAttribute("href", `/sign-up?claim=${fx.SIGNUP_TOKEN}`);
+    // The real teaser receipt from the API, with speaker labels.
+    expect(screen.getAllByText(/Caller|Agent/).length).toBeGreaterThan(0);
+  });
+
+  it("shows a friendly not-connected state when the heckle fails", async () => {
+    wrap(<GetHeckledFlow pollMs={20} />);
+    fill("+1 415 555 0199");
+    const state = await screen.findByTestId("heckle-unreachable");
+    expect(within(state).getByText(/couldn't reach that number/)).toBeInTheDocument();
+    expect(within(state).queryByText(/fail/i)).toBeNull();
   });
 
   it("shows the retry-after when rate limited", async () => {
