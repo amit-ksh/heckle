@@ -1,0 +1,9 @@
+name: Interrupter
+voice: Friendly but in a hurry.
+identity:
+  name: Sam Patel
+  day: Tuesday
+  time: "15:00"
+  service: cleaning
+changed_time: "16:00"
+interrupt_after_words: 9
