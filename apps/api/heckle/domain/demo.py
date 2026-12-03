@@ -1,0 +1,184 @@
+"""Load the synthetic design canvas into an explicitly selected workspace."""
+
+from datetime import timedelta
+from decimal import Decimal
+from hashlib import sha256
+from secrets import token_urlsafe
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from heckle.api import fixtures as demo
+from heckle.domain import models as m
+from heckle.domain.repo import WorkspaceScopedRepository
+from heckle.domain.seed import seed_starter_hecklers
+
+
+async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
+    workspace = await session.get(m.Workspace, workspace_id, with_for_update=True)
+    if workspace is None or workspace_id == m.LIBRARY_WORKSPACE_ID:
+        raise ValueError("Select an existing, non-library workspace")
+
+    def key(id: str) -> str:
+        prefix, _, _ = id.partition("_")
+        return f"{prefix}_{sha256(f'{workspace_id}:{id}'.encode()).hexdigest()[:26].upper()}"
+
+    await seed_starter_hecklers(session)
+    agent = demo.AGENT
+    agents = WorkspaceScopedRepository(session, workspace_id, m.Agent)
+    if await agents.get(key(agent.id)) is not None:
+        return
+    project = await WorkspaceScopedRepository(session, workspace_id, m.Project).add(
+        name="Demo clinic"
+    )
+    await agents.add(
+        id=key(agent.id),
+        project_id=project.id,
+        name=agent.name,
+        phone_number=agent.phone_number,
+        description=agent.description,
+        language=agent.language,
+        prompt=agent.prompt,
+        created_at=agent.created_at,
+        updated_at=agent.updated_at,
+    )
+    versions = WorkspaceScopedRepository(session, workspace_id, m.AgentVersion)
+    before_version = await versions.add(
+        agent_id=key(agent.id),
+        label="v2",
+        description=agent.description,
+        created_at=demo.STAMP - timedelta(days=1),
+    )
+    await versions.add(
+        **(demo.VERSION.model_dump() | {"id": key(demo.VERSION.id), "agent_id": key(agent.id)})
+    )
+    await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).add(
+        **(
+            demo.GAUNTLET.model_dump(exclude={"scenarios", "generation_status"})
+            | {"id": key(demo.GAUNTLET.id), "agent_id": key(agent.id)}
+        )
+    )
+    for scenario in demo.GAUNTLET.scenarios:
+        await WorkspaceScopedRepository(session, workspace_id, m.Scenario).add(
+            id=key(scenario.id),
+            gauntlet_id=key(demo.GAUNTLET.id),
+            heckler_id=scenario.heckler_id,
+            heckler_workspace_id=m.LIBRARY_WORKSPACE_ID,
+            severity=scenario.severity,
+            max_length_seconds=scenario.max_call_duration_ms // 1000,
+            details=scenario.model_dump(mode="json"),
+        )
+    run = demo.RUN
+    runs = WorkspaceScopedRepository(session, workspace_id, m.Run)
+    shared_run_fields = dict(
+        budget=Decimal(run.budget_cents) / 100,
+        estimated_cost=Decimal(run.estimated_cost_cents) / 100,
+        actual_cost=Decimal(run.actual_cost_cents) / 100,
+        judge_version=run.judge_version,
+        max_call_seconds=run.max_call_duration_ms // 1000,
+        created_at=demo.STAMP,
+    )
+    await runs.add(
+        id=key(run.id),
+        agent_version_id=key(run.agent_version_id),
+        gauntlet_id=key(demo.GAUNTLET.id),
+        status="done",
+        **shared_run_fields,
+    )
+    await runs.add(
+        id=key(demo.VERIFICATION.before.run_id),
+        agent_version_id=before_version.id,
+        scenario_id=key(demo.SCENARIOS[0].id),
+        status="done",
+        **shared_run_fields,
+    )
+    assert demo.VERIFICATION.after is not None
+    after_call = demo.VERIFICATION.after.call_id
+    after_run = after_call.replace("call_", "run_", 1)
+    await runs.add(
+        id=key(after_run),
+        agent_version_id=key(run.agent_version_id),
+        scenario_id=key(demo.SCENARIOS[0].id),
+        status="done",
+        **shared_run_fields,
+    )
+    scenarios = {row.id: row for row in demo.GAUNTLET.scenarios}
+    for call in demo.CALLS.values():
+        scenario = scenarios[call.scenario_id]
+        snapshot = scenario.model_dump(mode="json") | {
+            "id": key(scenario.id),
+            "gauntlet_id": key(demo.GAUNTLET.id),
+            "heckler_name": call.heckler_name,
+        }
+        await WorkspaceScopedRepository(session, workspace_id, m.Call).add(
+            id=key(call.id),
+            run_id=key(after_run if call.id == after_call else call.run_id),
+            scenario_id=key(call.scenario_id),
+            scenario_snapshot=snapshot,
+            status=m.CallStatus.DONE if call.status == m.CallStatus.JUDGING else call.status,
+            started_at=call.started_at,
+            ended_at=call.ended_at,
+            created_at=demo.STAMP,
+        )
+        await WorkspaceScopedRepository(session, workspace_id, m.Timeline).add(
+            call_id=key(call.id),
+            turns=[turn.model_dump(mode="json") for turn in call.turns],
+            metrics=call.metrics.model_dump(mode="json") | {"summary": call.summary},
+            truth_ledger=[item.model_dump(mode="json") for item in call.truth_ledger],
+        )
+        for claim in call.claims:
+            fields = claim.model_dump(exclude={"severity", "offset_ms"})
+            fields["id"] = key(f"{fields['id']}:{call.id}")
+            await WorkspaceScopedRepository(session, workspace_id, m.Claim).add(
+                call_id=key(call.id),
+                **fields,
+            )
+        for verdict in call.verdicts:
+            fields = verdict.model_dump()
+            fields["id"] = key(f"{fields['id']}:{call.id}")
+            await WorkspaceScopedRepository(session, workspace_id, m.Verdict).add(
+                call_id=key(call.id),
+                validated=bool(verdict.receipt and verdict.receipt.validated),
+                **fields,
+            )
+    finding = demo.FINDING
+    await WorkspaceScopedRepository(session, workspace_id, m.Finding).add(
+        id=key(finding.id),
+        call_id=key(finding.call_id),
+        claim_id=key(f"{demo.CLAIMS[0].id}:{finding.call_id}"),
+        category=finding.category,
+        severity=finding.severity,
+        status=finding.status,
+        likely_cause=finding.likely_cause,
+        created_at=finding.created_at,
+    )
+    locked = demo.LOCKED_TEST
+    await WorkspaceScopedRepository(session, workspace_id, m.LockedTest).add(
+        id=key(locked.id),
+        source_finding_id=key(locked.source_finding_id),
+        frozen_scenario=locked.scenario.model_dump(mode="json")
+        | {
+            "id": key(locked.scenario.id),
+            "gauntlet_id": key(demo.GAUNTLET.id),
+        },
+        frozen_heckler={"name": locked.heckler_name},
+        frozen_identity=locked.identity.model_dump(mode="json"),
+        failing_moment=locked.failing_moment.model_dump(mode="json"),
+        created_at=locked.created_at,
+    )
+    verification = demo.VERIFICATION
+    assert verification.after is not None
+    await WorkspaceScopedRepository(session, workspace_id, m.Verification).add(
+        id=key(verification.id),
+        locked_test_id=key(locked.id),
+        before_call_id=key(verification.before.call_id),
+        after_call_id=key(verification.after.call_id),
+        outcome=verification.outcome,
+        created_at=verification.created_at,
+    )
+    await WorkspaceScopedRepository(session, workspace_id, m.ReportCard).add(
+        id=key(demo.REPORT.id),
+        run_id=key(run.id),
+        visibility="public",
+        share_token=f"{workspace_id}.{token_urlsafe(32)}",
+        created_at=demo.STAMP,
+    )

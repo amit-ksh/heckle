@@ -1,5 +1,6 @@
 """Seed shared library hecklers in the reserved system workspace."""
 
+import argparse
 import asyncio
 
 from sqlalchemy.dialects.postgresql import insert
@@ -80,6 +81,9 @@ _STARTERS = (
 )
 
 
+STARTER_HECKLER_IDS = frozenset(f"hkl_{starter[0]:026d}" for starter in _STARTERS)
+
+
 async def seed_starter_hecklers(session: AsyncSession) -> None:
     await session.execute(
         insert(Workspace)
@@ -107,10 +111,21 @@ async def seed_starter_hecklers(session: AsyncSession) -> None:
 
 
 async def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", action="store_true", help="Load the synthetic design canvas")
+    parser.add_argument("--workspace-id", help="Existing workspace for the demo")
+    args = parser.parse_args()
+    if args.demo != bool(args.workspace_id):
+        parser.error("--demo and --workspace-id must be supplied together")
     engine = create_async_engine(Settings().database_url)
     try:
         async with async_sessionmaker(engine).begin() as session:
-            await seed_starter_hecklers(session)
+            if args.demo:
+                from heckle.domain.demo import seed_demo
+
+                await seed_demo(session, args.workspace_id)
+            else:
+                await seed_starter_hecklers(session)
     finally:
         await engine.dispose()
 

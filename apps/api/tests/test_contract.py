@@ -8,6 +8,7 @@ OPERATIONS = {
     "/agents/{id}": {"get": "getAgent", "patch": "updateAgent"},
     "/agents/{id}/authorise": {"post": "authoriseAgent"},
     "/agents/{id}/test-call": {"post": "testAgentCall"},
+    "/agents/{id}/test-call/{call_id}": {"get": "getAgentTestCall"},
     "/agents/{id}/versions": {"post": "createAgentVersion"},
     "/hecklers": {"get": "listHecklers", "post": "createHeckler"},
     "/agents/{id}/gauntlets:generate": {"post": "generateGauntlet"},

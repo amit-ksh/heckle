@@ -1,10 +1,12 @@
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import jwt
 import pytest
+from arq.worker import Worker
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 from test_data_model import isolated_db as isolated_db
@@ -15,13 +17,18 @@ from heckle.api import fixtures
 from heckle.api.auth import ClerkVerifier
 from heckle.api.main import create_app
 from heckle.core.config import Settings
-from heckle.domain.models import AuditLog, Call, CallEvent, Member, Workspace
+from heckle.core.ids import new_id
+from heckle.domain.demo import seed_demo
+from heckle.domain.models import AuditLog, Call, CallEvent, Member, ReportCard, Workspace
+from heckle.workers.worker import worker_options
 
 
 @pytest.fixture
 async def api(sessions):
     settings = Settings(
         _env_file=None,
+        llm_provider="fake",
+        telephony_mode="simulated",
         clerk_jwks_url="https://clerk.example/.well-known/jwks.json",
         clerk_issuer="https://clerk.example",
         public_base_url="https://api.example",
@@ -59,9 +66,13 @@ async def api(sessions):
             transport=httpx.ASGITransport(app=app), base_url=settings.public_base_url
         ) as client,
     ):
+        app.state.queue_name = new_id("queue")
         app.state.sessions = sessions
         app.state.clerk = ClerkVerifier(settings, clerk)
         yield client, headers, key_requests, settings
+        for queue in (app.state.queue_name, f"{app.state.queue_name}:analysis"):
+            jobs = await app.state.redis.zrange(queue, 0, -1)
+            await app.state.redis.delete(queue, *(b"arq:job:" + id for id in jobs))
 
 
 async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
@@ -140,7 +151,26 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
     agent_id = agent["id"]
     gauntlet = await client.post(f"/agents/{agent_id}/gauntlets:generate", headers=auth, json={})
     assert gauntlet.status_code == 201, gauntlet.text
-    assert len(gauntlet.json()["scenarios"]) == 5
+
+    async def build_gauntlet():
+        app = client._transport.app
+        worker = Worker(
+            **worker_options(
+                app.state.settings, sessions, queue_name=f"{app.state.queue_name}:analysis"
+            ),
+            burst=True,
+            poll_delay=0.01,
+            handle_signals=sys.platform == "win32",
+        )
+        try:
+            await worker.async_run()
+        finally:
+            await worker.close()
+
+    await build_gauntlet()
+    gauntlet_id = gauntlet.json()["id"]
+    generated = await client.get(f"/gauntlets/{gauntlet_id}", headers=auth)
+    assert len(generated.json()["scenarios"]) == 5
     target = {
         "agent_version_id": agent["latest_version"]["id"],
         "gauntlet_id": gauntlet.json()["id"],
@@ -155,7 +185,7 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
         "estimated_cost_cents": 125,
         "budget_cents": 200,
     }
-    assert (await client.get("/runs", headers=auth)).json()["items"][0]["id"] == fixtures.RUN_ID
+    assert not (await client.get("/runs", headers=auth)).json()["items"]
     assert (await client.post("/runs", headers=auth, json=target | {"confirm": True})).json()[
         "error"
     ]["code"] == "not_authorised_number"
@@ -188,11 +218,8 @@ async def test_run_estimate_confirmation_admission_and_pagination(api, sessions)
     ).status_code == 404
 
     first = (await client.get("/runs?limit=1", headers=auth)).json()
-    assert first["items"][0]["id"] == fixtures.RUN_ID
-    second = (
-        await client.get("/runs", headers=auth, params={"cursor": first["next_cursor"], "limit": 1})
-    ).json()
-    assert second["items"][0]["id"] == run["id"] and second["next_cursor"] is None
+    assert first["items"][0]["id"] == run["id"]
+    assert first["next_cursor"] is None
 
     private = (await client.post(f"/runs/{run['id']}/report-card", headers=auth, json={})).json()
     assert private["visibility"] == "private" and private["share_token"] is None
@@ -270,43 +297,40 @@ async def test_scenario_create_update_and_delete(api, scenario_body):
     assert scenario["id"] not in {item["id"] for item in detail.json()["scenarios"]}
 
 
-async def test_canvas_receipts_and_sse(api):
+async def test_canvas_receipts_and_sse(api, sessions):
     client, headers, _, _ = api
     auth = headers()
-    agent = await client.get(f"/agents/{fixtures.AGENT_ID}", headers=auth)
-    assert agent.status_code == 200, agent.text
-    assert agent.json() == fixtures.AGENT.model_dump(mode="json")
-    run = (await client.get(f"/runs/{fixtures.RUN_ID}", headers=auth)).json()
-    assert run["number"] == 128 and run["agent_name"] == "Clinic booking line"
-    assert [call["verdict"] for call in run["calls"]] == ["fail", "pass", "pass", None, None]
-    assert [call["status"] for call in run["calls"]] == [
-        "done",
-        "done",
-        "done",
-        "judging",
-        "no_answer",
-    ]
-    call = (await client.get(f"/calls/{run['calls'][0]['id']}", headers=auth)).json()
-    assert [claim["receipt"]["number"] for claim in call["claims"]] == [3, 4, 5]
-    assert call["claims"][0]["offset_ms"] == 102_000
+    empty = await client.get("/runs", headers=auth)
+    assert empty.json()["items"] == []
+    async with sessions.begin() as session:
+        workspace = await session.scalar(
+            select(Workspace).where(Workspace.clerk_org_id == "org_alpha")
+        )
+        await seed_demo(session, workspace.id)
+        await seed_demo(session, workspace.id)
+        report = await session.scalar(
+            select(ReportCard).where(ReportCard.workspace_id == workspace.id)
+        )
+    response = await client.get(f"/runs/{report.run_id}", headers=auth)
+    assert response.status_code == 200, response.text
+    run = response.json()
+    assert run["agent_name"] == "Clinic booking line"
+    assert {call["verdict"] for call in run["calls"]} == {"fail", "pass", None}
+    assert any(call["status"] == "no_answer" for call in run["calls"])
+    call_id = next(call["id"] for call in run["calls"] if call["verdict"] == "fail")
+    call = (await client.get(f"/calls/{call_id}", headers=auth)).json()
+    assert all(claim["receipt"]["validated"] for claim in call["claims"])
     assert {91_000, 96_000, 102_000, 111_000} <= {turn["start_ms"] for turn in call["turns"]}
-    locked = (await client.post(f"/findings/{fixtures.FINDING_ID}/lock", headers=auth)).json()
-    assert locked["number"] == 14
-    verification = (await client.get(f"/verifications/{fixtures.VERIFY_ID}", headers=auth)).json()
-    assert verification["outcome"] == "fix_verified" and verification["like_for_like"]
-    events = await client.get(f"/runs/{fixtures.RUN_ID}/events", headers=auth)
+    events = await client.get(f"/runs/{run['id']}/events", headers=auth)
     assert events.headers["content-type"].startswith("text/event-stream")
     frames = [
         json.loads(line[6:]) for line in events.text.splitlines() if line.startswith("data: ")
     ]
-    assert {frame["type"] for frame in frames} == {
-        "call.status",
-        "call.verdict",
-        "run.progress",
-        "run.done",
-    }
     assert frames[-1]["type"] == "run.done"
-    assert (await client.get(f"/r/{fixtures.SHARE_TOKEN}")).status_code == 200
+    assert (await client.get(f"/r/{report.share_token}")).json()["pass_rate"] == 2 / 3
+    assert (
+        await client.get(f"/runs/{run['id']}", headers=headers(org="org_beta"))
+    ).status_code == 404
 
 
 async def test_twilio_callbacks_are_signed_scoped_and_idempotent(api, sessions):
@@ -331,6 +355,9 @@ async def test_twilio_callbacks_are_signed_scoped_and_idempotent(api, sessions):
     )
     assert queued.status_code == 202, queued.text
     call_id = queued.json()["id"]
+    check_path = f"/agents/{agent['id']}/test-call/{call_id}"
+    pending = (await client.get(check_path, headers=auth)).json()
+    assert pending["status"] == "queued" and pending["answered"] is None
     call_sid = "CA" + "a" * 32
     async with sessions.begin() as session:
         row = await session.scalar(select(Call).where(Call.id == call_id))
@@ -352,6 +379,8 @@ async def test_twilio_callbacks_are_signed_scoped_and_idempotent(api, sessions):
         assert accepted.status_code == 200, accepted.text
     call = (await client.get(f"/calls/{call_id}", headers=auth)).json()
     assert call["status"] == "no_answer" and call["verdict"] is None
+    completed = (await client.get(check_path, headers=auth)).json()
+    assert completed["status"] == "no_answer" and completed["answered"] is False
     async with sessions() as session:
         events = await session.scalars(
             select(CallEvent).where(

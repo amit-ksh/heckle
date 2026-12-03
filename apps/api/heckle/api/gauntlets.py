@@ -1,10 +1,11 @@
 """Heckler library and editable gauntlets."""
 
-from fastapi import APIRouter, Response
+from typing import cast
+
+from fastapi import APIRouter, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from heckle.api import fixtures
 from heckle.api import schemas as s
 from heckle.api.auth import Context
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
@@ -12,7 +13,8 @@ from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
-from heckle.domain.seed import seed_starter_hecklers
+from heckle.domain.seed import STARTER_HECKLER_IDS, seed_starter_hecklers
+from heckle.workers.queue import enqueue
 
 hecklers = APIRouter(tags=["hecklers"], responses=errors(401, 404, 422, 503))
 gauntlets = APIRouter(tags=["gauntlets"], responses=errors(401, 404, 409, 422, 503))
@@ -24,7 +26,7 @@ async def get_heckler(session: AsyncSession, workspace_id: str, id: str) -> m.He
         return custom
     library = WorkspaceScopedRepository(session, m.LIBRARY_WORKSPACE_ID, m.Heckler)
     row = await library.get(id)
-    if row is None and id in {fixtures.fixture_id("hkl", index) for index in range(1, 8)}:
+    if row is None and id in STARTER_HECKLER_IDS:
         await seed_starter_hecklers(session)
         row = await library.get(id)
     if row is None:
@@ -40,7 +42,7 @@ async def list_hecklers(
     limit: Limit = 20,
 ) -> s.Page[s.Heckler]:
     library = WorkspaceScopedRepository(session, m.LIBRARY_WORKSPACE_ID, m.Heckler)
-    if await library.get(fixtures.fixture_id("hkl", 1)) is None:
+    if await library.get(f"hkl_{1:026d}") is None:
         await seed_starter_hecklers(session)
     rows, next_cursor = paginate(
         await library.page(cursor, limit + 1)
@@ -95,6 +97,7 @@ async def gauntlet_view(session: AsyncSession, gauntlet: m.Gauntlet) -> s.Gauntl
         agent_id=gauntlet.agent_id,
         created_at=gauntlet.created_at,
         scenarios=[scenario_view(scenario) for scenario in scenarios],
+        generation_status=cast(s.GenerationStatus, gauntlet.generation_status),
     )
 
 
@@ -129,6 +132,7 @@ async def save_scenario(
 async def generate_gauntlet(
     id: s.Id,
     body: s.GauntletGenerate,
+    request: Request,
     session: Session,
     ctx: Context,
 ) -> s.Gauntlet:
@@ -137,21 +141,21 @@ async def generate_gauntlet(
     gauntlet = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet).add(
         agent_id=id,
         name=body.name,
+        generation_status="queued",
     )
-    for template in fixtures.SCENARIOS[: body.scenario_count]:
-        await save_scenario(
-            session,
-            ctx.workspace_id,
-            s.ScenarioCreate.model_validate(template.model_dump(exclude={"id", "gauntlet_id"})),
-            gauntlet_id=gauntlet.id,
-        )
+    await enqueue(
+        request.app.state.redis,
+        "generate",
+        ctx.workspace_id,
+        gauntlet.id,
+        body.scenario_count,
+        queue=request.app.state.queue_name,
+    )
     return await gauntlet_view(session, gauntlet)
 
 
 @gauntlets.get("/gauntlets/{id}", operation_id="getGauntlet")
 async def get_gauntlet(id: s.Id, session: Session, ctx: Context) -> s.Gauntlet:
-    if id == fixtures.GAUNTLET_ID:
-        return fixtures.GAUNTLET
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet)
     return await gauntlet_view(session, await require(repo, id))
 
