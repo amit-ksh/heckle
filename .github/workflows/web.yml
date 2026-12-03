@@ -3,13 +3,17 @@ name: web
 on:
   push:
     branches: [main]
-    paths: ["apps/web/**", "packages/ui/**", "pnpm-lock.yaml", ".github/workflows/web.yml"]
+    paths: ["apps/web/**", "packages/ui/**", "pnpm-lock.yaml", "contracts/openapi.json", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["apps/web/**", "packages/ui/**", "pnpm-lock.yaml", ".github/workflows/web.yml"]
+    paths: ["apps/web/**", "packages/ui/**", "pnpm-lock.yaml", "contracts/openapi.json", ".github/workflows/web.yml"]
 
 jobs:
   web:
     runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_USE_MOCKS: "true"
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ""
+      CLERK_SECRET_KEY: ""
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
