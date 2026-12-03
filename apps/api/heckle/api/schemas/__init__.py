@@ -23,6 +23,8 @@ NumberRegion = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
 RunStatus = Literal["queued", "running", "judging", "done", "cancelled"]
 Visibility = Literal["private", "public"]
 GenerationStatus = Literal["queued", "ready", "failed"]
+PublicHecklePhase = Literal["queued", "dialling", "heckling", "judging", "done", "failed"]
+Speaker = Literal["agent", "heckler"]
 
 
 class Output(BaseModel):
@@ -293,7 +295,7 @@ RunSubmission = Annotated[RunEstimate | Run, Field(discriminator="kind")]
 
 class TranscriptTurn(Output):
     id: Id
-    speaker: Literal["agent", "heckler"]
+    speaker: Speaker
     text: str
     start_ms: int = Field(ge=0)
     end_ms: int = Field(ge=0)
@@ -336,6 +338,7 @@ class EvidenceQuote(Output):
     turn_id: Id
     quote: str
     offset_ms: int
+    speaker: Speaker | None = None
 
 
 class Receipt(Output):
@@ -396,6 +399,7 @@ class Finding(Output):
     category: str
     severity: Severity
     status: FindingStatus
+    locked_test_id: Id | None = None
     resolution_reason: str | None = None
     likely_cause: str
     expected: str
@@ -450,6 +454,11 @@ class ReportCardCreate(Input):
     visibility: Visibility = "private"
 
 
+class ReportHeckler(Output):
+    id: Id
+    name: str
+
+
 class ReportCard(Output):
     id: Id
     run_id: Id
@@ -458,6 +467,8 @@ class ReportCard(Output):
     share_url: str | None
     agent_name: str
     agent_version_label: str
+    gauntlet_name: str | None = None
+    hecklers_used: list[ReportHeckler] = Field(default_factory=list)
     pass_rate: float | None
     findings_by_severity: dict[Severity, int]
     claims: ClaimCounts
@@ -469,13 +480,32 @@ class ReportCard(Output):
 class PublicHeckleRequest(Input):
     phone_number: Text
     phone_region: NumberRegion = "US"
-    heckler_id: Id
-    verification_token: Text
+    heckler_id: Id | None = Field(default=None, description="Defaults to The Mind-Changer.")
+    verification_token: Text | None = Field(
+        default=None,
+        description=(
+            "A future number-verification flow will issue a short-lived token after the visitor "
+            "proves control of the number. The token is bound to that number and single-use. "
+            "Simulated calls can omit it."
+        ),
+    )
+    agent_description: Annotated[Text, Field(max_length=200)] | None = None
 
 
 class PublicHeckle(Output):
     id: Id
     status: Literal["queued"] = "queued"
+
+
+class PublicHeckleStatus(Output):
+    id: Id
+    status: PublicHecklePhase
+    teaser: Receipt | None = None
+    signup_token: str | None = None
+
+
+class PublicHeckleClaim(Input):
+    signup_token: Text
 
 
 class TwilioStatus(BaseModel):

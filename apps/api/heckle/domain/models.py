@@ -26,6 +26,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from heckle.core.ids import new_id
 
 LIBRARY_WORKSPACE_ID = "wsp_00000000000000000000000000"
+PUBLIC_WORKSPACE_ID = "wsp_00000000000000000000000001"
 
 
 class CallStatus(StrEnum):
@@ -64,12 +65,14 @@ class FindingStatus(StrEnum):
     OPEN = "open"
     CONFIRMED = "confirmed"
     NOT_A_BUG = "not_a_bug"
+    LOCKED = "locked"
 
 
 class VerificationResult(StrEnum):
     FIX_VERIFIED = "fix_verified"
     STILL_FAILING = "still_failing"
     NEW_FAILURE = "new_failure"
+    CONNECTION_FAILED = "connection_failed"
 
 
 class AuthorisationKind(StrEnum):
@@ -421,6 +424,9 @@ class ReportCard(WorkspaceRecord, UpdatedRecord):
     share_token: Mapped[str] = mapped_column(unique=True)
     visibility: Mapped[str] = mapped_column(server_default="private")
     branding: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    claimed_workspace_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
 
 
 class CostLedger(WorkspaceRecord):

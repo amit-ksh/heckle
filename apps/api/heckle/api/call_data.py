@@ -66,7 +66,10 @@ def receipt_view(
     items = raw.get("evidence")
     for item in items if isinstance(items, list) else []:
         try:
-            evidence.append(s.EvidenceQuote.model_validate(item))
+            quote = s.EvidenceQuote.model_validate(item)
+            turn = turns.get(quote.turn_id)
+            quote.speaker = turn.speaker if turn else None
+            evidence.append(quote)
         except ValidationError:
             validated = False
     valid = (

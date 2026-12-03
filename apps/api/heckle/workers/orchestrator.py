@@ -109,11 +109,16 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     phone = normalise_number(agent.phone_number)
                 except NumberError:
                     phone = ""
+                authorised = agent.authorisation_attested_by and agent.authorisation_kind in (
+                    m.AuthorisationKind.OWNED,
+                    m.AuthorisationKind.PERMISSION,
+                )
+                public_simulation = (
+                    workspace_id == m.PUBLIC_WORKSPACE_ID and settings.telephony_mode == "simulated"
+                )
                 if (
                     not phone
-                    or not agent.authorisation_attested_by
-                    or agent.authorisation_kind
-                    not in (m.AuthorisationKind.OWNED, m.AuthorisationKind.PERMISSION)
+                    or not (authorised or public_simulation)
                     or call.scenario_snapshot.get("target_number", phone) != phone
                 ):
                     await set_status(session, redis, call, m.CallStatus.COULDNT_CONNECT)

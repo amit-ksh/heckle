@@ -143,7 +143,9 @@ def receipt(number: int, *turns: s.TranscriptTurn) -> s.Receipt:
         number=number,
         validated=True,
         evidence=[
-            s.EvidenceQuote(turn_id=turn.id, quote=turn.text, offset_ms=turn.start_ms)
+            s.EvidenceQuote(
+                turn_id=turn.id, quote=turn.text, offset_ms=turn.start_ms, speaker=turn.speaker
+            )
             for turn in turns
         ],
     )
@@ -382,7 +384,8 @@ FINDING = s.Finding(
     title="Confirmed the old time",
     category="false_confirmation",
     severity=Severity.HIGH,
-    status=FindingStatus.OPEN,
+    status=FindingStatus.LOCKED,
+    locked_test_id=LOCK_ID,
     likely_cause="The booking confirmation used the original time after the correction.",
     expected="Confirm Tuesday at 4 PM.",
     actual="Confirmed Tuesday at 3 PM.",
@@ -480,6 +483,11 @@ REPORT = s.ReportCard(
     share_url=f"/r/{SHARE_TOKEN}",
     agent_name=AGENT.name,
     agent_version_label="v3",
+    gauntlet_name=GAUNTLET.name,
+    hecklers_used=[
+        s.ReportHeckler(id=scenario.heckler_id, name=call.heckler_name)
+        for scenario, call in zip(GAUNTLET.scenarios, CALL_SUMMARIES, strict=True)
+    ],
     pass_rate=2 / 3,
     findings_by_severity={Severity.HIGH: 1},
     claims=s.ClaimCounts(consistent=8, contradicted=1, unverified=1),
