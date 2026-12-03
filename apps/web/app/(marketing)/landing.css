@@ -1,13 +1,11 @@
 /* Landing page layout. Values come from tokens.css. */
 .lp { background: var(--paper); color: var(--ink); overflow-x: clip; }
 .lp-wrap { max-width: 1232px; margin: 0 auto; padding: 0 var(--space-5); }
-.lp-nav { position: relative; }
-.lp-nav__menu { display: none; }
-.lp-menu { position: absolute; z-index: 20; top: 64px; left: 0; right: 0; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-5); background: var(--paper); border-bottom: 1px solid var(--line); }
-.lp-menu .hk-link { font-size: 18px; line-height: 28px; }
-
 .lp-hero { padding-top: var(--space-5); padding-bottom: var(--space-8); }
 .lp-hero .hk-frame { min-height: 600px; padding: var(--space-7); display: grid; grid-template-columns: 1.3fr .7fr; gap: var(--space-6); align-items: center; overflow: hidden; }
+.lp-hero .hk-stipple--top { --hk-stipple-height: 190px; }
+/* From 768px the orb sits beside the copy, so the dots go back to the right-hand side. */
+@media (min-width: 768px) { .lp-hero .hk-stipple--top { --hk-stipple-mask: var(--hk-stipple-mask-right); inset: 0; height: auto; border-radius: inherit; } }
 .lp-h1 { margin: var(--space-5) 0; font-size: 88px; line-height: .94; font-weight: 500; letter-spacing: -0.045em; text-wrap: balance; }
 .lp-h1 .hk-serif { font-size: 1.04em; letter-spacing: -0.02em; }
 .lp-sub { margin: 0 0 var(--space-6); max-width: 520px; font-size: 18px; line-height: 28px; color: var(--night-ink); opacity: .78; }
@@ -67,8 +65,6 @@
 }
 
 @media (max-width: 767px) {
-  .hk-topnav__links, .hk-topnav__actions { display: none; }
-  .lp-nav__menu { display: inline-flex; position: absolute; top: 16px; right: var(--space-5); }
   .lp-wrap { padding: 0 var(--space-4); }
   .lp-h1 { font-size: 40px; }
   .lp-h2, .lp-h2--m { font-size: 36px; }

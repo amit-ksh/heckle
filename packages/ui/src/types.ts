@@ -10,23 +10,32 @@ export interface LogoProps { size?: number; tone?: 'paper' | 'night'; animate?: 
 export interface LogoMarkProps { size?: number; tone?: 'paper' | 'night'; animate?: 'intro' | 'loop'; fixed?: boolean; label?: string; className?: string }
 export interface IconProps { name: IconName; size?: number; strokeWidth?: number; title?: string; className?: string }
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> { variant?: 'primary' | 'secondary' | 'ghost' | 'inverse' | 'danger'; size?: 's' | 'm' | 'l'; icon?: IconName; iconRight?: IconName; arrow?: boolean; loading?: boolean }
+interface ButtonBase { variant?: 'primary' | 'secondary' | 'ghost' | 'inverse' | 'danger'; size?: 's' | 'm' | 'l'; icon?: IconName; iconRight?: IconName; arrow?: boolean; loading?: boolean }
+/** With `href` the Button renders an anchor with the same classes. Pass `as={Link}` for client-side navigation. */
+export type ButtonProps = ButtonBase &
+  (
+    | ({ href?: undefined; as?: undefined } & React.ButtonHTMLAttributes<HTMLButtonElement>)
+    | ({ href: string; as?: React.ElementType } & Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, 'href'>)
+  );
+/** Component used to render in-app links (e.g. next/link). Defaults to a plain anchor. */
+export type LinkComponent = React.ElementType;
 export interface BadgeProps { tone?: 'neutral' | 'lime' | 'pass' | 'fail' | 'warn'; icon?: IconName; children?: React.ReactNode; className?: string }
 export interface VerdictProps { outcome: Outcome; size?: 'm' | 'l'; animate?: boolean; delay?: number; children?: React.ReactNode; className?: string }
 export interface SeverityProps { level: 'critical' | 'high' | 'medium' | 'low' }
 export interface LiveStatusProps { state: CallState; children?: React.ReactNode }
 
 export interface EyebrowProps { index?: string; children?: React.ReactNode; className?: string }
-export interface FrameProps { tone?: 'paper' | 'night'; stipple?: boolean; ticks?: boolean; bare?: boolean; label?: string; labelIndex?: string; style?: React.CSSProperties; className?: string; children?: React.ReactNode }
+export interface FrameProps { tone?: 'paper' | 'night'; stipple?: boolean; stipplePosition?: 'right' | 'top'; ticks?: boolean; bare?: boolean; label?: string; labelIndex?: string; style?: React.CSSProperties; className?: string; children?: React.ReactNode }
 export interface NumberedCardProps { index?: string; eyebrow?: string; icon?: IconName; title: React.ReactNode; meta?: React.ReactNode; flat?: boolean; className?: string; children?: React.ReactNode }
 export interface StatTileProps { label: string; value: number | string; unit?: string; decimals?: number; delta?: React.ReactNode; deltaTone?: 'pass' | 'fail'; tone?: 'paper' | 'lime'; countUp?: boolean; delay?: number; index?: string; className?: string }
 export interface TabItem { id: string; label: string; icon?: IconName; count?: number }
 export interface TabsProps { items: TabItem[]; value?: string; defaultValue?: string; onChange?: (id: string) => void; label?: string; className?: string }
 export interface FieldProps extends React.InputHTMLAttributes<HTMLInputElement> { label?: string; hint?: string; error?: string; mono?: boolean }
 
-export interface TopNavProps { links?: string[]; cta?: string; animateLogo?: boolean; className?: string }
-export interface NavItem { id: string; label: string; icon: IconName; count?: number }
-export interface SideNavProps { groups?: { label: string; items: NavItem[] }[]; active?: string; workspace?: string; className?: string }
+export interface NavLink { label: string; href: string }
+export interface TopNavProps { links?: (string | NavLink)[]; cta?: string; ctaHref?: string; loginHref?: string; loginLabel?: string; animateLogo?: boolean; linkComponent?: LinkComponent; className?: string }
+export interface NavItem { id: string; label: string; icon: IconName; count?: number; href?: string }
+export interface SideNavProps { groups?: { label: string; items: NavItem[] }[]; active?: string; workspace?: string; settingsHref?: string; linkComponent?: LinkComponent; onNavigate?: (id: string) => void; footer?: React.ReactNode; className?: string }
 
 export interface HighlightProps { tone?: 'fail' | 'lime'; sweep?: boolean; delay?: number; children?: React.ReactNode }
 export interface TranscriptTurnProps { speaker: 'agent' | 'heckler'; name?: string; time: string; flagged?: boolean; note?: string; noteKind?: 'finding' | 'truth'; className?: string; children?: React.ReactNode }
