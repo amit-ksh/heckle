@@ -1,18 +1,22 @@
 """Verify Clerk session tokens and provision workspace membership."""
 
 import asyncio
-from collections.abc import Callable
+import hashlib
+import hmac
+import re
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
-from time import monotonic
+from datetime import UTC, datetime
+from time import monotonic, time
 from typing import Annotated, Any, cast
 
 import httpx
 import jwt
 from fastapi import Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError
@@ -28,9 +32,11 @@ from heckle.api.permissions import (
 )
 from heckle.core.config import Settings
 from heckle.domain.credits import Plan
-from heckle.domain.models import AuditLog, Member, Project, Workspace
+from heckle.domain.models import ApiKey, AuditLog, Member, Project, Workspace
 
 bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
+api_key_bearer = HTTPBearer(auto_error=False, scheme_name="WorkspaceApiKeyBearer")
+API_KEY_PREFIX = "hk_live_"
 
 
 @dataclass(frozen=True)
@@ -214,18 +220,31 @@ async def _membership(session: AsyncSession, claims: dict[str, Any]) -> RequestC
 
 async def get_context(
     request: Request,
-    session: Session,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
 ) -> RequestContext:
     if credentials is None:
+        raise ApiError(401, "unauthenticated", "A Clerk bearer token is required")
+    if credentials.credentials.startswith(API_KEY_PREFIX):
         raise ApiError(401, "unauthenticated", "A Clerk bearer token is required")
     verifier = cast(ClerkVerifier, request.app.state.clerk)
     if not verifier.settings.clerk_jwks_url:
         raise ApiError(503, "service_unavailable", "Clerk authentication is not configured")
     try:
         claims = await verifier.verify(credentials.credentials)
-        ctx = await _membership(session, claims)
-        require_permission(ctx.role, "read")
+        sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
+        # A denied operation can still carry a valid Clerk plan downgrade.
+        async with sessions.begin() as session:
+            ctx = await _membership(session, claims)
+            require_permission(ctx.role, "read")
+            if claims.get("pla") is not None or claims.get("fea") is not None:
+                issued_at = claims.get("iat")
+                await observe_billing(
+                    session,
+                    ctx.workspace_id,
+                    ctx.plan,
+                    ctx.features,
+                    issued_at * 1000 if type(issued_at) is int else int(time() * 1000),
+                )
         return with_default_plan(ctx, claims, verifier.settings)
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         raise ApiError(401, "unauthenticated", "Invalid or expired Clerk token") from exc
@@ -236,6 +255,47 @@ async def get_context(
 PLAN_ORDER: tuple[Plan, ...] = ("free", "pro", "team")
 
 
+def plan_features(plan: Plan) -> frozenset[Feature]:
+    rank = PLAN_ORDER.index(plan)
+    return frozenset(f for f, p in FEATURE_PLANS.items() if PLAN_ORDER.index(p) <= rank)
+
+
+async def observe_billing(
+    session: AsyncSession,
+    workspace_id: str,
+    plan: Plan,
+    features: frozenset[Feature],
+    observed_at: int,
+    expires_at: datetime | None = None,
+) -> None:
+    await session.execute(
+        update(Workspace)
+        .where(
+            Workspace.id == workspace_id,
+            or_(
+                Workspace.billing_observed_at.is_(None), Workspace.billing_observed_at < observed_at
+            ),
+        )
+        .values(
+            plan=plan,
+            billing_features=sorted(features),
+            billing_observed_at=observed_at,
+            billing_expires_at=expires_at,
+        )
+    )
+
+
+def workspace_entitlements(
+    workspace: Workspace, settings: Settings
+) -> tuple[Plan, frozenset[Feature]]:
+    if workspace.billing_features is None:
+        plan = settings.billing_default_plan
+        return plan, plan_features(plan)
+    if workspace.billing_expires_at and workspace.billing_expires_at <= datetime.now(UTC):
+        return "free", frozenset()
+    return cast(Plan, workspace.plan), frozenset(cast(list[Feature], workspace.billing_features))
+
+
 def with_default_plan(
     ctx: RequestContext, claims: dict[str, Any], settings: Settings
 ) -> RequestContext:
@@ -243,12 +303,49 @@ def with_default_plan(
     default = settings.billing_default_plan
     if claims.get("pla") is not None or default == "free":
         return ctx
-    rank = PLAN_ORDER.index(default)
-    features = frozenset(f for f, p in FEATURE_PLANS.items() if PLAN_ORDER.index(p) <= rank)
-    return replace(ctx, plan=default, features=features)
+    return replace(ctx, plan=default, features=plan_features(default))
+
+
+def api_key_hash(settings: Settings, secret: str) -> str:
+    pepper = settings.api_key_pepper.get_secret_value()
+    if not pepper:
+        raise ApiError(503, "service_unavailable", "Workspace API keys are not configured")
+    return hmac.new(pepper.encode(), secret.encode(), hashlib.sha256).hexdigest()
+
+
+async def get_ci_context(
+    request: Request,
+    session: Session,
+    clerk: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    api_key: Annotated[HTTPAuthorizationCredentials | None, Security(api_key_bearer)],
+) -> AsyncIterator[RequestContext]:
+    settings: Settings = request.app.state.settings
+    token = api_key.credentials if api_key else ""
+    if not token.startswith(API_KEY_PREFIX):
+        yield await get_context(request, clerk)
+        return
+    invalid = ApiError(401, "unauthenticated", "Invalid or revoked workspace API key")
+    if (
+        not re.fullmatch(r"hk_live_[A-Za-z0-9_-]{32}", token)
+        or not settings.api_key_pepper.get_secret_value()
+    ):
+        raise invalid
+    key = await session.scalar(
+        select(ApiKey).where(
+            ApiKey.secret_hash == api_key_hash(settings, token), ApiKey.revoked_at.is_(None)
+        )
+    )
+    if key is None:
+        raise invalid
+    workspace = await session.get(Workspace, key.workspace_id)
+    assert workspace is not None
+    plan, features = workspace_entitlements(workspace, settings)
+    yield RequestContext(workspace.id, key.created_by, "tester", plan, features)
+    key.last_used_at = datetime.now(UTC)
 
 
 Context = Annotated[RequestContext, Depends(get_context)]
+CiContext = Annotated[RequestContext, Depends(get_ci_context, scope="function")]
 
 
 def permit(action: Action, feature: Feature | None = None) -> Callable[[Context], None]:

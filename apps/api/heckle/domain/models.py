@@ -149,11 +149,17 @@ class Workspace(CreatedRecord, UpdatedRecord, Base):
     plan: Mapped[str] = mapped_column(server_default="free")
     limits: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     clerk_org_id: Mapped[str | None] = mapped_column(unique=True)
+    billing_features: Mapped[list[str] | None] = mapped_column(JSONB)
+    billing_observed_at: Mapped[int | None] = mapped_column(BigInteger)
+    billing_expires_at: Mapped[datetime | None]
 
 
 class Member(WorkspaceRecord, UpdatedRecord):
     __tablename__ = "members"
-    __table_args__ = (UniqueConstraint("workspace_id", "clerk_user_id"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "clerk_user_id"),
+        UniqueConstraint("id", "workspace_id"),
+    )
 
     id: Mapped[str] = entity_id("mem")
     clerk_user_id: Mapped[str]
@@ -468,6 +474,68 @@ class CreditGrant(Base):
     amount: Mapped[int]
     reset_at: Mapped[datetime]
     clerk_event_at: Mapped[int] = mapped_column(BigInteger)
+    low_alerted_at: Mapped[datetime | None]
+
+
+class ApiKey(WorkspaceRecord):
+    __tablename__ = "api_keys"
+    __table_args__ = (workspace_fk("created_by", "members"),)
+
+    id: Mapped[str] = entity_id("key")
+    name: Mapped[str]
+    prefix: Mapped[str] = mapped_column(String(8))
+    secret_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[str] = mapped_column(String(40))
+    last_used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+
+class CiCheck(WorkspaceRecord):
+    __tablename__ = "ci_checks"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key"),
+        UniqueConstraint("workspace_id", "run_id"),
+        workspace_fk("agent_id", "agents"),
+        workspace_fk("run_id", "runs"),
+    )
+
+    id: Mapped[str] = entity_id("ci")
+    agent_id: Mapped[str] = mapped_column(String(40))
+    run_id: Mapped[str | None] = mapped_column(String(40))
+    idempotency_key: Mapped[str | None] = mapped_column(String(255))
+    commit_sha: Mapped[str | None]
+    ref: Mapped[str | None]
+    repo: Mapped[str | None]
+    pr_number: Mapped[int | None]
+    refusal: Mapped[dict[str, Any] | None]
+
+
+class AlertChannel(WorkspaceRecord, UpdatedRecord):
+    __tablename__ = "alert_channels"
+
+    id: Mapped[str] = entity_id("ach")
+    kind: Mapped[str]
+    name: Mapped[str]
+    target_url: Mapped[str]
+    events: Mapped[list[str]] = mapped_column(JSONB)
+    enabled: Mapped[bool]
+    signing_secret: Mapped[str | None]
+
+
+class AlertDelivery(WorkspaceRecord):
+    __tablename__ = "alert_deliveries"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "channel_id", "event", "event_key", "attempt"),
+    )
+
+    id: Mapped[str] = entity_id("adl")
+    channel_id: Mapped[str] = mapped_column(String(40))
+    event: Mapped[str]
+    event_key: Mapped[str]
+    payload: Mapped[dict[str, Any] | None]
+    status: Mapped[str]
+    response_code: Mapped[int | None]
+    attempt: Mapped[int]
 
 
 class AuditLog(WorkspaceRecord):

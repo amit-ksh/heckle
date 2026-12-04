@@ -14,7 +14,15 @@ from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 from sqlalchemy import func, select
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context, clerk_role, permit, provision_workspace, sync_member
+from heckle.api.auth import (
+    Context,
+    clerk_role,
+    observe_billing,
+    permit,
+    plan_features,
+    provision_workspace,
+    sync_member,
+)
 from heckle.api.common import lock_workspace
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
@@ -209,7 +217,16 @@ async def sync_subscription(
         await session.execute(
             select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
         )
-        await grant_credits(session, workspace_id, cast(Plan, slug), start, end, event_at=event_at)
+        plan = cast(Plan, slug)
+        await grant_credits(session, workspace_id, plan, start, end, event_at=event_at)
+        await observe_billing(
+            session,
+            workspace_id,
+            plan,
+            plan_features(plan),
+            event_at,
+            end if slug != "free" and item.status == "canceled" else None,
+        )
 
 
 def valid_signature(secret: str, body: bytes, id: str, timestamp: str, signature: str) -> bool:

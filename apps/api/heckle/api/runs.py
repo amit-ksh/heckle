@@ -42,6 +42,7 @@ from heckle.domain.repo import (
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.judge.analysis import response_latencies
 from heckle.judge.metrics import percentile
+from heckle.workers.alerts import notify_low_credits
 from heckle.workers.costs import record_costs
 from heckle.workers.queue import enqueue
 from heckle.workers.status import ACTIVE, TERMINAL, publish, run_channel
@@ -198,6 +199,7 @@ async def queue_run(
     max_duration_ms: int,
     snapshots: list[dict[str, object]] | None = None,
     ctx: RequestContext | None = None,
+    replays: list[tuple[str, str]] | None = None,
 ) -> m.Run:
     workspace_id = version.workspace_id
     run = await RunRepository(session, workspace_id).add(
@@ -233,6 +235,11 @@ async def queue_run(
         snapshot["simulated_agent_bug"] = agent.simulated_agent_bug
         snapshot["simulated_security_bug"] = agent.simulated_security_bug
         call = await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
+        if replays is not None:
+            locked_test_id, before_call_id = replays[index]
+            await WorkspaceScopedRepository(session, workspace_id, m.Verification).add(
+                locked_test_id=locked_test_id, before_call_id=before_call_id, after_call_id=call.id
+            )
         call_ids.append(call.id)
     for call_id in call_ids:
         await enqueue(
@@ -429,6 +436,8 @@ async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context)
         # Cost accounting also takes the run lock, after the affected call rows are locked.
         for call, seconds in billable:
             await record_costs(session, call, settings, twilio_seconds=seconds)
+        if billable:
+            await notify_low_credits(session, request.app.state.redis, settings, ctx.workspace_id)
         locked = await repo.get(id, lock=True)
         assert locked is not None
         run = locked

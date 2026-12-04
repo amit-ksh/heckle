@@ -56,6 +56,10 @@ TABLES = {
     "cost_ledger",
     "credits",
     "audit_log",
+    "api_keys",
+    "ci_checks",
+    "alert_channels",
+    "alert_deliveries",
 }
 STARTERS = {
     "The Straight Shooter",

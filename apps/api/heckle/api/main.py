@@ -18,7 +18,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
-from heckle.api import agents, evidence, gauntlets, integrations, public, runs, workspace
+from heckle.api import (
+    agents,
+    alerts,
+    api_keys,
+    ci,
+    evidence,
+    gauntlets,
+    integrations,
+    public,
+    runs,
+    workspace,
+)
 from heckle.api.auth import ClerkVerifier
 from heckle.api.errors import errors, install_error_handlers
 from heckle.core.config import Settings
@@ -75,6 +86,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         evidence.workspace_stats,
         workspace.router,
         workspace.webhooks,
+        api_keys.router,
+        ci.router,
+        alerts.router,
         integrations.twilio,
         public.router,
         relay.router,
