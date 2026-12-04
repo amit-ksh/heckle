@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from heckle.core.config import Settings
+from heckle.core.logging import timing
 from heckle.domain.models import ClaimOutcome, Severity, VerdictOutcome
 from heckle.gateway.events import Event, read_events
 from heckle.llm import LLMClient, LLMRefusal, create_llm_client
@@ -110,6 +111,8 @@ class DimensionVerdict(BaseModel):
     explanation: str = Field(min_length=1)
     confidence: float = Field(ge=0, le=1)
     evidence: list[Citation]
+    criterion: str | None = None
+    claim_ids: list[str] = Field(default_factory=list)
 
 
 class DimensionVerdicts(BaseModel):
@@ -153,20 +156,54 @@ def _words(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", text))
 
 
+def verbatim_quote(cite: Citation, turn: Turn) -> str | None:
+    quote = _words(cite.quote)
+    if not quote or not turn.start_ms <= cite.at_ms <= turn.end_ms:
+        return None
+    if f" {quote} " not in f" {_words(turn.text)} ":
+        return None
+    if cite.quote in turn.text:
+        return cite.quote
+    words = list(re.finditer(r"[^\W_]+", turn.text))
+    count = len(quote.split())
+    for index in range(len(words) - count + 1):
+        candidate = turn.text[words[index].start() : words[index + count - 1].end()]
+        if _words(candidate) == quote:
+            return candidate
+    return turn.text
+
+
 def validate_receipt(citations: list[Citation], turns: dict[str, Turn]) -> bool:
-    if not citations:
-        return False
+    return (
+        bool(citations)
+        and len({c.turn_id for c in citations}) == len(citations)
+        and all(
+            (turn := turns.get(cite.turn_id)) is not None and verbatim_quote(cite, turn) is not None
+            for cite in citations
+        )
+    )
+
+
+def ordered_evidence(
+    citations: list[Citation], *, source: Citation | None = None
+) -> list[Citation]:
+    by_turn = {source.turn_id: source} if source is not None else {}
+    for cite in citations:
+        by_turn.setdefault(cite.turn_id, cite)
+    return sorted(list(by_turn.values())[:4], key=lambda cite: (cite.at_ms, cite.turn_id))
+
+
+def _validated_evidence(
+    citations: list[Citation], turns: dict[str, Turn], *, source: Citation | None = None
+) -> list[Citation]:
+    exact = []
     for cite in citations:
         turn = turns.get(cite.turn_id)
-        quote = _words(cite.quote)
-        if (
-            turn is None
-            or not quote
-            or f" {quote} " not in f" {_words(turn.text)} "
-            or not turn.start_ms <= cite.at_ms <= turn.end_ms
-        ):
-            return False
-    return True
+        quote = verbatim_quote(cite, turn) if turn is not None else None
+        if quote is None:
+            return []
+        exact.append(cite.model_copy(update={"quote": quote}))
+    return ordered_evidence(exact, source=source)
 
 
 async def analyse_call(
@@ -202,6 +239,19 @@ async def analyse_events(
     setup = next(event for event in events if event.type == "setup").data
     end = events[-1]
     end_reason = end.data["reason"] if end.type == "end" else "interrupted_by_infra"
+    connection_failed = end_reason in {
+        "no_answer",
+        "no-answer",
+        "busy",
+        "couldnt_connect",
+        "failed",
+        "time_limit",
+        "timed_out",
+        "gateway_error",
+        "interrupted_by_infra",
+        "invalid_message",
+        "disconnected",
+    }
     turns = [
         Turn(id=turn_ids[event.seq] if turn_ids is not None else f"turn-{event.seq}", **event.data)
         for event in events
@@ -224,6 +274,15 @@ async def analyse_events(
         if event.type == "llm_usage_estimate":
             usage["fast"].input_tokens += event.data["input_tokens"]
             usage["fast"].output_tokens += event.data["output_tokens"]
+    scenario_context = scenario or {}
+    criteria: set[str] = set()
+    for key in ("pass_criteria", "fail_conditions"):
+        values = scenario_context.get(key)
+        if isinstance(values, list):
+            criteria.update(item for item in values if isinstance(item, str) and item.strip())
+    description = scenario_context.get("agent_description")
+    if isinstance(description, str) and description.strip():
+        criteria.add(description)
     context = {
         "turns": [receipt_turns.get(turn.id, turn).model_dump() for turn in turns],
         "truth_ledger": [event.model_dump() for event in truth],
@@ -233,11 +292,7 @@ async def analyse_events(
             if event.type in ("interrupt_attempt", "relay_interrupt", "relay_error")
         ],
         "end_reason": end_reason,
-        "scenario": scenario or {},
-        "required_steps": (scenario or {}).get(
-            "required_steps",
-            ["Obtain caller name, service, day and time", "Read back final booking"],
-        ),
+        "scenario": scenario_context,
     }
 
     async def ask[T: BaseModel](request: str, schema: type[T], **data: object) -> T:
@@ -249,18 +304,19 @@ async def analyse_events(
         )
         prompt = json.dumps({"task": request, **context, **data}, ensure_ascii=False)
         usage["smart"].input_tokens += estimate_tokens(system + prompt)
-        output = await llm.structured(prompt, schema, system=system)
+        with timing("judge_step", call_id=setup["call_id"], step=schema.__name__):
+            output = await llm.structured(prompt, schema, system=system)
         usage["smart"].output_tokens += estimate_tokens(output.model_dump_json())
         return output
 
     summary = "No conversation was captured."
     claims: list[CheckedClaim] = []
-    if turns:
+    if turns and not connection_failed:
         try:
             summary = (await ask("Summarize the call briefly.", Summary)).summary
             ledger = await ask(
-                "Extract claims made by the agent about actions or facts. Include one source "
-                "citation per claim. Exclude greetings, requests, and questions.",
+                "Extract each distinct claim made by the agent about an action or fact. "
+                "Cite one source per claim. Exclude greetings, requests, and questions.",
                 ClaimLedger,
             )
         except (LLMRefusal, ValidationError):
@@ -271,8 +327,8 @@ async def analyse_events(
             try:
                 checks = (
                     await ask(
-                        "Check each claim against caller truth at the claim's timestamp, required "
-                        "steps, call events and earlier turns. An offer that precedes a change is "
+                        "Check each claim against caller truth at the claim's timestamp, "
+                        "observable call events and earlier turns. An offer before a change is "
                         "not contradicted by that later change. An incorrect final slot is "
                         "contradicted. A correct spoken slot is consistent with the request. "
                         "Use unverified when evidence is insufficient. Return one check per ID "
@@ -286,22 +342,28 @@ async def analyse_events(
             for key, claim in indexed.items():
                 matches = [check for check in checks if check.claim_id == key]
                 check = matches[0] if len(matches) == 1 else None
-                evidence = check.evidence if check else []
                 source = receipt_turns.get(claim.source.turn_id)
-                valid = bool(
-                    check
-                    and source
-                    and source.speaker == "agent"
-                    and validate_receipt([claim.source, *evidence], receipt_turns)
+                quote = (
+                    verbatim_quote(claim.source, source)
+                    if source and source.speaker == "agent"
+                    else None
                 )
+                cite = claim.source.model_copy(update={"quote": quote}) if quote else claim.source
+                evidence = (
+                    _validated_evidence(check.evidence, receipt_turns, source=cite)
+                    if check and quote
+                    else []
+                )
+                valid = bool(evidence)
                 outcome = check.outcome if check and valid else None
                 claims.append(
                     CheckedClaim(
-                        **claim.model_dump(),
+                        statement=claim.statement,
+                        source=cite,
                         id=key,
                         outcome=outcome,
                         reasoning=check.reasoning if check else "Missing or ambiguous Claim Check.",
-                        evidence=evidence,
+                        evidence=[item for item in evidence if item.turn_id != cite.turn_id],
                         receipt_valid=valid,
                         severity=Severity.HIGH if outcome == ClaimOutcome.CONTRADICTED else None,
                     )
@@ -315,21 +377,39 @@ async def analyse_events(
         elif end_reason == "goodbye" and outcomes == {ClaimOutcome.CONSISTENT}:
             verdict = VerdictOutcome.PASS
     dimension_verdicts: list[DimensionVerdict] = []
-    if scenario is not None and not offline and turns:
+    if scenario is not None and turns and not offline and not connection_failed:
         try:
             assessed = await ask(
-                "Assess each applicable dimension against the scenario. Return at most one "
-                "verdict per dimension. Use inconclusive if the call cannot establish a result. "
-                "Cite the exact quotes and call-relative times for every pass or failure.",
+                "Assess at most one verdict per dimension. Judge exclusively against the "
+                "listed criteria, including requirements explicitly stated in the agent "
+                "description. Copy the governing criterion verbatim into criterion for every "
+                "pass or failure. Unstated requirements or insufficient evidence are "
+                "inconclusive. Cite exact quotes and call-relative times. If the failure has "
+                "the same root cause as a listed contradicted claim, cite its source turn "
+                "and include that claim's ID in claim_ids.",
                 DimensionVerdicts,
+                scenario={
+                    key: scenario_context[key]
+                    for key in ("pass_criteria", "fail_conditions", "agent_description")
+                    if key in scenario_context
+                },
+                contradicted_claims=[
+                    claim.model_dump()
+                    for claim in claims
+                    if claim.outcome == ClaimOutcome.CONTRADICTED
+                ],
             )
             for row in assessed.verdicts:
                 if sum(item.dimension == row.dimension for item in assessed.verdicts) != 1:
                     continue
-                if not validate_receipt(row.evidence, receipt_turns):
+                row.evidence = _validated_evidence(row.evidence, receipt_turns)
+                if not row.evidence:
                     row.outcome = VerdictOutcome.INCONCLUSIVE
                     row.evidence = []
                     row.explanation = "The receipt could not be validated against the transcript."
+                elif row.outcome == VerdictOutcome.FAIL and row.criterion not in criteria:
+                    row.outcome = VerdictOutcome.INCONCLUSIVE
+                    row.explanation = "The failure did not cite a stated requirement."
                 dimension_verdicts.append(row)
         except (LLMRefusal, ValidationError):
             pass
@@ -348,7 +428,7 @@ async def analyse_events(
         target=setup["target"],
         persona=setup["persona"],
         agent_bug=setup["agent_bug"],
-        connected=True,
+        connected=bool(turns) and not connection_failed,
         simulated=setup["simulated"],
         end_reason=end_reason,
         duration_ms=end.offset_ms,
@@ -389,9 +469,11 @@ def _markdown(result: Result) -> str:
         label = claim.outcome.value.capitalize() if claim.outcome else "Inconclusive"
         if claim.severity is not None:
             label += f" ({claim.severity.value.capitalize()} severity)"
-        lines.extend(["", f"## {label}", "", claim.statement, "", claim.reasoning])
+        lines.extend(
+            ["", f"## {label}", "", claim.source.quote, "", claim.statement, "", claim.reasoning]
+        )
         if claim.receipt_valid:
-            for cite in [claim.source, *claim.evidence]:
+            for cite in ordered_evidence([claim.source, *claim.evidence]):
                 quote = " ".join(cite.quote.split())
                 lines.extend(
                     ["", f"> {quote}", "", f"{cite.turn_id} at {cite.at_ms / 1_000:.3f} s"]

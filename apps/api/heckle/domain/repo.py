@@ -3,11 +3,20 @@
 import builtins
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, event, inspect, select, update
+from sqlalchemy import ColumnElement, Select, event, func, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from heckle.domain.models import Agent, Call, CallEvent, Claim, Run, Verdict, WorkspaceRecord
+from heckle.domain.models import (
+    Agent,
+    Call,
+    CallEvent,
+    Claim,
+    Run,
+    Verdict,
+    Workspace,
+    WorkspaceRecord,
+)
 
 _APPEND_ONLY = (CallEvent, Claim, Verdict)
 
@@ -97,6 +106,15 @@ class AgentRepository(WorkspaceScopedRepository[Agent]):
 class RunRepository(WorkspaceScopedRepository[Run]):
     def __init__(self, session: AsyncSession, workspace_id: str) -> None:
         super().__init__(session, workspace_id, Run)
+
+    async def add(self, **values: Any) -> Run:
+        await self._session.execute(
+            select(Workspace.id).where(Workspace.id == self._workspace_id).with_for_update()
+        )
+        latest = await self._session.scalar(
+            select(func.max(Run.number)).where(Run.workspace_id == self._workspace_id)
+        )
+        return await super().add(number=(latest or 0) + 1, **values)
 
 
 class CallRepository(WorkspaceScopedRepository[Call]):

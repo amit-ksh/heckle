@@ -33,6 +33,8 @@ log = structlog.get_logger(__name__)
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     version: str
+    llm_provider: Literal["gemini", "anthropic", "fake"] | None = None
+    queue_depth: int | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -41,7 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        configure_logging()
+        configure_logging(config.sentry_dsn)
         engine = create_async_engine(config.database_url, pool_pre_ping=True)
         try:
             async with (
@@ -108,7 +110,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             return response
 
-    @app.get("/health", tags=["health"], operation_id="getHealth")
+    @app.get("/health", tags=["health"], operation_id="getHealth", response_model_exclude_none=True)
     async def health() -> HealthResponse:
         return HealthResponse(version=app_version)
 
@@ -120,9 +122,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await connection.execute(text("SELECT 1"))
                 if not await request.app.state.redis.ping():
                     raise RedisError("Redis ping failed")
+                queue = request.app.state.queue_name
+                async with request.app.state.redis.pipeline() as pipe:
+                    dial, analysis = await pipe.zcard(queue).zcard(f"{queue}:analysis").execute()
         except (OSError, TimeoutError, SQLAlchemyError, RedisError) as exc:
             log.warning("readiness_check_failed", error_type=type(exc).__name__)
             raise HTTPException(status_code=503, detail="Service not ready") from None
-        return HealthResponse(version=app_version)
+        return HealthResponse(
+            version=app_version, llm_provider=config.llm_provider, queue_depth=dial + analysis
+        )
 
     return app
