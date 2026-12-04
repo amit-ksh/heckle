@@ -33,3 +33,16 @@ In Clerk: enable Billing, connect Stripe (test mode for the hackathon), create t
 
 ## Also (from lead)
 - Test isolation: `tests/test_core_loop.py` failed once while live workers were running against the same Redis, and passed when re-run alone. Give every test its own arq queue names and Redis key prefix so a running dev worker can never take a test job.
+
+## F14 additions (from lead, after F13)
+- **Adopt the B17 contract first:** `pnpm gen:api`, hooks and handlers for `getWorkspaceUsage`, fixtures. Handle the new refusals:
+  - `insufficient_credits` (429): `details.needed`, `remaining`, `upgrade_url`
+  - `feature_required` (403): `details.feature`, `required_plan`, `upgrade_url`
+  - `real_agent_limit` (403): `details.limit`, `upgrade_url`
+  Each one shows a clear explanation and an upgrade CTA where the action happened: new run, heckler builder, security focus, add agent.
+- **Plan features:** read them from the API context, not from Clerk claims in the browser. `getWorkspace.plan` is the source of truth, because the backend applies `BILLING_DEFAULT_PLAN`.
+- **Polish from F13:**
+  - the truth-facts "changes to" input overflows its Frame at 1440
+  - preview cost: show the real cost once the API returns it, otherwise keep the generic note
+  - add a security finding and claim to the mock fixtures, so security receipts appear in mock data
+- **Mock mode:** a "Plan (dev only)" switcher next to the role switcher, so free, pro and team gating can each be tested.
