@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy import select
 from test_api import api as api
+from test_b18 import create_key
 from test_data_model import isolated_db as isolated_db
 from test_data_model import sessions as sessions
 from twilio.request_validator import RequestValidator
@@ -37,9 +38,9 @@ from heckle.domain.credits import calendar_month
         ),
         ("u:pro,o:team", "org:roles,user:custom_hecklers", False, ("pro", {"custom_hecklers"})),
         ("o:pro,o:team", {"o:roles": True}, True, ("free", set())),
-        (None, None, True, ("free", set())),
-        ("team", "roles", True, ("free", set())),
-        ("o:unknown", 42, True, ("free", set())),
+        (None, None, True, (None, set())),
+        ("team", "roles", True, (None, set())),
+        ("o:unknown", 42, True, (None, set())),
     ],
 )
 def test_claim_parsing(plan, features, organization, expected):
@@ -76,6 +77,89 @@ async def test_signed_claims_gate_workspace_features(api):
     denied = await client.post("/hecklers", headers=member, json=body)
     assert denied.json()["error"]["details"] == {"required_role": "tester"}
     assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("org", "pla", "features"),
+    [
+        (None, "u:free_user", {}),
+        ("org_alpha", "o:free_org", {}),
+        ("org_alpha", "o:unknown", {"fea": "o:unknown"}),
+    ],
+)
+async def test_clerk_default_plan_uses_team_for_workspace_and_ci(api, sessions, org, pla, features):
+    client, headers, _, settings = api
+    settings.billing_default_plan = "team"
+    settings.api_key_pepper = SecretStr("local-ci-pepper")
+    auth = headers(org=org, pla=pla, **features)
+
+    response = await client.get("/workspace", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json()["plan"] == "team"
+    assert response.json()["retention_days"] == settings.retention_team_days
+    assert (await client.get("/workspace/members", headers=auth)).status_code == 200
+    _, bearer = await create_key(client, auth)
+    assert (await client.get("/workspace", headers=bearer)).json()["plan"] == "team"
+    assert (await client.get(f"/ci/checks/ci_{'0' * 26}", headers=bearer)).status_code == 404
+    async with sessions() as session:
+        workspace = await session.scalar(select(m.Workspace))
+        assert workspace.billing_features is None
+        assert workspace.billing_observed_at is None
+
+
+async def test_legacy_free_snapshot_recovers_on_clerk_request(api, sessions):
+    client, headers, _, settings = api
+    settings.api_key_pepper = SecretStr("local-ci-pepper")
+    assert (await client.get("/workspace/usage", headers=headers())).status_code == 200
+    async with sessions.begin() as session:
+        workspace = await session.scalar(select(m.Workspace))
+        workspace.billing_features = []
+        workspace.billing_observed_at = 1
+
+    settings.billing_default_plan = "team"
+    auth = headers(pla="o:unknown")
+    assert (await client.get("/workspace", headers=auth)).json()["plan"] == "team"
+    _, bearer = await create_key(client, auth)
+    assert (await client.get("/workspace", headers=bearer)).json()["plan"] == "team"
+    assert (await client.get(f"/ci/checks/ci_{'0' * 26}", headers=bearer)).status_code == 404
+    async with sessions() as session:
+        workspace = await session.scalar(select(m.Workspace))
+        assert workspace.billing_features is None
+        assert workspace.billing_observed_at is None
+
+
+async def test_recognized_plan_and_feature_claims_are_persisted(api, sessions):
+    client, headers, _, settings = api
+    settings.billing_default_plan = "team"
+    auth = headers(pla="o:pro", fea="o:custom_hecklers,o:ci_gate,o:alerts,o:unknown")
+    assert (await client.get("/workspace", headers=auth)).json()["plan"] == "pro"
+    assert (await client.get("/workspace/members", headers=auth)).status_code == 403
+    async with sessions() as session:
+        workspace = await session.scalar(select(m.Workspace))
+        assert workspace.plan == "pro"
+        assert workspace.billing_features == ["custom_hecklers"]
+
+
+async def test_recognized_feature_without_a_plan_persists_the_effective_plan(api, sessions):
+    client, headers, _, settings = api
+    settings.billing_default_plan = "team"
+    auth = headers(pla="o:free_org", fea="o:ci_gate,o:unknown")
+    assert (await client.get("/workspace", headers=auth)).json()["plan"] == "team"
+    assert (await client.get("/workspace/members", headers=auth)).status_code == 403
+    async with sessions() as session:
+        workspace = await session.scalar(select(m.Workspace))
+        assert workspace.plan == "team"
+        assert workspace.billing_features == ["ci_gate"]
+
+
+async def test_explicit_free_snapshot_survives_a_clerk_default_claim(api):
+    client, headers, _, settings = api
+    settings.billing_default_plan = "team"
+    assert (await client.get("/workspace", headers=headers(pla="o:free"))).json()["plan"] == "free"
+    assert (await client.get("/workspace", headers=headers())).json()["plan"] == "free"
+    default_claim = headers(pla="o:free_org")
+    assert (await client.get("/workspace", headers=default_claim)).json()["plan"] == "free"
+    assert (await client.get("/workspace/members", headers=default_claim)).status_code == 403
 
 
 async def test_renewal_webhooks_are_scoped_and_idempotent(api, sessions):
@@ -133,12 +217,28 @@ async def test_renewal_webhooks_are_scoped_and_idempotent(api, sessions):
         ).all()
         assert [row.amount for row in rows] == [300, 300]
         assert rows[0].reset_at == rows[1].starts_at
+
+    settings.billing_default_plan = "team"
+    unrecognized = headers(pla="o:free_org")
+    assert (await client.get("/workspace", headers=unrecognized)).json()["plan"] == "pro"
+    assert (await client.get("/workspace/members", headers=unrecognized)).status_code == 403
     usage = (await client.get("/workspace/usage", headers=headers(pla="o:pro"))).json()
     assert usage["credits_granted"] == usage["credits_remaining"] == 300
     assert millis(datetime.fromisoformat(usage["reset_at"])) == millis(reset)
     assert (await client.get("/workspace", headers=headers(pla="o:team"))).json()["plan"] == "team"
     other = (await client.get("/workspace/usage", headers=headers(org="org_beta"))).json()
-    assert other["credits_remaining"] == 30
+    assert other["credits_remaining"] == 1000
+
+    data = {"payer": payer, "items": [{"status": "active", "plan": {"slug": "free"}}]}
+    assert (await webhook("subscription.updated", data, datetime.now(UTC))).status_code == 200
+    assert (await client.get("/workspace", headers=unrecognized)).json()["plan"] == "free"
+    async with sessions.begin() as session:
+        workspace = await session.scalar(
+            select(m.Workspace).where(m.Workspace.clerk_org_id == "org_alpha")
+        )
+        workspace.billing_source = None
+    assert (await client.get("/workspace", headers=unrecognized)).json()["plan"] == "free"
+    assert (await client.get("/workspace/members", headers=unrecognized)).status_code == 403
 
 
 async def test_real_calls_reserve_then_debit_per_call(api, sessions):
@@ -208,20 +308,3 @@ async def test_real_calls_reserve_then_debit_per_call(api, sessions):
     settings.telephony_mode = "simulated"
     assert (await submit(180)).status_code == 202
     assert (await client.get("/workspace/usage", headers=auth)).json() == usage
-
-
-def test_default_plan_applies_only_without_billing_claim():
-    from heckle.api.auth import RequestContext, with_default_plan
-    from heckle.core.config import Settings
-
-    ctx = RequestContext("wsp_1", "mem_1", "admin")
-    team = Settings(billing_default_plan="team")
-    applied = with_default_plan(ctx, {"sub": "user_1"}, team)
-    assert applied.plan == "team"
-    assert {"custom_hecklers", "security_pack", "roles", "ci_gate", "alerts"} <= applied.features
-    pro = with_default_plan(ctx, {"sub": "user_1"}, Settings(billing_default_plan="pro"))
-    assert pro.plan == "pro" and "custom_hecklers" in pro.features and "roles" not in pro.features
-    # A real (even free) billing claim always wins over the fallback.
-    assert with_default_plan(ctx, {"sub": "user_1", "pla": "o:free"}, team) is ctx
-    # The production default leaves the context untouched.
-    assert with_default_plan(ctx, {"sub": "user_1"}, Settings()) is ctx

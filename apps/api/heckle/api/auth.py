@@ -6,16 +6,16 @@ import hmac
 import re
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic, time
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 import httpx
 import jwt
 from fastapi import Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, select, update
+from sqlalchemy import exists, null, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -33,7 +33,7 @@ from heckle.api.permissions import (
 )
 from heckle.core.config import Settings
 from heckle.domain.credits import Plan
-from heckle.domain.models import ApiKey, AuditLog, Member, Project, Workspace
+from heckle.domain.models import ApiKey, AuditLog, CreditGrant, Member, Project, Workspace
 
 bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
 api_key_bearer = HTTPBearer(auto_error=False, scheme_name="WorkspaceApiKeyBearer")
@@ -188,7 +188,9 @@ async def sync_member(
     return member
 
 
-async def _membership(session: AsyncSession, claims: dict[str, Any]) -> RequestContext:
+async def _session_context(
+    session: AsyncSession, claims: dict[str, Any], settings: Settings
+) -> RequestContext:
     user_id = claims["sub"]
     org = claims.get("o", {})
     if not isinstance(org, dict):
@@ -215,7 +217,33 @@ async def _membership(session: AsyncSession, claims: dict[str, Any]) -> RequestC
     stored_role = clerk_role(member.role) if member.role != "tester" else "tester"
     precedence = PERMISSIONS["read"]
     effective_role = min(stored_role, role, key=precedence.index)
+    require_permission(effective_role, "read")
+
     plan, features = billing_claims(claims.get("pla"), claims.get("fea"), organization=bool(org_id))
+    if plan is None and not features:
+        workspace = await session.get(Workspace, workspace_id)
+        assert workspace is not None
+        if (
+            workspace.billing_source is None
+            and workspace.plan == "free"
+            and workspace.billing_features == []
+        ):
+            await _clear_legacy_free_snapshot(session, workspace_id)
+            await session.refresh(workspace)
+        plan, features = workspace_entitlements(workspace, settings)
+    else:
+        plan = plan or settings.billing_default_plan
+        if plan != "team":
+            features = features.difference(("ci_gate", "alerts"))
+        issued_at = claims.get("iat")
+        await observe_billing(
+            session,
+            workspace_id,
+            plan,
+            features,
+            issued_at * 1000 if type(issued_at) is int else int(time() * 1000),
+            source="session",
+        )
     return RequestContext(workspace_id, member.id, effective_role, plan, features)
 
 
@@ -235,18 +263,7 @@ async def get_context(
         sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
         # A denied operation can still carry a valid Clerk plan downgrade.
         async with sessions.begin() as session:
-            ctx = await _membership(session, claims)
-            require_permission(ctx.role, "read")
-            if claims.get("pla") is not None or claims.get("fea") is not None:
-                issued_at = claims.get("iat")
-                await observe_billing(
-                    session,
-                    ctx.workspace_id,
-                    ctx.plan,
-                    ctx.features,
-                    issued_at * 1000 if type(issued_at) is int else int(time() * 1000),
-                )
-        return with_default_plan(ctx, claims, verifier.settings)
+            return await _session_context(session, claims, verifier.settings)
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         raise ApiError(401, "unauthenticated", "Invalid or expired Clerk token") from exc
     except httpx.HTTPError as exc:
@@ -268,6 +285,8 @@ async def observe_billing(
     features: frozenset[Feature],
     observed_at: int,
     expires_at: datetime | None = None,
+    *,
+    source: Literal["session", "webhook"],
 ) -> None:
     await session.execute(
         update(Workspace)
@@ -282,7 +301,29 @@ async def observe_billing(
             billing_features=sorted(features),
             billing_observed_at=observed_at,
             billing_expires_at=expires_at,
+            billing_source=source,
         )
+    )
+
+
+async def _clear_legacy_free_snapshot(session: AsyncSession, workspace_id: str) -> None:
+    # Legacy webhooks also wrote a credit grant with the billing event timestamp.
+    webhook_grant = exists().where(
+        CreditGrant.workspace_id == Workspace.id,
+        CreditGrant.plan == "free",
+        CreditGrant.clerk_event_at > 0,
+        CreditGrant.clerk_event_at == Workspace.billing_observed_at,
+    )
+    await session.execute(
+        update(Workspace)
+        .where(
+            Workspace.id == workspace_id,
+            Workspace.billing_source.is_(None),
+            Workspace.plan == "free",
+            Workspace.billing_features == [],
+            ~webhook_grant,
+        )
+        .values(billing_features=null(), billing_observed_at=None, billing_expires_at=None)
     )
 
 
@@ -295,16 +336,6 @@ def workspace_entitlements(
     if workspace.billing_expires_at and workspace.billing_expires_at <= datetime.now(UTC):
         return "free", frozenset()
     return cast(Plan, workspace.plan), frozenset(cast(list[Feature], workspace.billing_features))
-
-
-def with_default_plan(
-    ctx: RequestContext, claims: dict[str, Any], settings: Settings
-) -> RequestContext:
-    """Apply BILLING_DEFAULT_PLAN only when the token has no billing claim at all."""
-    default = settings.billing_default_plan
-    if claims.get("pla") is not None or default == "free":
-        return ctx
-    return replace(ctx, plan=default, features=plan_features(default))
 
 
 def api_key_hash(settings: Settings, secret: str) -> str:
