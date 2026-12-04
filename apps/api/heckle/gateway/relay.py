@@ -18,6 +18,7 @@ from twilio.request_validator import RequestValidator  # type: ignore[import-unt
 
 from heckle.api.schemas import RelayEnd, RelaySetup
 from heckle.core.config import Settings
+from heckle.core.logging import timing
 from heckle.domain import models as m
 from heckle.domain.repo import CallRepository
 from heckle.gateway.events import CallLog, EventSink
@@ -251,27 +252,30 @@ async def run_session(
     disconnected = False
     close_code = 1000
     try:
-        async with asyncio.timeout(min(opts.max_seconds, MAX_CALL_SECONDS)):
-            while True:
-                try:
-                    raw = await websocket.receive_json()
-                    message = _INPUT.validate_python(raw)
-                except ValueError:
-                    reason = "invalid_message"
-                    close_code = 1008
-                    break
-                await log.emit(f"relay_{message.type}", message=raw)
-                if not isinstance(message, Prompt):
-                    continue
-                end_reason = await runtime.prompt(
-                    message.text, last=message.last, start=message.turn_state == "start"
-                )
-                if end_reason:
-                    reason = end_reason
-                    # Relay may still be speaking the final text; it provides no playback ACK.
-                    if not opts.simulated:
-                        await asyncio.sleep(1.6)
-                    break
+        with timing(
+            "relay_turn_loop", call_id=log.call_id, persona=persona, simulated=opts.simulated
+        ):
+            async with asyncio.timeout(min(opts.max_seconds, MAX_CALL_SECONDS)):
+                while True:
+                    try:
+                        raw = await websocket.receive_json()
+                        message = _INPUT.validate_python(raw)
+                    except ValueError:
+                        reason = "invalid_message"
+                        close_code = 1008
+                        break
+                    await log.emit(f"relay_{message.type}", message=raw)
+                    if not isinstance(message, Prompt):
+                        continue
+                    end_reason = await runtime.prompt(
+                        message.text, last=message.last, start=message.turn_state == "start"
+                    )
+                    if end_reason:
+                        reason = end_reason
+                        # Relay may still be speaking the final text; it provides no playback ACK.
+                        if not opts.simulated:
+                            await asyncio.sleep(1.6)
+                        break
     except TimeoutError:
         reason = "time_limit"
     except WebSocketDisconnect:

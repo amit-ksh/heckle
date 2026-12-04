@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import fixtures as demo
 from heckle.domain import models as m
-from heckle.domain.repo import WorkspaceScopedRepository
+from heckle.domain.repo import RunRepository, WorkspaceScopedRepository
 from heckle.domain.seed import seed_starter_hecklers
 
 
@@ -80,21 +80,12 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
             details=scenario.model_dump(mode="json"),
         )
     run = demo.RUN
-    runs = WorkspaceScopedRepository(session, workspace_id, m.Run)
+    runs = RunRepository(session, workspace_id)
     shared_run_fields = dict(
         budget=Decimal(run.budget_cents) / 100,
         estimated_cost=Decimal(run.estimated_cost_cents) / 100,
-        actual_cost=Decimal(run.actual_cost_cents) / 100,
         judge_version=run.judge_version,
         max_call_seconds=run.max_call_duration_ms // 1000,
-    )
-    await runs.add(
-        id=key(run.id),
-        agent_version_id=key(run.agent_version_id),
-        gauntlet_id=key(demo.GAUNTLET.id),
-        status="done",
-        created_at=run.created_at + offset,
-        **shared_run_fields,
     )
     await runs.add(
         id=key(demo.VERIFICATION.before.run_id),
@@ -102,6 +93,17 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         scenario_id=key(demo.SCENARIOS[0].id),
         status="done",
         created_at=run.created_at + offset - timedelta(days=1),
+        actual_cost=Decimal(demo.CALLS[demo.VERIFICATION.before.call_id].actual_cost_cents or 0)
+        / 100,
+        **shared_run_fields,
+    )
+    await runs.add(
+        id=key(run.id),
+        agent_version_id=key(run.agent_version_id),
+        gauntlet_id=key(demo.GAUNTLET.id),
+        status="done",
+        created_at=run.created_at + offset,
+        actual_cost=Decimal(run.actual_cost_cents) / 100,
         **shared_run_fields,
     )
     assert demo.VERIFICATION.after is not None
@@ -112,6 +114,8 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         scenario_id=key(demo.SCENARIOS[0].id),
         status="done",
         created_at=demo.VERIFICATION.created_at + offset,
+        actual_cost=Decimal(demo.CALLS[demo.VERIFICATION.after.call_id].actual_cost_cents or 0)
+        / 100,
         **shared_run_fields,
     )
     scenarios = {row.id: row for row in demo.GAUNTLET.scenarios}
@@ -136,6 +140,7 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
             started_at=call.started_at + offset if call.started_at else None,
             ended_at=call.ended_at + offset if call.ended_at else None,
             created_at=run_dates[call.run_id] + offset,
+            actual_cost=Decimal(call.actual_cost_cents or 0) / 100,
         )
         await WorkspaceScopedRepository(session, workspace_id, m.Timeline).add(
             call_id=key(call.id),
@@ -164,6 +169,7 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         call_id=key(finding.call_id),
         claim_id=key(f"{demo.CLAIMS[0].id}:{finding.call_id}"),
         category=finding.category,
+        dimensions=finding.dimensions,
         severity=finding.severity,
         status=finding.status,
         likely_cause=finding.likely_cause,

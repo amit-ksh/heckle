@@ -91,6 +91,16 @@ uv run mypy heckle
 
 Tests use local Postgres and Redis, in-process HTTP and relay transports, and mocked external services. Twilio coverage uses a mocked SDK. Simulated calls have relay-based receipts with no playable audio. Live recording ingestion, audio alignment and snippet upload are pending. The T1 simulator exercises the PoC-A booking and interruption behaviors. The gateway caps individual relay sessions at 180 seconds.
 
+## Judge evaluation, costs and logs
+
+Run `uv run python -m heckle.tools.judge_eval` to replay the labelled T1 transcripts offline. The report includes agreement, false Contradicted claims and a confusion table by dimension. Add `--live` to score fresh Gemini responses using `GEMINI_API_KEY` and `LLM_SMART_MODEL`.
+
+Set `LLM_PRICES_PER_MILLION` to a JSON object with `fast` and `smart` entries. Set each entry's `input` and `output` to the provider's USD price per million tokens for the configured model. Unpriced usage is recorded and logged, with zero cost for that tier. `TELEPHONY_CENTS_PER_MINUTE` sets the Twilio rate in cents per connected minute. Simulated calls accrue zero telephony minutes and cost.
+
+`ESTIMATED_CENTS_PER_MINUTE` sets the combined cost estimate used for admission and dial reservations. Workers check settled costs and active reservations before placing each call. Budget-blocked calls are cancelled. A call already underway can cost more than its estimate.
+
+`GET /health/ready` reports the configured LLM provider and the combined number of jobs in the dial and analysis queues. API and workers emit structured logs to stdout. Set `SENTRY_DSN` to initialize Sentry when the SDK is available. Without the SDK, startup logs that Sentry is unavailable and continues.
+
 ## Public heckles
 
 With the API and both workers running in simulated mode, send

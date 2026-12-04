@@ -1,6 +1,7 @@
 """Persist call transitions and publish ordered run updates."""
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from arq.connections import ArqRedis
 from sqlalchemy import func, select, update
@@ -8,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.call_data import CONNECTION_FAILURES
+from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import CallRepository, RunRepository, WorkspaceScopedRepository
+from heckle.workers.costs import record_costs
 from heckle.workers.queue import QUEUE, enqueue
 
 ACTIVE = {m.CallStatus.QUEUED, m.CallStatus.DIALING, m.CallStatus.IN_CALL}
@@ -52,7 +55,9 @@ async def set_status(
     status: m.CallStatus,
     verdict: s.CallVerdictEvent | None = None,
     *,
+    settings: Settings,
     queue: str = QUEUE,
+    duration_seconds: int | None = None,
 ) -> None:
     answered = status in (m.CallStatus.IN_CALL, m.CallStatus.JUDGING)
     if status == m.CallStatus.JUDGING and call.scenario_snapshot.get("connection_check"):
@@ -76,11 +81,20 @@ async def set_status(
         return
     run = await RunRepository(session, call.workspace_id).get(call.run_id, lock=True)
     assert run is not None
+    was_ended = call.ended_at is not None
     call.status = status
     if answered and call.started_at is None:
         call.started_at = datetime.now(UTC)
     if status == m.CallStatus.JUDGING or status in TERMINAL:
         call.ended_at = call.ended_at or datetime.now(UTC)
+        if duration_seconds is not None or not was_ended:
+            seconds = Decimal(0)
+            if settings.telephony_mode == "twilio":
+                if duration_seconds is not None:
+                    seconds = Decimal(duration_seconds)
+                elif call.started_at:
+                    seconds = Decimal(str((call.ended_at - call.started_at).total_seconds()))
+            await record_costs(session, call, settings, twilio_seconds=max(Decimal(0), seconds))
     if status in CONNECTION_FAILURES and status != m.CallStatus.CANCELLED:
         await session.execute(
             update(m.Verification)
@@ -145,6 +159,8 @@ async def record_provider_status(
     status: str,
     *,
     queue: str,
+    settings: Settings,
+    duration_seconds: int | None = None,
 ) -> None:
     if await append_callback(
         session,
@@ -152,4 +168,14 @@ async def record_provider_status(
         f"twilio.status.{status}",
         {"call_status": status},
     ):
-        await set_status(session, redis, call, PROVIDER_STATUSES[status], queue=queue)
+        if call.status in TERMINAL and duration_seconds is not None:
+            await record_costs(session, call, settings, twilio_seconds=Decimal(duration_seconds))
+        await set_status(
+            session,
+            redis,
+            call,
+            PROVIDER_STATUSES[status],
+            queue=queue,
+            settings=settings,
+            duration_seconds=duration_seconds,
+        )

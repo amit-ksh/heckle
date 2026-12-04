@@ -67,12 +67,27 @@ async def receive_status(
     call_id: s.Id | None = None,
 ) -> s.WebhookAck:
     call = await twilio_call(request, signature, session, workspace_id, body.call_sid, call_id)
+    settings: Settings = request.app.state.settings
+    form = await request.form()
+    duration = form.get("CallDuration")
+    seconds = (
+        int(duration)
+        if settings.telephony_mode == "twilio"
+        and body.call_status == "completed"
+        and isinstance(duration, str)
+        and duration.isascii()
+        and duration.isdecimal()
+        and len(duration) <= 6
+        else None
+    )
     await record_provider_status(
         session,
         request.app.state.redis,
         call,
         body.call_status,
         queue=request.app.state.queue_name,
+        settings=settings,
+        duration_seconds=seconds,
     )
     return s.WebhookAck()
 

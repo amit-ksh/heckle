@@ -12,7 +12,7 @@ from yaml import safe_load  # type: ignore[import-untyped]
 
 from heckle.gateway.events import CallLog
 from heckle.llm import LLMClient, LLMRefusal
-from heckle.llm.usage import estimate_tokens
+from heckle.llm.usage import collect_usage, estimate_tokens
 
 type PersonaId = Literal["mind_changer", "interrupter"]
 type SendText = Callable[[str, bool], Awaitable[None]]
@@ -193,20 +193,28 @@ class Heckler:
             prefix = ""
             output_chars = 0
             try:
-                async for chunk in self.llm.stream(prompt, system=system):
-                    output_chars += len(chunk)
-                    # Only a known lead-in may reach the wire. The runtime supplies all facts.
-                    if start_ms is None:
-                        prefix = (prefix + chunk).lstrip()[:32]
-                        for candidate in _OPENERS:
-                            if prefix.startswith(candidate):
-                                opener = candidate + " "
-                                start_ms = self.log.now()
-                                await self.send(opener, False)
-                                break
+                with collect_usage() as usage:
+                    async for chunk in self.llm.stream(prompt, system=system):
+                        output_chars += len(chunk)
+                        # Only a known lead-in may reach the wire. The runtime supplies all facts.
+                        if start_ms is None:
+                            prefix = (prefix + chunk).lstrip()[:32]
+                            for candidate in _OPENERS:
+                                if prefix.startswith(candidate):
+                                    opener = candidate + " "
+                                    start_ms = self.log.now()
+                                    await self.send(opener, False)
+                                    break
             except LLMRefusal as exc:
                 await self.log.emit("llm_refusal", reason=exc.reason, beat=beat)
             finally:
+                if usage.input_tokens or usage.output_tokens:
+                    await self.log.emit(
+                        "llm_usage",
+                        tier="fast",
+                        input_tokens=usage.input_tokens,
+                        output_tokens=usage.output_tokens,
+                    )
                 await self.log.emit(
                     "llm_usage_estimate",
                     model="fast",

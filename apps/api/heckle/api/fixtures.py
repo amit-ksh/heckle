@@ -157,6 +157,11 @@ CLAIMS = [
         id=fixture_id("clm", index),
         turn_id=turn.id,
         text=quote,
+        summary={
+            "booking": "The agent confirmed a Tuesday booking at the original time.",
+            "text": "The agent said they sent a confirmation text.",
+            "requested_time": "The agent repeated the revised appointment time.",
+        }[kind],
         type=kind,
         offset_ms=turn.start_ms,
         outcome=outcome,
@@ -168,7 +173,7 @@ CLAIMS = [
         [
             (
                 TURNS[2],
-                "You're booked for Tuesday at 3 PM",
+                TURNS[2].text,
                 "booking",
                 ClaimOutcome.CONTRADICTED,
                 Severity.HIGH,
@@ -222,6 +227,7 @@ CALL_SUMMARIES = [
         claim_counts=counts,
         started_at=STAMP if duration is not None else None,
         ended_at=STAMP + timedelta(milliseconds=duration) if duration is not None else None,
+        actual_cost_cents=(95, 65, 45, 45, 0)[index - 1],
     )
     for index, (scenario, (status, verdict, duration, counts)) in enumerate(
         zip(GAUNTLET.scenarios, _CALL_STATES, strict=True), 1
@@ -353,7 +359,7 @@ for _index, _exchanges in (
 
 RUN = s.Run(
     id=RUN_ID,
-    number=128,
+    number=2,
     status="judging",
     agent_version_id=VERSION_ID,
     agent_version_label="v3",
@@ -383,12 +389,13 @@ FINDING = s.Finding(
     agent_version_id=VERSION_ID,
     title="Confirmed the old time",
     category="false_confirmation",
+    dimensions=["claim_truth"],
     severity=Severity.HIGH,
     status=FindingStatus.LOCKED,
     locked_test_id=LOCK_ID,
     likely_cause="The booking confirmation used the original time after the correction.",
     expected="Confirm Tuesday at 4 PM.",
-    actual="Confirmed Tuesday at 3 PM.",
+    actual=CLAIMS[0].text,
     receipts=[RECEIPTS[0]],
     created_at=STAMP,
 )
@@ -417,14 +424,14 @@ VERIFICATION = s.Verification(
     before=s.VerificationSide(
         call_id=fixture_id("call", 121),
         run_id=fixture_id("run", 121),
-        run_number=121,
+        run_number=1,
         agent_version_label="v2",
         receipt=RECEIPTS[0],
     ),
     after=s.VerificationSide(
         call_id=fixture_id("call", 129),
         run_id=VERIFICATION_RUN_ID,
-        run_number=129,
+        run_number=3,
         agent_version_label="v3",
         receipt=receipt(6, _FIXED_TURN),
     ),

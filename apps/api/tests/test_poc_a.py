@@ -10,6 +10,12 @@ from heckle.llm import FakeLLMClient, LLMRefusal
 from heckle.tools.relay_simulator import ScriptedJudge, simulate
 
 
+def test_duplicate_turns_cannot_validate_as_evidence():
+    turn = Turn(id="turn-1", speaker="agent", text="You're booked.", start_ms=5, end_ms=12)
+    quote = Citation(turn_id=turn.id, quote=turn.text, at_ms=6)
+    assert not validate_receipt([quote, quote], {turn.id: turn})
+
+
 @pytest.mark.parametrize("bug", [True, False])
 def test_booking_over_relay(tmp_path: Path, bug: bool) -> None:
     run = simulate(tmp_path, agent_bug=bug)

@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -77,6 +78,25 @@ async def test_gemini_maps_refusal_modes(gemini):
     sdk.models.generate_content.return_value = response('{"result":"invalid"}')
     with pytest.raises(LLMRefusal, match="invalid_output"):
         await client.structured("Check", Result)
+
+
+async def test_gemini_logs_cumulative_provider_usage(gemini, capsys):
+    from heckle.core.logging import configure_logging
+
+    configure_logging()
+    client, sdk, _, _ = gemini
+    first, last = response("A"), response("B")
+    first.usage_metadata = types.GenerateContentResponseUsageMetadata(
+        prompt_token_count=30, candidates_token_count=2
+    )
+    last.usage_metadata = types.GenerateContentResponseUsageMetadata(
+        candidates_token_count=5, thoughts_token_count=3
+    )
+    sdk.models.generate_content_stream.return_value = items(first, last)
+    assert [chunk async for chunk in client.stream("Check")] == ["A", "B"]
+    logged = json.loads(capsys.readouterr().out)
+    assert (logged["input_tokens"], logged["output_tokens"]) == (30, 8)
+    assert logged["duration_ms"] >= 0
 
 
 async def test_list_models_uses_provider_key(gemini, capsys):

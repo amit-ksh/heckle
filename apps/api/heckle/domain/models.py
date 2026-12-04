@@ -258,6 +258,7 @@ class Run(WorkspaceRecord, UpdatedRecord):
     __tablename__ = "runs"
     __table_args__ = (
         UniqueConstraint("id", "workspace_id"),
+        UniqueConstraint("workspace_id", "number"),
         workspace_fk("agent_version_id", "agent_versions"),
         workspace_fk("gauntlet_id", "gauntlets"),
         workspace_fk("scenario_id", "scenarios"),
@@ -267,6 +268,7 @@ class Run(WorkspaceRecord, UpdatedRecord):
     )
 
     id: Mapped[str] = entity_id("run")
+    number: Mapped[int]
     agent_version_id: Mapped[str] = mapped_column(String(40))
     gauntlet_id: Mapped[str | None] = mapped_column(String(40))
     scenario_id: Mapped[str | None] = mapped_column(String(40))
@@ -295,6 +297,8 @@ class Call(WorkspaceRecord, UpdatedRecord):
     started_at: Mapped[datetime | None]
     ended_at: Mapped[datetime | None]
     recording_key: Mapped[str | None]
+    actual_cost: Mapped[Decimal] = mapped_column(server_default="0")
+    reserved_cost: Mapped[Decimal] = mapped_column(server_default="0")
 
 
 class CallEvent(WorkspaceRecord):
@@ -334,6 +338,7 @@ class Claim(WorkspaceRecord):
     call_id: Mapped[str] = mapped_column(String(40))
     turn_id: Mapped[str]
     text: Mapped[str]
+    summary: Mapped[str | None]
     type: Mapped[str]
     outcome: Mapped[ClaimOutcome]
     reasoning: Mapped[str]
@@ -379,6 +384,7 @@ class Finding(WorkspaceRecord, UpdatedRecord):
     verdict_id: Mapped[str | None] = mapped_column(String(40))
     claim_id: Mapped[str | None] = mapped_column(String(40))
     category: Mapped[str]
+    dimensions: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     severity: Mapped[Severity]
     status: Mapped[FindingStatus] = mapped_column(server_default=FindingStatus.OPEN)
     likely_cause: Mapped[str]

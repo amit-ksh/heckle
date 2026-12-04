@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from heckle.core.config import Settings
+from heckle.core.logging import timing
 from heckle.domain import models as m
 from heckle.domain.repo import (
     AgentRepository,
@@ -23,8 +24,10 @@ from heckle.gateway.heckler import PersonaId
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient
+from heckle.llm.usage import TokenUsage
 from heckle.telephony.numbers import NumberError, normalise_number
 from heckle.telephony.provider import DialCall, create_provider
+from heckle.workers.costs import record_costs, reserve_cost
 from heckle.workers.limits import release, reserve
 from heckle.workers.queue import enqueue
 from heckle.workers.status import ACTIVE, record_provider_status, set_status
@@ -32,7 +35,9 @@ from heckle.workers.status import ACTIVE, record_provider_status, set_status
 log = structlog.get_logger(__name__)
 
 
-async def consume_events(session: AsyncSession, redis: ArqRedis, call: m.Call) -> list[Event]:
+async def consume_events(
+    session: AsyncSession, redis: ArqRedis, call: m.Call, settings: Settings
+) -> list[Event]:
     """Copy the relay stream under the call lock so a retry cannot append twice."""
     repo = WorkspaceScopedRepository(session, call.workspace_id, m.CallEvent)
     rows = await repo.list(m.CallEvent.call_id == call.id)
@@ -60,6 +65,12 @@ async def consume_events(session: AsyncSession, redis: ArqRedis, call: m.Call) -
             offset_ms=event.offset_ms,
             payload={"relay_seq": event.seq, "data": event.data},
         )
+    usage = TokenUsage()
+    for event in events.values():
+        if event.type == "llm_usage" and event.data.get("tier") == "fast":
+            usage.add(TokenUsage(event.data["input_tokens"], event.data["output_tokens"]))
+    if usage.input_tokens or usage.output_tokens:
+        await record_costs(session, call, settings, fast_total=usage)
     return [events[key] for key in sorted(events)]
 
 
@@ -85,6 +96,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     row,
                     status,
                     queue=ctx["queue_name"],
+                    settings=settings,
                 )
 
     provider = create_provider(settings, callback, stream_sink(redis), llm)
@@ -97,7 +109,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
             if workspace is None or call is None:
                 return
             if call.status == m.CallStatus.QUEUED:
-                run = await RunRepository(session, workspace_id).get(call.run_id)
+                run = await RunRepository(session, workspace_id).get(call.run_id, lock=True)
                 assert run is not None
                 version = await WorkspaceScopedRepository(
                     session, workspace_id, m.AgentVersion
@@ -121,7 +133,9 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     or not (authorised or public_simulation)
                     or call.scenario_snapshot.get("target_number", phone) != phone
                 ):
-                    await set_status(session, redis, call, m.CallStatus.COULDNT_CONNECT)
+                    await set_status(
+                        session, redis, call, m.CallStatus.COULDNT_CONNECT, settings=settings
+                    )
                     return
                 seconds = max(
                     1,
@@ -135,6 +149,12 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                         MAX_CALL_SECONDS,
                     ),
                 )
+                if not await reserve_cost(session, run, call, settings, seconds):
+                    log.info("call_budget_exceeded", call_id=id, run_id=run.id)
+                    await set_status(
+                        session, redis, call, m.CallStatus.CANCELLED, settings=settings
+                    )
+                    return
                 if not await reserve(
                     redis,
                     workspace_id,
@@ -147,6 +167,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     target_limit=settings.target_concurrent_calls,
                     lease_seconds=seconds + 45,
                 ):
+                    ctx["retry_reason"] = "rate_or_concurrency_limit"
                     raise Retry(defer=0.25)
                 leased_phone = phone
                 traits = call.scenario_snapshot.get("heckler", {}).get("traits", {})
@@ -166,23 +187,28 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     identity_name=call.scenario_snapshot.get("identity", {}).get("name"),
                     connection_check=bool(call.scenario_snapshot.get("connection_check")),
                 )
-                await set_status(session, redis, call, m.CallStatus.DIALING)
+                await set_status(session, redis, call, m.CallStatus.DIALING, settings=settings)
             elif call.status in ACTIVE:
                 # Never place a second call after an ambiguous provider delivery.
                 sid = call.twilio_call_sid
-                await set_status(session, redis, call, m.CallStatus.INTERRUPTED_BY_INFRA)
+                await set_status(
+                    session, redis, call, m.CallStatus.INTERRUPTED_BY_INFRA, settings=settings
+                )
 
         if request:
             try:
                 timeout = request.max_seconds + 5 if settings.telephony_mode == "simulated" else 15
-                async with asyncio.timeout(timeout):
-                    sid = await provider.place_call(request)
-            except Exception:
-                log.warning("call_placement_failed", call_id=id)
+                with timing("provider_dial", call_id=id, provider=settings.telephony_mode):
+                    async with asyncio.timeout(timeout):
+                        sid = await provider.place_call(request)
+            except Exception as exc:
+                log.warning("call_placement_failed", call_id=id, error_type=type(exc).__name__)
                 async with sessions.begin() as session:
                     call = await CallRepository(session, workspace_id).get(id, lock=True)
                     assert call is not None
-                    await set_status(session, redis, call, m.CallStatus.COULDNT_CONNECT)
+                    await set_status(
+                        session, redis, call, m.CallStatus.COULDNT_CONNECT, settings=settings
+                    )
             if sid:
                 async with sessions.begin() as session:
                     call = await CallRepository(session, workspace_id).get(id, lock=True)
@@ -196,7 +222,9 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                         if call.status not in ACTIVE:
                             break
                         if monotonic() >= deadline:
-                            await set_status(session, redis, call, m.CallStatus.TIMED_OUT)
+                            await set_status(
+                                session, redis, call, m.CallStatus.TIMED_OUT, settings=settings
+                            )
                             break
                     await asyncio.sleep(0.05 if settings.telephony_mode == "simulated" else 0.5)
         if sid and call.status in {
@@ -215,6 +243,6 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)
         assert call is not None
-        await consume_events(session, redis, call)
+        await consume_events(session, redis, call, settings)
         if call.status == m.CallStatus.JUDGING:
             await enqueue(redis, "judge", workspace_id, id, queue=ctx["queue_name"])

@@ -433,6 +433,17 @@
       },
       "Call": {
         "properties": {
+          "actual_cost_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Cost Cents"
+          },
           "audio": {
             "anyOf": [
               {
@@ -773,6 +784,17 @@
       },
       "CallSummary": {
         "properties": {
+          "actual_cost_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Cost Cents"
+          },
           "claim_counts": {
             "$ref": "#/components/schemas/ClaimCounts"
           },
@@ -923,6 +945,17 @@
                 "type": "null"
               }
             ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           },
           "text": {
             "title": "Text",
@@ -1089,6 +1122,13 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
           },
           "expected": {
             "title": "Expected",
@@ -1306,6 +1346,33 @@
       },
       "HealthResponse": {
         "properties": {
+          "llm_provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "gemini",
+                  "anthropic",
+                  "fake"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Provider"
+          },
+          "queue_depth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Depth"
+          },
           "status": {
             "const": "ok",
             "default": "ok",
