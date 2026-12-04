@@ -111,11 +111,18 @@ test.describe("app shell", () => {
     await expect(page.locator("aside.hk-side").getByRole("link", { name: /Runs/ })).toHaveAttribute("aria-current", "page");
   });
 
-  test("theme toggle switches Paper and Stage", async ({ page }) => {
+  test("theme toggle switches Light, Dark and System", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/agents");
-    await page.getByRole("tab", { name: "Stage" }).click();
+    // System is the default and follows the OS.
+    await expect(page.getByRole("tab", { name: "System" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page.getByRole("tab", { name: "Paper" }).click();
+    await page.getByRole("tab", { name: "Light" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await page.getByRole("tab", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByRole("tab", { name: "System" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   });
 
@@ -123,7 +130,6 @@ test.describe("app shell", () => {
     for (const [path, title] of [
       ["/locked", "Locked tests"],
       ["/reports", "Report cards"],
-      ["/settings", "Settings"],
     ] as const) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
@@ -146,6 +152,71 @@ test.describe("app shell", () => {
     await expect(page.getByText("Clinic booking line").first()).toBeVisible();
     const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+  });
+});
+
+test.describe("account menu and settings", () => {
+  test("avatar menu is keyboard accessible and holds the account actions", async ({ page }) => {
+    await page.goto("/agents");
+    const button = page.getByRole("button", { name: "Account menu" });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "Account" });
+    await expect(menu).toBeVisible();
+    await expect(page.getByText("Dev User")).toBeVisible();
+    await expect(page.getByText("dev@heckle.local")).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem", { name: "Manage account" })).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(menu.getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(button).toBeFocused();
+
+    await button.click();
+    await menu.getByRole("menuitemradio", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await menu.getByRole("menuitem", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`open menu has readable hover and no axe violations in ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
+      await page.goto("/agents");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByRole("button", { name: "Account menu" }).click();
+      const item = page.getByRole("menuitem", { name: "Manage account" });
+      await item.hover();
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+      await page.screenshot({ path: `${SHOTS}/user-menu-${theme}.png` });
+    });
+  }
+
+  for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as const) {
+    test(`settings page sections at ${name} have no axe violations`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height });
+      await page.goto("/settings");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+      await expect(page.getByText("Personal workspace").first()).toBeVisible();
+      await expect(page.getByTestId("telephony-status")).toHaveText("Simulated calls (no Twilio connected)");
+      await expect(page.getByText("Contradicted claims")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Delete workspace" })).toBeDisabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+      await page.screenshot({ path: `${SHOTS}/settings-${name}.png`, fullPage: true });
+    });
+  }
+
+  test("claiming a public heckle after sign-up opens its report", async ({ page }) => {
+    await page.goto("/claim?claim=signup_demo_token_900&heckle=pub_00000000000000000000000900");
+    await expect(page).toHaveURL(new RegExp(`/runs/${RUN_ID}$`), { timeout: 10_000 });
   });
 });
 

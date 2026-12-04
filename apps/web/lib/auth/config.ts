@@ -15,9 +15,11 @@ export const SIGN_IN_PATH = "/sign-in";
 export const SIGN_UP_PATH = "/sign-up";
 export const SSO_CALLBACK_PATH = "/sso-callback";
 export const HOME_PATH = "/runs";
+/** Signed-in page that redeems a public heckle's sign-up token (see `?claim=` on sign-up). */
+export const CLAIM_PATH = "/claim";
 
 /** URL prefixes behind auth (the `(app)` route group). Marketing, /r/[token] and /get-heckled stay public. */
-export const APP_ROUTES = ["/agents", "/gauntlets", "/hecklers", "/runs", "/findings", "/locked", "/reports", "/settings"] as const;
+export const APP_ROUTES = ["/agents", "/gauntlets", "/hecklers", "/runs", "/findings", "/locked", "/reports", "/settings", "/claim"] as const;
 
 export const isAppPath = (path: string) => APP_ROUTES.some((r) => path === r || path.startsWith(`${r}/`));
 

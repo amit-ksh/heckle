@@ -76,7 +76,7 @@ function RunBody({ run }: { run: S["Run"] }) {
         <div className="rv__titles">
           <p className="rv__crumb hk-mono">
             <Link href="/runs">Runs</Link>
-            {` / #${run.number ?? "?"}`}
+            {run.number != null ? ` / #${run.number}` : ""}
           </p>
           <div className="rv__titlerow">
             <h1 className="rv__title">{run.agent_name}</h1>
@@ -153,10 +153,10 @@ function RunBody({ run }: { run: S["Run"] }) {
         <StatTile
           label="Agent latency p50"
           index="004"
-          value={p50 != null ? Number((p50 / 1000).toFixed(1)) : "—"}
+          value={p50 == null ? "—" : p50 < 100 ? "<0.1" : Number((p50 / 1000).toFixed(1))}
           unit={p50 != null ? "s" : undefined}
           decimals={1}
-          countUp
+          countUp={p50 == null || p50 >= 100}
           delta={p95 != null ? `${formatMs(p95)} at p95` : "No timing data yet"}
         />
       </div>

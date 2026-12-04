@@ -1,5 +1,6 @@
 "use client";
 
+import { runLabel } from "@/components/runs/format";
 import Link from "next/link";
 import { Badge, Button, LiveStatus, RunTable, StatTile, type RunRow } from "@heckle/ui";
 import { useRunEvents } from "@/lib/api/events";
@@ -32,7 +33,7 @@ export function RunDetail({ id }: { id: string }) {
         return (
           <>
             <PageHeader
-              eyebrow={`Run #${run.number ?? "?"}`}
+              eyebrow={runLabel(run.number)}
               title={run.agent_name}
               description={`Gauntlet run against ${run.agent_version_label}. ${run.calls.length} calls.`}
               actions={

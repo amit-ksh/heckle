@@ -9,7 +9,7 @@ import { QueryState } from "@/components/shell/query-state";
 import type { Schemas } from "@/lib/api/client";
 import { useGetWorkspaceStats, useListGauntlets, useListRuns } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
-import { startedLabel } from "./format";
+import { runLabel, startedLabel } from "./format";
 
 type S = Schemas;
 
@@ -31,14 +31,24 @@ export function RunsList() {
   );
 }
 
-/** Workspace-wide numbers from GET /workspace/stats. */
+/**
+ * Workspace-wide numbers from GET /workspace/stats. The tile is always rendered, with a dash until
+ * the numbers arrive: if it only appeared once loaded, it pushed the runs table down mid-click and
+ * a click aimed at a row landed on empty space (the old flaky "list shows the run and opens it").
+ */
 function WorkspaceTiles() {
   const stats = useGetWorkspaceStats();
-  // Stats are a nicety: while loading or on error the runs table still renders.
-  if (!stats.data) return null;
+  const value = stats.data?.fixes_verified;
   return (
     <div className="stats rl__tiles" aria-label="Workspace stats">
-      <StatTile label="Fixes verified (7 days)" index="001" value={stats.data.fixes_verified} countUp tone="lime" delta="Locked failures now passing" />
+      <StatTile
+        label="Fixes verified (7 days)"
+        index="001"
+        value={value ?? "—"}
+        countUp={value != null}
+        tone="lime"
+        delta="Locked failures now passing"
+      />
     </div>
   );
 }
@@ -112,7 +122,7 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
                     }}
                   >
                     <td className="hk-table__num">
-                      <Link href={`/runs/${r.id}`} className="hk-link" onClick={(e) => e.stopPropagation()}>{`Run #${r.number ?? "?"}`}</Link>
+                      <Link href={`/runs/${r.id}`} className="hk-link" onClick={(e) => e.stopPropagation()}>{runLabel(r.number)}</Link>
                     </td>
                     <td className="hk-table__scn">{r.agent_name}</td>
                     <td>

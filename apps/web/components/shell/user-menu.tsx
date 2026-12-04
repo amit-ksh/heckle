@@ -1,53 +1,146 @@
 "use client";
 
-import { UserButton } from "@clerk/nextjs";
-import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "@heckle/ui";
-import { CLERK_KEY } from "@/lib/auth/config";
+import { THEME_OPTIONS, useTheme } from "@/components/theme-provider";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 
-function MockUserMenu() {
-  const { user, signOut } = useAppAuth();
+export const initialOf = (name: string | undefined | null): string => (name ?? "?").trim().slice(0, 1).toUpperCase() || "?";
+
+/** Round avatar: the Clerk photo when there is one, else the initial. */
+export function Avatar({ name, imageUrl, size = 34 }: { name: string; imageUrl?: string; size?: number }) {
+  return imageUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element -- remote Clerk avatar, no loader configured
+    <img className="usermenu__avatar" src={imageUrl} alt="" width={size} height={size} style={{ width: size, height: size }} />
+  ) : (
+    <span className="usermenu__avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: Math.round(size * 0.41) }}>
+      {initialOf(name)}
+    </span>
+  );
+}
+
+/**
+ * Our own account menu, in place of Clerk's UserButton popover (unreadable in dark mode).
+ * Header with who is signed in, Settings, Manage account, theme choice and Sign out.
+ */
+export function UserMenu() {
+  const { user, signOut, manageAccount } = useAppAuth();
+  const { preference, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  const items = () => Array.from(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+
+  // Focus the first item on open.
+  useEffect(() => {
+    if (open) items()[0]?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !root.current?.contains(e.target as Node)) setOpen(false);
+    const onDown = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
 
+  function close(refocus = true) {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  }
+
+  function onKeyDown(e: React.KeyboardEvent) {
+    if (!open) return;
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => {
+      e.preventDefault();
+      list[(i + list.length) % list.length]?.focus();
+    };
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    } else if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(-1);
+    else if (e.key === "Tab") close(false);
+  }
+
+  const name = user?.name ?? "Account";
+
   return (
-    <div className="usermenu" ref={root}>
-      <button type="button" className="usermenu__btn" aria-haspopup="menu" aria-expanded={open} aria-label="Account menu" onClick={() => setOpen((v) => !v)}>
-        <span className="usermenu__avatar" aria-hidden="true">
-          {(user?.name ?? "?").slice(0, 1).toUpperCase()}
-        </span>
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- key events bubble from the focusable menu items
+    <div className="usermenu" ref={root} onKeyDown={onKeyDown}>
+      <button
+        ref={button}
+        type="button"
+        className="usermenu__btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label="Account menu"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Avatar name={name} imageUrl={user?.imageUrl} />
       </button>
       {open ? (
-        <div className="usermenu__pop" role="menu">
+        <div className="usermenu__pop" id={menuId}>
           <div className="usermenu__who">
-            <b>{user?.name}</b>
-            <span>{user?.email}</span>
+            <Avatar name={name} imageUrl={user?.imageUrl} size={40} />
+            <div className="usermenu__whotext">
+              <b>{name}</b>
+              <span>{user?.email}</span>
+            </div>
           </div>
-          <button type="button" role="menuitem" className="usermenu__item" onClick={() => void signOut()}>
-            <Icon name="arrow" size={16} />
-            Sign out
-          </button>
+          <div role="menu" aria-label="Account" ref={menu} className="usermenu__list">
+            <Link href="/settings" role="menuitem" className="usermenu__item" onClick={() => close(false)}>
+              <Icon name="settings" size={16} />
+              Settings
+            </Link>
+            <button
+              type="button"
+              role="menuitem"
+              className="usermenu__item"
+              onClick={() => {
+                close(false);
+                manageAccount();
+              }}
+            >
+              <Icon name="user" size={16} />
+              Manage account
+            </button>
+            <div role="group" aria-label="Theme" className="usermenu__group">
+              <span className="usermenu__grouplabel" aria-hidden="true">
+                Theme
+              </span>
+              <div className="usermenu__themes">
+                {THEME_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={preference === o.id}
+                    className="usermenu__opt"
+                    onClick={() => setPreference(o.id)}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button type="button" role="menuitem" className="usermenu__item usermenu__item--out" onClick={() => void signOut()}>
+              <Icon name="arrow" size={16} />
+              Sign out
+            </button>
+          </div>
         </div>
       ) : null}
     </div>
   );
-}
-
-/** Clerk's UserButton (restyled via the provider's `appearance`), or the mock menu in the dev bypass. */
-export function UserMenu() {
-  return CLERK_KEY ? <UserButton /> : <MockUserMenu />;
 }

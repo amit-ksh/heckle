@@ -68,8 +68,21 @@ export const useGetScenarioRegeneration = (scenarioId: string | undefined, jobId
     refetchInterval: (q) => (q.state.data && q.state.data.status !== "queued" ? false : intervalMs),
   });
 
-export const useGetGauntlet = (id: string | undefined) =>
-  useQuery({ queryKey: qk.gauntlet(id ?? ""), enabled: !!id, queryFn: () => unwrap(api.GET("/gauntlets/{id}", idParam(id!))) });
+/** How often a gauntlet that is still being written is re-read. */
+export const GAUNTLET_POLL_MS = 1000;
+
+/**
+ * Generation is asynchronous: while `generation_status` is "queued" the gauntlet is polled until it is
+ * ready or failed. `fresh` always refetches on mount (a cached copy may predate generation finishing).
+ */
+export const useGetGauntlet = (id: string | undefined, opts?: { fresh?: boolean }) =>
+  useQuery({
+    queryKey: qk.gauntlet(id ?? ""),
+    enabled: !!id,
+    queryFn: () => unwrap(api.GET("/gauntlets/{id}", idParam(id!))),
+    refetchOnMount: opts?.fresh ? "always" : true,
+    refetchInterval: (q) => (q.state.data?.generation_status === "queued" ? GAUNTLET_POLL_MS : false),
+  });
 
 export const useListHecklers = (limit?: number) =>
   useQuery({ queryKey: [...qk.hecklers, { limit }], queryFn: () => unwrap(api.GET("/hecklers", { params: { query: { limit } } })) });

@@ -328,7 +328,10 @@ function Timeline({ call, durationMs }: { call: S["Call"]; durationMs: number })
   const rows: [string, string][] = [
     ["Latency p50", ms(m.latency_p50_ms)],
     ["Latency p95", ms(m.latency_p95_ms)],
-    ["Agent latency p50 · p95", `${ms(m.agent_latency_p50_ms)} · ${ms(m.agent_latency_p95_ms)}`],
+    [
+      m.evidence_timing === "relay_events" ? "Agent latency p50 · p95 (simulated)" : "Agent latency p50 · p95",
+      `${ms(m.agent_latency_p50_ms)} · ${ms(m.agent_latency_p95_ms)}`,
+    ],
     ["Heckler latency p50 · p95", `${ms(m.heckler_latency_p50_ms)} · ${ms(m.heckler_latency_p95_ms)}`],
     ["Dead air (longest silence)", m.longest_silence_ms != null ? formatMs(m.longest_silence_ms) : "n/a"],
     ["Overlaps", String(m.overlap_count)],

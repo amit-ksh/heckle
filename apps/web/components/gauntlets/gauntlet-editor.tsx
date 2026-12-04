@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
 import { EmptyState } from "@/components/shell/empty-state";
 import { ConfirmDialog } from "./overlay";
+import { GeneratingGauntlet, GenerationFailed } from "./generation-state";
 import { ScenarioCard, validateScenario, type ScenarioErrors } from "./scenario-card";
 import { useDirtyGuard } from "./use-dirty-guard";
 import "../agents/agents.css";
@@ -40,7 +41,25 @@ function changedScenarios(base: Gauntlet, draft: Draft): Set<string> {
 
 export function GauntletEditor({ id }: { id: string }) {
   const q = useGetGauntlet(id);
-  return <QueryState query={q}>{(g) => <Editor key={g.id} gauntlet={g} />}</QueryState>;
+  return (
+    <QueryState query={q}>
+      {(g) =>
+        g.generation_status === "queued" ? (
+          <>
+            <PageHeader index="002" eyebrow="Gauntlet" title={g.name} description="Writing scenarios for your agent." />
+            <GeneratingGauntlet name={g.name} />
+          </>
+        ) : g.generation_status === "failed" ? (
+          <>
+            <PageHeader index="002" eyebrow="Gauntlet" title={g.name} description="Generation didn't finish." />
+            <GenerationFailed gauntlet={g} />
+          </>
+        ) : (
+          <Editor key={g.id} gauntlet={g} />
+        )
+      }
+    </QueryState>
+  );
 }
 
 function Editor({ gauntlet }: { gauntlet: Gauntlet }) {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, CallLoader, Eyebrow, Field, Frame, Icon, Receipt } from "@heckle/ui";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { clock, speakerLabel } from "@/components/runs/format";
@@ -47,7 +47,10 @@ export function GetHeckledFlow({ initialNumber = "", pollMs = 1500 }: Props) {
   const [about, setAbout] = useState("");
   const [attested, setAttested] = useState(false);
   const [errors, setErrors] = useState<{ phone?: string; about?: string; attested?: string }>({});
-  const started = heckle.isSuccess;
+  /** The last request sent, so "Try again" re-submits the same number rather than asking for it again. */
+  const lastRequest = useRef<Schemas["PublicHeckleRequest"] | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const started = heckle.isSuccess || (retrying && heckle.isPending);
   const status = useGetPublicHeckle(heckle.data?.id, { intervalMs: pollMs });
   const state = status.data?.status ?? heckle.data?.status ?? "queued";
   const phase = PHASE_OF[state] ?? 0;
@@ -63,14 +66,26 @@ export function GetHeckledFlow({ initialNumber = "", pollMs = 1500 }: Props) {
     if (!attested) next.attested = "Confirm you own this number or have permission to test it.";
     setErrors(next);
     if (!number || Object.keys(next).length) return;
+    const request = { phone_number: number, phone_region: "US", agent_description: about.trim() };
+    lastRequest.current = request;
     heckle.mutate(
-      { phone_number: number, phone_region: "US", agent_description: about.trim() },
+      request,
       {
         onError: (err) => {
           if (err instanceof ApiError && (err.code === "blocked_number" || err.code === "validation_error")) setErrors({ phone: err.message });
         },
       },
     );
+  }
+
+  function tryAgain() {
+    const request = lastRequest.current;
+    if (!request) {
+      heckle.reset();
+      return;
+    }
+    setRetrying(true);
+    heckle.mutate(request, { onSettled: () => setRetrying(false) });
   }
 
   const err = heckle.error instanceof ApiError ? heckle.error : null;
@@ -166,7 +181,7 @@ export function GetHeckledFlow({ initialNumber = "", pollMs = 1500 }: Props) {
             <p className="pub__lede">
               The call never connected, so nothing was judged. That says nothing about your agent. Check the number, make sure the line is up, and try again.
             </p>
-            <Button type="button" variant="primary" onClick={() => heckle.reset()}>
+            <Button type="button" variant="primary" onClick={tryAgain}>
               Try again
             </Button>
           </div>
@@ -186,15 +201,16 @@ export function GetHeckledFlow({ initialNumber = "", pollMs = 1500 }: Props) {
           </div>
         </Frame>
       ) : (
-        <Teaser teaser={status.data?.teaser ?? null} signupToken={status.data?.signup_token ?? null} />
+        <Teaser teaser={status.data?.teaser ?? null} signupToken={status.data?.signup_token ?? null} heckleId={heckle.data?.id ?? null} />
       )}
     </main>
   );
 }
 
-function Teaser({ teaser, signupToken }: { teaser: Schemas["Receipt"] | null; signupToken: string | null }) {
+function Teaser({ teaser, signupToken, heckleId }: { teaser: Schemas["Receipt"] | null; signupToken: string | null; heckleId: string | null }) {
   const moment = teaser?.evidence[teaser.evidence.length - 1];
-  const href = signupToken ? `/sign-up?claim=${encodeURIComponent(signupToken)}` : "/sign-up";
+  // The claim needs both: the token proves it, the id says which heckle to claim.
+  const href = signupToken ? `/sign-up?claim=${encodeURIComponent(signupToken)}${heckleId ? `&heckle=${encodeURIComponent(heckleId)}` : ""}` : "/sign-up";
   return (
     <section className="pub__form" data-testid="heckle-teaser" aria-label="Your heckle">
       <h2 className="pub__h">Your heckler has hung up.</h2>

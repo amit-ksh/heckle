@@ -1,5 +1,6 @@
 "use client";
 
+import { runLabel } from "@/components/runs/format";
 import { useState } from "react";
 import { Badge, Verdict, type Outcome } from "@heckle/ui";
 import { SelectField } from "@/components/agents/controls";
@@ -95,8 +96,8 @@ export function VersionCompare({ agent }: { agent: S["Agent"] }) {
           <thead>
             <tr>
               <th scope="col">Scenario</th>
-              <th scope="col">{`${label(fromId)} · run #${fromRun.number ?? "?"}`}</th>
-              <th scope="col">{`${label(toId)} · run #${toRun.number ?? "?"}`}</th>
+              <th scope="col">{`${label(fromId)} · ${runLabel(fromRun.number).toLowerCase()}`}</th>
+              <th scope="col">{`${label(toId)} · ${runLabel(toRun.number).toLowerCase()}`}</th>
               <th scope="col">Change</th>
             </tr>
           </thead>

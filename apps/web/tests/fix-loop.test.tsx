@@ -206,7 +206,7 @@ describe("get heckled", () => {
     expect(live).toBeInTheDocument();
     expect(await screen.findByTestId("heckle-teaser")).toBeInTheDocument();
     const links = screen.getAllByRole("link", { name: "Sign up to see the full report" });
-    expect(links[0]).toHaveAttribute("href", `/sign-up?claim=${fx.SIGNUP_TOKEN}`);
+    expect(links[0]).toHaveAttribute("href", `/sign-up?claim=${fx.SIGNUP_TOKEN}&heckle=${fx.fixtureId("pub", 900)}`);
     // The real teaser receipt from the API, with speaker labels.
     expect(screen.getAllByText(/Caller|Agent/).length).toBeGreaterThan(0);
   });

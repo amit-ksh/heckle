@@ -10,6 +10,8 @@ if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 const config: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@heckle/ui"],
+  // Keep the dev "N" bubble off the sidebar's Settings item.
+  devIndicators: { position: "bottom-right" },
 };
 
 export default config;
