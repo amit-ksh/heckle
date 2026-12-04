@@ -936,6 +936,18 @@
           "metrics": {
             "$ref": "#/components/schemas/CallMetrics"
           },
+          "purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
           "run_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Run Id",
@@ -1013,6 +1025,7 @@
           "duration_ms",
           "started_at",
           "ended_at",
+          "purged_at",
           "audio",
           "summary",
           "turns",
@@ -1064,6 +1077,200 @@
         "title": "CallAudio",
         "type": "object"
       },
+      "CallImport": {
+        "properties": {
+          "actual_cost_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Cost Cents"
+          },
+          "agent_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallAudio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "claim_counts": {
+            "$ref": "#/components/schemas/ClaimCounts"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/Claim"
+            },
+            "title": "Claims",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "drafted_scenario_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drafted Scenario Id"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "heckler_name": {
+            "title": "Heckler Name",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/CallMetrics"
+          },
+          "purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
+          "run_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scenario_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "scenario_title": {
+            "title": "Scenario Title",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "truth_ledger": {
+            "items": {
+              "$ref": "#/components/schemas/TruthChange"
+            },
+            "title": "Truth Ledger",
+            "type": "array"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerdictOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdicts": {
+            "items": {
+              "$ref": "#/components/schemas/Verdict"
+            },
+            "title": "Verdicts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "run_id",
+          "scenario_id",
+          "scenario_title",
+          "heckler_name",
+          "status",
+          "verdict",
+          "claim_counts",
+          "duration_ms",
+          "started_at",
+          "ended_at",
+          "purged_at",
+          "audio",
+          "summary",
+          "turns",
+          "truth_ledger",
+          "metrics",
+          "claims",
+          "verdicts",
+          "agent_id",
+          "created_at",
+          "drafted_scenario_id"
+        ],
+        "title": "CallImport",
+        "type": "object"
+      },
       "CallMetrics": {
         "properties": {
           "agent_latency_p50_ms": {
@@ -1093,7 +1300,8 @@
               {
                 "enum": [
                   "relay_events",
-                  "audio"
+                  "audio",
+                  "imported"
                 ],
                 "type": "string"
               },
@@ -1275,6 +1483,20 @@
               }
             ],
             "title": "Talk Ratio"
+          },
+          "voice_activity": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpeechSpan"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Activity"
           }
         },
         "required": [
@@ -1381,6 +1603,18 @@
             "title": "Id",
             "type": "string"
           },
+          "purged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purged At"
+          },
           "run_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Run Id",
@@ -1432,7 +1666,8 @@
           "claim_counts",
           "duration_ms",
           "started_at",
-          "ended_at"
+          "ended_at",
+          "purged_at"
         ],
         "title": "CallSummary",
         "type": "object"
@@ -3024,6 +3259,21 @@
         "title": "Identity",
         "type": "object"
       },
+      "ImportScenarioCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "gauntlet_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Gauntlet Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gauntlet_id"
+        ],
+        "title": "ImportScenarioCreate",
+        "type": "object"
+      },
       "JsonValue": {},
       "LastRun": {
         "properties": {
@@ -3236,6 +3486,34 @@
           "next_cursor"
         ],
         "title": "Page[Agent]",
+        "type": "object"
+      },
+      "Page_CallImport_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallImport"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[CallImport]",
         "type": "object"
       },
       "Page_Finding_": {
@@ -4434,6 +4712,14 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
           }
         },
         "required": [
@@ -4448,6 +4734,7 @@
           "claims_to_watch_for",
           "severity",
           "max_call_duration_ms",
+          "truth_facts",
           "id",
           "gauntlet_id"
         ],
@@ -4523,6 +4810,14 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
           }
         },
         "required": [
@@ -4720,6 +5015,21 @@
               }
             ],
             "title": "Title"
+          },
+          "truth_facts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TruthFact"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truth Facts"
           }
         },
         "title": "ScenarioUpdate",
@@ -5304,6 +5614,36 @@
         "title": "WorkspaceStats",
         "type": "object"
       },
+      "WorkspaceUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "redact_report_cards": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redact Report Cards"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
+          }
+        },
+        "title": "WorkspaceUpdate",
+        "type": "object"
+      },
       "WorkspaceUsage": {
         "properties": {
           "credits_granted": {
@@ -5359,6 +5699,14 @@
             "title": "Plan",
             "type": "string"
           },
+          "redact_report_cards": {
+            "title": "Redact Report Cards",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "title": "Retention Days",
+            "type": "integer"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -5376,7 +5724,9 @@
           "plan",
           "role",
           "member_count",
-          "telephony_mode"
+          "telephony_mode",
+          "redact_report_cards",
+          "retention_days"
         ],
         "title": "WorkspaceView",
         "type": "object"
@@ -6173,6 +6523,399 @@
         "summary": "Generate Gauntlet",
         "tags": [
           "gauntlets"
+        ]
+      }
+    },
+    "/agents/{id}/imports": {
+      "get": {
+        "operationId": "listCallImports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Pass next_cursor from the preceding page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Pass next_cursor from the preceding page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CallImport_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Call Imports",
+        "tags": [
+          "callImports"
+        ]
+      },
+      "post": {
+        "operationId": "createCallImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "speaker": {
+                          "enum": [
+                            "agent",
+                            "caller"
+                          ],
+                          "title": "Speaker",
+                          "type": "string"
+                        },
+                        "start_ms": {
+                          "anyOf": [
+                            {
+                              "maximum": 2147483647,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Start Ms"
+                        },
+                        "text": {
+                          "minLength": 1,
+                          "title": "Text",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "speaker",
+                        "text"
+                      ],
+                      "title": "ImportTurn",
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "properties": {
+                      "transcript": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "speaker": {
+                                  "enum": [
+                                    "agent",
+                                    "caller"
+                                  ],
+                                  "title": "Speaker",
+                                  "type": "string"
+                                },
+                                "start_ms": {
+                                  "anyOf": [
+                                    {
+                                      "maximum": 2147483647,
+                                      "minimum": 0,
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "title": "Start Ms"
+                                },
+                                "text": {
+                                  "minLength": 1,
+                                  "title": "Text",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "speaker",
+                                "text"
+                              ],
+                              "title": "ImportTurn",
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "transcript"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "audio": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "transcript": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "transcript"
+                ],
+                "type": "object"
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Create Call Import",
+        "tags": [
+          "callImports"
         ]
       }
     },
@@ -8521,6 +9264,232 @@
         ]
       }
     },
+    "/imports/{id}": {
+      "get": {
+        "operationId": "getCallImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallImport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Call Import",
+        "tags": [
+          "callImports"
+        ]
+      }
+    },
+    "/imports/{id}/scenario": {
+      "post": {
+        "operationId": "createScenarioFromImport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportScenarioCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Scenario"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Create Scenario From Import",
+        "tags": [
+          "callImports"
+        ]
+      }
+    },
     "/locked-tests": {
       "get": {
         "operationId": "listLockedTests",
@@ -8672,6 +9641,117 @@
           }
         ],
         "summary": "List Locked Tests",
+        "tags": [
+          "verification"
+        ]
+      }
+    },
+    "/locked-tests/{id}": {
+      "delete": {
+        "operationId": "deleteLockedTest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Delete Locked Test",
         "tags": [
           "verification"
         ]
@@ -11299,6 +12379,90 @@
           }
         ],
         "summary": "Get Workspace",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "patch": {
+        "operationId": "updateWorkspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Update Workspace",
         "tags": [
           "workspace"
         ]
