@@ -8,9 +8,11 @@ from secrets import token_urlsafe
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import fixtures as demo
+from heckle.api.gauntlets import heckler_fields, save_scenario
 from heckle.domain import models as m
 from heckle.domain.repo import RunRepository, WorkspaceScopedRepository
 from heckle.domain.seed import seed_starter_hecklers
+from heckle.workers.generation import fallback
 
 
 async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
@@ -26,6 +28,13 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
     agent = demo.AGENT
     agents = WorkspaceScopedRepository(session, workspace_id, m.Agent)
     if await agents.get(key(agent.id)) is not None:
+        await seed_custom_examples(
+            session,
+            workspace_id,
+            key(agent.id),
+            key(demo.CUSTOM_HECKLER_ID),
+            key(demo.SECURITY_GAUNTLET_ID),
+        )
         return
     offset = datetime.now(UTC) - timedelta(minutes=10) - demo.STAMP
     project = await WorkspaceScopedRepository(session, workspace_id, m.Project).add(
@@ -39,6 +48,8 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         description=agent.description,
         language=agent.language,
         prompt=agent.prompt,
+        simulated_agent_bug=agent.simulated_agent_bug,
+        simulated_security_bug=agent.simulated_security_bug,
         created_at=agent.created_at + offset,
         updated_at=agent.updated_at + offset,
     )
@@ -206,3 +217,33 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         share_token=f"{workspace_id}.{token_urlsafe(32)}",
         created_at=demo.STAMP + offset,
     )
+
+    await seed_custom_examples(
+        session,
+        workspace_id,
+        key(agent.id),
+        key(demo.CUSTOM_HECKLER_ID),
+        key(demo.SECURITY_GAUNTLET_ID),
+    )
+
+
+async def seed_custom_examples(
+    session: AsyncSession,
+    workspace_id: str,
+    agent_id: str,
+    heckler_id: str,
+    gauntlet_id: str,
+) -> None:
+    hecklers = WorkspaceScopedRepository(session, workspace_id, m.Heckler)
+    if await hecklers.get(heckler_id) is None:
+        fields = await heckler_fields(
+            session,
+            workspace_id,
+            demo.CUSTOM_HECKLER.model_dump(mode="json", exclude_unset=True),
+        )
+        await hecklers.add(id=heckler_id, **fields)
+    gauntlets = WorkspaceScopedRepository(session, workspace_id, m.Gauntlet)
+    if await gauntlets.get(gauntlet_id) is None:
+        await gauntlets.add(id=gauntlet_id, agent_id=agent_id, name="Security basics")
+        for scenario in fallback(5, "security").scenarios:
+            await save_scenario(session, workspace_id, scenario, gauntlet_id=gauntlet_id)

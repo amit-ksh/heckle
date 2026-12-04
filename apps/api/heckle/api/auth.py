@@ -1,6 +1,7 @@
 """Verify Clerk session tokens and provision workspace membership."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
 from typing import Annotated, Any, cast
@@ -15,8 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError
+from heckle.api.permissions import PERMISSIONS, Action, Role, require_permission
 from heckle.core.config import Settings
-from heckle.domain.models import Member, Project, Workspace
+from heckle.domain.models import AuditLog, Member, Project, Workspace
 
 bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
 
@@ -25,7 +27,7 @@ bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
 class RequestContext:
     workspace_id: str
     member_id: str
-    role: str
+    role: Role
 
 
 class ClerkVerifier:
@@ -85,54 +87,116 @@ class ClerkVerifier:
         return claims
 
 
+def clerk_role(value: str) -> Role:
+    match value.removeprefix("org:"):
+        case "admin":
+            return "admin"
+        case "member":
+            return "tester"
+        case _:
+            return "viewer"
+
+
+async def provision_workspace(session: AsyncSession, scope: str, name: str) -> str:
+    workspace_id = await session.scalar(select(Workspace.id).where(Workspace.clerk_org_id == scope))
+    if workspace_id is not None:
+        return workspace_id
+    statement = insert(Workspace).values(clerk_org_id=scope, name=name)
+    workspace_id = await session.scalar(
+        statement.on_conflict_do_nothing(index_elements=[Workspace.clerk_org_id]).returning(
+            Workspace.id
+        )
+    )
+    if workspace_id is None:
+        workspace_id = await session.scalar(
+            select(Workspace.id).where(Workspace.clerk_org_id == scope)
+        )
+    else:
+        session.add(Project(workspace_id=workspace_id, name="Default project"))
+    assert workspace_id is not None
+    return workspace_id
+
+
+async def find_member(session: AsyncSession, workspace_id: str, user_id: str) -> Member | None:
+    return await session.scalar(
+        select(Member)
+        .where(Member.workspace_id == workspace_id, Member.clerk_user_id == user_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def sync_member(
+    session: AsyncSession,
+    workspace_id: str,
+    user_id: str,
+    role: Role,
+    *,
+    event_at: int | None = None,
+    removed: bool = False,
+    name: str | None = None,
+    email: str | None = None,
+) -> Member:
+    await session.execute(
+        select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
+    )
+    member = await find_member(session, workspace_id, user_id)
+    previous = member.role if member and not member.removed else None
+    if member is not None and member.clerk_event_at is not None:
+        if (
+            event_at is None
+            or event_at < member.clerk_event_at
+            or (event_at == member.clerk_event_at and (member.removed or not removed))
+        ):
+            return member
+    if member is None:
+        member = Member(workspace_id=workspace_id, clerk_user_id=user_id)
+        session.add(member)
+    member.role, member.removed, member.clerk_event_at = role, removed, event_at
+    if event_at is not None:
+        member.name, member.email = (None, None) if removed else (name, email)
+    await session.flush()
+    current = None if removed else role
+    if previous != current:
+        session.add(
+            AuditLog(
+                workspace_id=workspace_id,
+                actor="clerk" if event_at is not None else member.id,
+                action="member.removed" if removed else "member.synced",
+                target=member.id,
+                details={"previous_role": previous, "role": current},
+            )
+        )
+    return member
+
+
 async def _membership(session: AsyncSession, claims: dict[str, Any]) -> RequestContext:
     user_id = claims["sub"]
     org = claims.get("o", {})
     if not isinstance(org, dict):
         raise jwt.InvalidTokenError("Invalid organisation claim")
     org_id = org.get("id", claims.get("org_id"))
-    org_role = org.get("rol", claims.get("org_role", "member"))
+    org_role = org.get("rol", claims.get("org_role", ""))
     if org_id is not None and (
         not isinstance(org_id, str)
         or not org_id.startswith("org_")
         or len(org_id) <= 4
         or not isinstance(org_role, str)
-        or not org_role
     ):
         raise jwt.InvalidTokenError("Invalid organisation claim")
     scope = org_id if org_id else f"personal:{user_id}"
-    role = org_role.removeprefix("org:") if org_id else "owner"
-    workspace_id = await session.scalar(select(Workspace.id).where(Workspace.clerk_org_id == scope))
-    if workspace_id is None:
-        statement = insert(Workspace).values(
-            clerk_org_id=scope, name="Organisation workspace" if org_id else "Personal workspace"
-        )
-        workspace_id = await session.scalar(
-            statement.on_conflict_do_nothing(index_elements=[Workspace.clerk_org_id]).returning(
-                Workspace.id
-            )
-        )
-        if workspace_id is None:
-            workspace_id = await session.scalar(
-                select(Workspace.id).where(Workspace.clerk_org_id == scope)
-            )
-        else:
-            session.add(Project(workspace_id=workspace_id, name="Default project"))
-    assert workspace_id is not None
-    member = await session.scalar(
-        select(Member).where(Member.workspace_id == workspace_id, Member.clerk_user_id == user_id)
+    role = clerk_role(org_role) if org_id else "admin"
+    workspace_id = await provision_workspace(
+        session, scope, "Organisation workspace" if org_id else "Personal workspace"
     )
-    if member is not None and member.role == role:
-        return RequestContext(workspace_id, member.id, role)
-    statement = insert(Member).values(workspace_id=workspace_id, clerk_user_id=user_id, role=role)
-    member_id = await session.scalar(
-        statement.on_conflict_do_update(
-            index_elements=[Member.workspace_id, Member.clerk_user_id],
-            set_={"role": role},
-        ).returning(Member.id)
-    )
-    assert member_id is not None
-    return RequestContext(workspace_id, member_id, role)
+    member = await find_member(session, workspace_id, user_id)
+    if member is None or (member.clerk_event_at is None and member.role != role):
+        member = await sync_member(session, workspace_id, user_id, role)
+    if member.removed:
+        raise ApiError(403, "forbidden", "Workspace membership was removed", required_role="viewer")
+    stored_role = clerk_role(member.role) if member.role != "tester" else "tester"
+    precedence = PERMISSIONS["read"]
+    effective_role = min(stored_role, role, key=precedence.index)
+    return RequestContext(workspace_id, member.id, effective_role)
 
 
 async def get_context(
@@ -146,7 +210,9 @@ async def get_context(
     if not verifier.settings.clerk_jwks_url:
         raise ApiError(503, "service_unavailable", "Clerk authentication is not configured")
     try:
-        return await _membership(session, await verifier.verify(credentials.credentials))
+        ctx = await _membership(session, await verifier.verify(credentials.credentials))
+        require_permission(ctx.role, "read")
+        return ctx
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         raise ApiError(401, "unauthenticated", "Invalid or expired Clerk token") from exc
     except httpx.HTTPError as exc:
@@ -154,3 +220,10 @@ async def get_context(
 
 
 Context = Annotated[RequestContext, Depends(get_context)]
+
+
+def permit(action: Action) -> Callable[[Context], None]:
+    def check(ctx: Context) -> None:
+        require_permission(ctx.role, action)
+
+    return check

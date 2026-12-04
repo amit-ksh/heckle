@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from heckle.domain.models import (
     Agent,
+    AuditLog,
     Call,
     CallEvent,
     Claim,
@@ -18,7 +19,7 @@ from heckle.domain.models import (
     WorkspaceRecord,
 )
 
-_APPEND_ONLY = (CallEvent, Claim, Verdict)
+_APPEND_ONLY = (CallEvent, Claim, Verdict, AuditLog)
 
 
 class AppendOnlyError(ValueError):
@@ -28,6 +29,9 @@ class AppendOnlyError(ValueError):
 @event.listens_for(Session, "before_flush")
 def _protect_evidence(session: Session, *_: object) -> None:
     # Rows returned by a repository are also tracked for implicit ORM writes.
+    for row in session.deleted:
+        if isinstance(row, _APPEND_ONLY):
+            raise AppendOnlyError(f"{type(row).__name__} is append-only")
     for row in session.dirty:
         if isinstance(row, _APPEND_ONLY) and session.is_modified(row, include_collections=False):
             raise AppendOnlyError(f"{type(row).__name__} is append-only")
@@ -101,6 +105,9 @@ class WorkspaceScopedRepository[T: WorkspaceRecord]:
 class AgentRepository(WorkspaceScopedRepository[Agent]):
     def __init__(self, session: AsyncSession, workspace_id: str) -> None:
         super().__init__(session, workspace_id, Agent)
+
+    def _select(self) -> Select[Agent]:
+        return super()._select().where(Agent.deleted_at.is_(None))
 
 
 class RunRepository(WorkspaceScopedRepository[Run]):

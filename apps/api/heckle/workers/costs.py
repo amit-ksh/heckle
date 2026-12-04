@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import RunRepository, WorkspaceScopedRepository
+from heckle.gateway.events import Event
 from heckle.llm.usage import TokenUsage
 
 log = structlog.get_logger(__name__)
@@ -108,3 +109,34 @@ async def record_costs(
     else:
         for key, value in fields.items():
             setattr(row, key, value)
+
+
+async def record_preview_cost(
+    session: AsyncSession,
+    workspace_id: str,
+    settings: Settings,
+    preview_id: str,
+    heckler_id: str,
+    events: list[Event],
+) -> None:
+    usage, estimated = TokenUsage(), TokenUsage()
+    for event in events:
+        if event.type == "llm_usage" and event.data["tier"] == "fast":
+            usage.add(TokenUsage(event.data["input_tokens"], event.data["output_tokens"]))
+        if event.type == "llm_usage_estimate":
+            estimated.add(TokenUsage(event.data["input_tokens"], event.data["output_tokens"]))
+    if not (usage.input_tokens or usage.output_tokens):
+        usage = estimated
+    await WorkspaceScopedRepository(session, workspace_id, m.CostLedger).add(
+        call_id=None,
+        twilio_minutes=Decimal(0),
+        twilio_cost=Decimal(0),
+        llm_tokens=usage.input_tokens + usage.output_tokens,
+        llm_cost=_token_cost(settings, "fast", usage).quantize(USD_PRECISION),
+        breakdown={
+            "source": "heckler_preview",
+            "preview_id": preview_id,
+            "heckler_id": heckler_id,
+            "fast": asdict(usage),
+        },
+    )

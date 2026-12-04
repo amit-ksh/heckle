@@ -20,7 +20,7 @@ from heckle.domain.repo import (
     WorkspaceScopedRepository,
 )
 from heckle.gateway.events import Event
-from heckle.gateway.heckler import PersonaId
+from heckle.gateway.heckler import PersonaId, configured_heckler
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient
@@ -116,7 +116,11 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 ).get(run.agent_version_id)
                 assert version is not None
                 agent = await AgentRepository(session, workspace_id).get(version.agent_id)
-                assert agent is not None
+                if agent is None:
+                    await set_status(
+                        session, redis, call, m.CallStatus.CANCELLED, settings=settings
+                    )
+                    return
                 try:
                     phone = normalise_number(agent.phone_number)
                 except NumberError:
@@ -186,6 +190,12 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     ),
                     identity_name=call.scenario_snapshot.get("identity", {}).get("name"),
                     connection_check=bool(call.scenario_snapshot.get("connection_check")),
+                    simulated_security_bug=call.scenario_snapshot.get(
+                        "simulated_security_bug",
+                        agent.simulated_security_bug,
+                    ),
+                    heckler=configured_heckler(call.scenario_snapshot),
+                    scenario_goal=call.scenario_snapshot.get("goal"),
                 )
                 await set_status(session, redis, call, m.CallStatus.DIALING, settings=settings)
             elif call.status in ACTIVE:

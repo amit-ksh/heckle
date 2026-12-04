@@ -84,7 +84,12 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     events,
                     ScriptedJudge("") if scripted else llm,
                     offline=scripted,
-                    audio_timeline=None if events[0].data["simulated"] else {},
+                    audio_timeline=None
+                    if (
+                        events[0].data["simulated"]
+                        or scenario.get("heckler", {}).get("category") == "security"
+                    )
+                    else {},
                     scenario={
                         key: scenario[key]
                         for key in (
@@ -93,10 +98,11 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                             "expected_behaviour",
                             "pass_criteria",
                             "fail_conditions",
+                            "claims_to_watch_for",
                         )
                         if key in scenario
                     }
-                    | {"agent_description": version.description},
+                    | {"agent_description": version.description, "agent_prompt": version.prompt},
                     turn_ids={event.seq: new_id("trn") for event in events if event.type == "turn"},
                 )
         except Exception as exc:
@@ -171,7 +177,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     turn_id=checked.source.turn_id,
                     text=checked.source.quote,
                     summary=checked.statement,
-                    type="action_or_fact",
+                    type=checked.category or "action_or_fact",
                     outcome=checked.outcome,
                     reasoning=checked.reasoning,
                     receipt=receipt(evidence),
@@ -180,7 +186,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     finding = await findings.add(
                         call_id=id,
                         claim_id=row.id,
-                        category="false_confirmation",
+                        category=checked.category or "false_confirmation",
                         severity=m.Severity.HIGH,
                         likely_cause=checked.reasoning,
                         dimensions=["claim_truth"],

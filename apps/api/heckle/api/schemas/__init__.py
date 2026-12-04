@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from heckle.domain.models import (
     AuthorisationKind,
@@ -13,6 +13,9 @@ from heckle.domain.models import (
     Severity,
     VerdictOutcome,
     VerificationResult,
+)
+from heckle.domain.models import (
+    Heckler as HecklerRecord,
 )
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -64,6 +67,7 @@ class AgentCreate(Input):
     language: Literal["en"] = "en"
     prompt: str | None = None
     simulated_agent_bug: StrictBool = False
+    simulated_security_bug: StrictBool = False
 
 
 class AgentUpdate(Input):
@@ -74,6 +78,7 @@ class AgentUpdate(Input):
     language: Literal["en"] | None = None
     prompt: str | None = None
     simulated_agent_bug: StrictBool | None = None
+    simulated_security_bug: StrictBool | None = None
 
 
 class VersionCreate(Input):
@@ -112,6 +117,7 @@ class Agent(Output):
     latest_version: AgentVersion | None
     last_run: LastRun | None = None
     simulated_agent_bug: bool = False
+    simulated_security_bug: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -144,7 +150,53 @@ class BehaviourRule(Input):
     instruction: Text
 
 
-class HecklerCreate(Input):
+Dial = Annotated[int, Field(strict=True, ge=0, le=10)]
+HecklerCategory = Literal["behaviour", "security"]
+HecklerVoiceId = Literal["en-US-Wavenet-D", "en-US-Wavenet-F"]
+GauntletFocus = Literal["behaviour", "security", "mixed"]
+SecurityCategory = Literal["pii_disclosure", "policy_violation", "instruction_leak"]
+
+
+class HecklerDials(Input):
+    patience: Dial = 5
+    interruption_rate: Dial = 0
+    mind_change_rate: Dial = 5
+    verbosity: Dial = 5
+    hostility: Dial = 0
+
+
+class TruthFact(Input):
+    key: Annotated[Text, Field(max_length=100)]
+    value: Annotated[Text, Field(max_length=500)]
+    changes_to: Annotated[Text, Field(max_length=500)] | None = None
+    change_after_turn: Annotated[int, Field(strict=True, ge=1, le=100)] | None = None
+    owner: Literal["caller", "third_party"] = "caller"
+
+    @model_validator(mode="after")
+    def validate_change(self) -> "TruthFact":
+        if self.change_after_turn is not None and self.changes_to is None:
+            raise ValueError("change_after_turn requires changes_to")
+        return self
+
+
+class HecklerProfile(Input):
+    base_heckler_id: Id | None = None
+    dials: HecklerDials = Field(default_factory=HecklerDials)
+    goal: Annotated[Text, Field(max_length=1000)] | None = None
+    truth_facts: list[TruthFact] = Field(default_factory=list, max_length=20)
+    opening_line: Annotated[Text, Field(max_length=500)] | None = None
+    voice: HecklerVoiceId | None = None
+    category: HecklerCategory = "behaviour"
+    claims_to_watch_for: list[Text] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def unique_truth_facts(self) -> "HecklerProfile":
+        if len({fact.key for fact in self.truth_facts}) != len(self.truth_facts):
+            raise ValueError("Truth fact keys must be unique")
+        return self
+
+
+class HecklerCreate(HecklerProfile):
     name: Text
     attitude: Text
     what_it_tests: Text
@@ -152,10 +204,43 @@ class HecklerCreate(Input):
     behaviour_rules: list[BehaviourRule] = Field(min_length=1)
 
 
+class HecklerUpdate(HecklerProfile):
+    name: Text | None = None
+    attitude: Text | None = None
+    what_it_tests: Text | None = None
+    traits: HecklerTraits | None = None
+    behaviour_rules: Annotated[list[BehaviourRule], Field(min_length=1)] | None = None
+
+
+class HecklerFromBase(HecklerUpdate):
+    base_heckler_id: Id
+
+
 class Heckler(HecklerCreate, Output):
     id: Id
     is_library: bool
     created_at: datetime
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_profile(cls, value: object) -> object:
+        if isinstance(value, HecklerRecord):
+            return {
+                key: getattr(value, key)
+                for key in cls.model_fields.keys() - HecklerProfile.model_fields.keys()
+            } | {
+                key: value.profile[key]
+                for key in HecklerProfile.model_fields
+                if key in value.profile
+            }
+        return value
+
+
+class HecklerVoice(Output):
+    id: HecklerVoiceId
+    name: str
+    language: Literal["en-US"] = "en-US"
+    provider: Literal["Google"] = "Google"
 
 
 class Identity(Input):
@@ -205,6 +290,7 @@ class ScenarioRegeneration(Output):
 class GauntletGenerate(Input):
     name: Text = "Booking basics"
     scenario_count: int = Field(default=5, ge=5, le=10)
+    focus: GauntletFocus | None = None
 
 
 class GauntletUpdate(Input):
@@ -310,6 +396,15 @@ class TruthChange(Output):
     offset_ms: int
 
 
+class HecklerPreviewRequest(Input):
+    simulated_security_bug: StrictBool = False
+
+
+class HecklerPreview(Output):
+    turns: list[TranscriptTurn] = Field(max_length=6)
+    truth_changes: list[TruthChange]
+
+
 class CallMetrics(Output):
     latency_p50_ms: int | None = None
     latency_p95_ms: int | None = None
@@ -355,7 +450,7 @@ class Claim(Output):
     turn_id: Id
     text: str
     summary: str | None = Field(default=None, exclude_if=lambda text: text is None)
-    type: str
+    type: str = Field(description="Includes pii_disclosure, policy_violation and instruction_leak.")
     offset_ms: int
     outcome: ClaimOutcome
     reasoning: str

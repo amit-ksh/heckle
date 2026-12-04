@@ -16,13 +16,21 @@ from pydantic import BaseModel, Field, NonNegativeInt, StrictBool, TypeAdapter
 from redis.asyncio import Redis
 from twilio.request_validator import RequestValidator  # type: ignore[import-untyped]
 
+from heckle.api.schemas import Heckler as HecklerConfig
 from heckle.api.schemas import RelayEnd, RelaySetup
 from heckle.core.config import Settings
 from heckle.core.logging import timing
 from heckle.domain import models as m
 from heckle.domain.repo import CallRepository
 from heckle.gateway.events import CallLog, EventSink
-from heckle.gateway.heckler import PERSONAS, Heckler, PersonaId, load_persona
+from heckle.gateway.heckler import (
+    PERSONAS,
+    Heckler,
+    PersonaId,
+    ProfileHeckler,
+    configured_heckler,
+    load_persona,
+)
 from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient, create_llm_client
 
@@ -101,6 +109,9 @@ class RelayOptions:
     simulated: bool = False
     agent_bug: bool | None = None
     identity_name: str | None = None
+    heckler: HecklerConfig | None = None
+    scenario_goal: str | None = None
+    exchange_limit: int | None = None
 
 
 def issue_call_token(
@@ -210,6 +221,8 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
                 sinks=(stream_sink(redis),),
                 max_seconds=claims["max_seconds"],
                 identity_name=claims.get("identity_name"),
+                heckler=configured_heckler(call.scenario_snapshot),
+                scenario_goal=call.scenario_snapshot.get("goal"),
             )
         log = CallLog(opts.run_root, call_sid, opts.sinks, save_file=not workspace_id)
     except WebSocketDisconnect:
@@ -246,8 +259,23 @@ async def run_session(
         profile = profile.model_copy(
             update={"identity": profile.identity.model_copy(update={"name": opts.identity_name})}
         )
-    runtime = Heckler(profile, opts.llm or create_llm_client(settings), log, send_text)
-    await log.emit("truth_initial", **runtime.truth.model_dump(mode="json"))
+    llm = opts.llm or create_llm_client(settings)
+    runtime: Heckler
+    truth = profile.identity.model_dump(mode="json")
+    if opts.heckler is None:
+        runtime = Heckler(profile, llm, log, send_text)
+    else:
+        runtime = ProfileHeckler(
+            opts.heckler,
+            profile,
+            llm,
+            log,
+            send_text,
+            opts.scenario_goal,
+            simulate=opts.simulated,
+        )
+        truth["facts"] = [fact.model_dump(mode="json") for fact in opts.heckler.truth_facts]
+    await log.emit("truth_initial", **truth)
     reason = "gateway_error"
     disconnected = False
     close_code = 1000
@@ -256,6 +284,7 @@ async def run_session(
             "relay_turn_loop", call_id=log.call_id, persona=persona, simulated=opts.simulated
         ):
             async with asyncio.timeout(min(opts.max_seconds, MAX_CALL_SECONDS)):
+                exchanges = 0
                 while True:
                     try:
                         raw = await websocket.receive_json()
@@ -267,9 +296,15 @@ async def run_session(
                     await log.emit(f"relay_{message.type}", message=raw)
                     if not isinstance(message, Prompt):
                         continue
-                    end_reason = await runtime.prompt(
+                    end_reason: str | None = await runtime.prompt(
                         message.text, last=message.last, start=message.turn_state == "start"
                     )
+                    exchanges += bool(message.last and message.text.strip())
+                    if (
+                        opts.exchange_limit is not None
+                        and exchanges + runtime.interrupted >= opts.exchange_limit
+                    ):
+                        end_reason = end_reason or "preview_complete"
                     if end_reason:
                         reason = end_reason
                         # Relay may still be speaking the final text; it provides no playback ACK.

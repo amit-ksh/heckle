@@ -1,6 +1,8 @@
 import asyncio
 import json
 import sys
+from dataclasses import replace
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 from xml.etree import ElementTree
 
@@ -12,6 +14,7 @@ from test_api import api as api
 from test_data_model import isolated_db as isolated_db
 from test_data_model import sessions as sessions
 
+from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain.models import CallEvent, Workspace
 from heckle.telephony.provider import DialCall, TwilioTelephony
@@ -43,6 +46,27 @@ async def test_twilio_dials_with_signed_relay_and_dual_channel():
     )
     assert claims["sub"] == call.id and claims["workspace_id"] == call.workspace_id
     assert args["status_callback_event"] == ["initiated", "ringing", "answered", "completed"]
+    custom = s.Heckler(
+        id=f"hkl_{12:026d}",
+        is_library=False,
+        created_at=datetime.now(UTC),
+        name="Custom",
+        attitude="Friendly",
+        what_it_tests="Booking",
+        traits=s.HecklerTraits(goal_style="booking", pace="steady", patience="high"),
+        behaviour_rules=[s.BehaviourRule(instruction="Ask for an appointment.")],
+        voice="en-US-Wavenet-F",
+        dials=s.HecklerDials(patience=10),
+    )
+    await provider.place_call(replace(call, heckler=custom))
+    relay = ElementTree.fromstring(sdk.calls.create.call_args.kwargs["twiml"]).find(
+        "./Connect/ConversationRelay"
+    )
+    assert relay is not None
+    assert relay.attrib["voice"] == "en-US-Wavenet-F"
+    assert relay.attrib["ttsProvider"] == "Google"
+    assert relay.attrib["ttsLanguage"] == "en-US"
+    assert relay.attrib["speechTimeout"] == "1600"
     await provider.hang_up(sdk.calls.create.return_value.sid)
     sdk.calls.return_value.update.assert_called_once_with(status="completed")
 

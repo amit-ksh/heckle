@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     clerk_audience: str = ""
     clerk_clock_skew_seconds: int = 5
     clerk_jwks_url: str = ""
+    clerk_webhook_secret: SecretStr = SecretStr("")
     telephony_mode: Literal["simulated", "twilio"] = "simulated"
     global_calls_per_second: PositiveInt = 1
     target_concurrent_calls: PositiveInt = 3

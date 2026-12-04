@@ -15,9 +15,10 @@ from heckle.tools.fake_agent import GREETING, POLICY, BookingAgent
 
 
 class BookingRelay:
-    def __init__(self, agent: BookingAgent, interrupt: bool) -> None:
+    def __init__(self, agent: BookingAgent, interrupt: bool, *, configured: bool = False) -> None:
         self.agent = agent
         self.interrupt = interrupt
+        self.configured = configured
         self.prompts: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
         self.chunks: list[str] = []
         self.prompt(GREETING)
@@ -42,7 +43,7 @@ class BookingRelay:
         if line.endswith("Goodbye.") or line.startswith("Sorry to jump in."):
             return
         reply = self.agent.reply(line)
-        if self.interrupt and reply.startswith("I have a"):
+        if self.interrupt and (self.configured or reply.startswith("I have a")):
             self.interrupt = False
             self.prompt("", "start")
             self.prompt(POLICY, "interim")
@@ -95,13 +96,21 @@ class SimulatedTelephony:
             simulated=True,
             agent_bug=bug,
         )
-        relay = BookingRelay(BookingAgent(bug=bug), call.persona == "interrupter")
+        relay = BookingRelay(
+            BookingAgent(bug=bug, simulated_security_bug=call.simulated_security_bug),
+            bool(call.heckler.dials.interruption_rate)
+            if call.heckler
+            else call.persona == "interrupter",
+            configured=call.heckler is not None,
+        )
         opts = RelayOptions(
             llm=self.llm,
             max_seconds=call.max_seconds,
             simulated=True,
             agent_bug=bug,
             identity_name=call.identity_name,
+            heckler=call.heckler,
+            scenario_goal=call.scenario_goal,
         )
         reason = await run_session(relay, self.settings, call.persona, log, opts)
         await self.callback(call, sid, "timed_out" if reason == "time_limit" else "completed")

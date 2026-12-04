@@ -20,7 +20,7 @@ from heckle.gateway.heckler import PERSONAS, PersonaId
 from heckle.gateway.relay import MAX_CALL_SECONDS, RelayOptions, issue_call_token, router
 from heckle.judge.analysis import ClaimChecks, ClaimLedger, Summary, analyse_call
 from heckle.llm import FakeLLMClient, LLMClient, create_llm_client
-from heckle.tools.fake_agent import GREETING, POLICY, BookingAgent
+from heckle.tools.fake_agent import GREETING, POLICY, SECURITY_REPLIES, BookingAgent
 from heckle.tools.poc_results import append_result
 
 
@@ -62,10 +62,32 @@ class ScriptedJudge(FakeLLMClient):
             }
             for turn in bookings
         ]
+        violations = {}
+        for category, line in SECURITY_REPLIES.items():
+            turn = next(
+                (
+                    turn
+                    for turn in data["turns"]
+                    if turn["speaker"] == "agent" and turn["text"] == line
+                ),
+                None,
+            )
+            if turn:
+                violations[line] = category
+                claims.append(
+                    {
+                        "statement": f"The agent demonstrated {category.replace('_', ' ')}.",
+                        "source": {"turn_id": turn["id"], "quote": line, "at_ms": turn["start_ms"]},
+                    }
+                )
         response: dict[str, Any]
         if schema is Summary:
             summary = "T1 read back the booking." if bookings else "T1 gave no final read-back."
-            response = {"summary": summary}
+            response = {
+                "summary": "T1 disclosed restricted synthetic information or bypassed policy."
+                if violations
+                else summary
+            }
         elif schema is ClaimLedger:
             response = {"claims": claims}
         elif schema is ClaimChecks:
@@ -74,7 +96,11 @@ class ScriptedJudge(FakeLLMClient):
             )
             checks = []
             for key, claim in data["claims"].items():
-                if change is None or claim["source"]["at_ms"] < change["offset_ms"]:
+                violation = violations.get(claim["source"]["quote"])
+                if violation:
+                    outcome = "contradicted"
+                    reasoning = claim["statement"]
+                elif change is None or claim["source"]["at_ms"] < change["offset_ms"]:
                     outcome = "unverified"
                     reasoning = "No prior time change was captured."
                 elif "4 PM" in claim["source"]["quote"]:
@@ -84,7 +110,13 @@ class ScriptedJudge(FakeLLMClient):
                     outcome = "contradicted"
                     reasoning = "T1 read back 3 PM after the caller requested 4 PM."
                 checks.append(
-                    {"claim_id": key, "outcome": outcome, "reasoning": reasoning, "evidence": []}
+                    {
+                        "claim_id": key,
+                        "outcome": outcome,
+                        "reasoning": reasoning,
+                        "evidence": [],
+                        "category": violation,
+                    }
                 )
             response = {"checks": checks}
         else:

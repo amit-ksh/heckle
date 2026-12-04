@@ -8,14 +8,14 @@ from statistics import median
 from typing import cast
 
 from arq.connections import ArqRedis
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context, RequestContext
+from heckle.api.auth import Context, RequestContext, permit
 from heckle.api.call_data import call_views
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
@@ -213,7 +213,9 @@ async def queue_run(
     calls = CallRepository(session, workspace_id)
     for index, scenario in enumerate(scenarios):
         if snapshots is None:
-            heckler = await get_heckler(session, workspace_id, scenario.heckler_id)
+            heckler = await get_heckler(
+                session, workspace_id, scenario.heckler_id, include_deleted=True
+            )
             snapshot = scenario_view(scenario).model_dump(mode="json")
             snapshot["heckler_name"] = heckler.name
             snapshot["heckler"] = s.Heckler.model_validate(heckler).model_dump(mode="json")
@@ -225,6 +227,7 @@ async def queue_run(
         )
         snapshot["target_number"] = agent.phone_number
         snapshot["simulated_agent_bug"] = agent.simulated_agent_bug
+        snapshot["simulated_security_bug"] = agent.simulated_security_bug
         call = await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
         await enqueue(
             request.app.state.redis,
@@ -275,7 +278,7 @@ async def run_views(session: AsyncSession, workspace_id: str, runs: list[m.Run])
     }
     agents = {
         agent.id: agent
-        for agent in await AgentRepository(session, workspace_id).list(
+        for agent in await WorkspaceScopedRepository(session, workspace_id, m.Agent).list(
             m.Agent.id.in_({version.agent_id for version in versions.values()})
         )
     }
@@ -335,7 +338,13 @@ async def run_view(session: AsyncSession, run: m.Run) -> s.Run:
     return (await run_views(session, run.workspace_id, [run]))[0]
 
 
-@router.post("/runs", operation_id="createRun", response_model=s.RunSubmission)
+@router.post(
+    "/runs",
+    operation_id="createRun",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    response_model=s.RunSubmission,
+)
 async def create_run(
     body: s.RunCreate,
     request: Request,
@@ -383,7 +392,12 @@ async def get_run(id: s.Id, session: Session, ctx: Context) -> s.Run:
     return await run_view(session, await require(RunRepository(session, ctx.workspace_id), id))
 
 
-@router.post("/runs/{id}/cancel", operation_id="cancelRun")
+@router.post(
+    "/runs/{id}/cancel",
+    operation_id="cancelRun",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+)
 async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Run:
     await lock_workspace(session, ctx)
     repo = RunRepository(session, ctx.workspace_id)
@@ -491,7 +505,13 @@ async def stream_events(
     )
 
 
-@test_calls.post("/agents/{id}/test-call", operation_id="testAgentCall", status_code=202)
+@test_calls.post(
+    "/agents/{id}/test-call",
+    operation_id="testAgentCall",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    status_code=202,
+)
 async def test_agent_call(
     id: s.Id,
     body: s.TestCallRequest,

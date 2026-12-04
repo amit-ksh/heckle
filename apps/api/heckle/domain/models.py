@@ -158,6 +158,10 @@ class Member(WorkspaceRecord, UpdatedRecord):
     id: Mapped[str] = entity_id("mem")
     clerk_user_id: Mapped[str]
     role: Mapped[str]
+    name: Mapped[str | None]
+    email: Mapped[str | None]
+    clerk_event_at: Mapped[int | None] = mapped_column(BigInteger)
+    removed: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class Project(WorkspaceRecord, UpdatedRecord):
@@ -184,6 +188,8 @@ class Agent(WorkspaceRecord, UpdatedRecord):
     description: Mapped[str]
     language: Mapped[str] = mapped_column(server_default="en")
     simulated_agent_bug: Mapped[bool] = mapped_column(server_default=text("false"))
+    simulated_security_bug: Mapped[bool] = mapped_column(server_default=text("false"))
+    deleted_at: Mapped[datetime | None]
     authorisation_kind: Mapped[AuthorisationKind | None]
     authorisation_attested_by: Mapped[str | None]
     authorisation_evidence: Mapped[dict[str, Any] | None]
@@ -214,6 +220,8 @@ class Heckler(WorkspaceRecord, UpdatedRecord):
         server_default=text("'[]'::jsonb")
     )
     what_it_tests: Mapped[str]
+    profile: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    deleted_at: Mapped[datetime | None]
 
     @property
     def is_library(self) -> bool:
@@ -440,7 +448,7 @@ class CostLedger(WorkspaceRecord):
     __table_args__ = (workspace_fk("call_id", "calls"),)
 
     id: Mapped[str] = entity_id("cst")
-    call_id: Mapped[str] = mapped_column(String(40))
+    call_id: Mapped[str | None] = mapped_column(String(40))
     twilio_minutes: Mapped[Decimal]
     twilio_cost: Mapped[Decimal]
     llm_tokens: Mapped[int] = mapped_column(BigInteger)
