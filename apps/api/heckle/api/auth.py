@@ -70,6 +70,7 @@ class ClerkVerifier:
             issuer=self.settings.clerk_issuer
             or self.settings.clerk_jwks_url.split("/.well-known/")[0],
             audience=self.settings.clerk_audience or None,
+            leeway=self.settings.clerk_clock_skew_seconds,
             options={
                 "require": ["iss", "exp", "nbf", "sub"],
                 "verify_aud": bool(self.settings.clerk_audience),

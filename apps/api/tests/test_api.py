@@ -78,7 +78,13 @@ async def api(sessions):
 async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
     client, headers, key_requests, _ = api
     assert (await client.get("/agents")).json()["error"]["code"] == "unauthenticated"
-    assert (await client.get("/agents", headers=headers(exp=datetime.now(UTC)))).status_code == 401
+    expired = datetime.now(UTC) - timedelta(minutes=1)
+    assert (await client.get("/agents", headers=headers(exp=expired))).status_code == 401
+    # Fresh Clerk tokens can be issued slightly "in the future" relative to the local clock.
+    skewed = datetime.now(UTC) + timedelta(seconds=2)
+    assert (await client.get("/agents", headers=headers(iat=skewed))).status_code == 200
+    future = datetime.now(UTC) + timedelta(minutes=2)
+    assert (await client.get("/agents", headers=headers(iat=future))).status_code == 401
     assert (
         await client.get("/agents", headers=headers(azp="https://elsewhere.example"))
     ).status_code == 401

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     llm_timeout_seconds: PositiveInt = 30
     clerk_issuer: str = ""
     clerk_audience: str = ""
+    clerk_clock_skew_seconds: int = 5
     clerk_jwks_url: str = ""
     telephony_mode: Literal["simulated", "twilio"] = "simulated"
     global_calls_per_second: PositiveInt = 1
