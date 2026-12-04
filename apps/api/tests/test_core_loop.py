@@ -76,6 +76,8 @@ async def test_twilio_dials_with_signed_relay_and_dual_channel():
 )
 async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
     from heckle.telephony.simulated import SimulatedTelephony
+    from heckle.workers.limits import reserve
+    from heckle.workers.queue import enqueue, job_key
     from heckle.workers.worker import worker_options
 
     client, headers, _, settings = api
@@ -151,12 +153,35 @@ async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
         },
     )
     assert queued.status_code == 200, queued.text
+    async with sessions() as session:
+        workspace_id = await session.scalar(
+            select(Workspace.id).where(Workspace.clerk_org_id == "org_alpha")
+        )
+    call_id = queued.json()["calls"][0]["id"]
+    neighbor_prefix = f"{settings.redis_key_prefix}neighbor:"
+    neighbor_queue = f"{neighbor_prefix}heckle:dial"
+    redis = app.state.redis
+    assert await reserve(
+        redis,
+        workspace_id,
+        phone,
+        call_id,
+        cps=1,
+        workspace_limit=1,
+        target_limit=1,
+        lease_seconds=60,
+        prefix=neighbor_prefix,
+    )
+    await enqueue(redis, "dial", workspace_id, call_id, queue=neighbor_queue)
+    neighbor_job = job_key("dial", workspace_id, call_id, queue=neighbor_queue)
+    assert await redis.zscore(neighbor_queue, neighbor_job) is not None
     readiness = (await client.get("/health/ready")).json()
     assert readiness["queue_depth"] == 3
     path = f"/runs/{queued.json()['id']}"
     sse = asyncio.create_task(client.get(f"{path}/events", headers=auth))
     try:
         await work()
+        assert await redis.zscore(neighbor_queue, neighbor_job) is not None
         report = (await client.get(path, headers=auth)).json()
         assert report["status"] == "done"
         assert report["number"] == 1

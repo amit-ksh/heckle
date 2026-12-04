@@ -52,7 +52,7 @@ async def consume_events(
         for row in rows
         if "relay_seq" in row.payload
     }
-    for _, fields in await redis.xrange(f"call:{call.id}"):
+    for _, fields in await redis.xrange(f"{settings.redis_key_prefix}call:{call.id}"):
         event = Event.model_validate_json(fields[b"event"])
         if event.seq in events:
             continue
@@ -99,7 +99,9 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     settings=settings,
                 )
 
-    provider = create_provider(settings, callback, stream_sink(redis), llm)
+    provider = create_provider(
+        settings, callback, stream_sink(redis, settings.redis_key_prefix), llm
+    )
     try:
         async with sessions.begin() as session:
             workspace = await session.scalar(
@@ -170,6 +172,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     ),
                     target_limit=settings.target_concurrent_calls,
                     lease_seconds=seconds + 45,
+                    prefix=settings.redis_key_prefix,
                 ):
                     ctx["retry_reason"] = "rate_or_concurrency_limit"
                     raise Retry(defer=0.25)
@@ -248,7 +251,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 log.warning("provider_hangup_failed", call_id=id)
     finally:
         if leased_phone is not None:
-            await release(redis, workspace_id, leased_phone, id)
+            await release(redis, workspace_id, leased_phone, id, prefix=settings.redis_key_prefix)
 
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)

@@ -58,13 +58,11 @@ def test_normalises_phone_numbers(number, region, e164):
         ({"workspace_id": "other"}, {}, {}, "not_authorised_number"),
         ({"phone_number": "+19005551234"}, {}, {}, "blocked_number"),
         ({}, {"active_calls": 5}, {}, "concurrency_limit"),
-        ({}, {"used_minutes": 99}, {"minutes": 2}, "monthly_minute_limit"),
+        ({}, {"credits_remaining": 1}, {"credits_needed": 2}, "insufficient_credits"),
         ({}, {}, {"budget_cents": 24}, "budget_exceeded"),
     ],
 )
 def test_admission_reasons(agent_changes, usage_changes, run_changes, reason):
-    from decimal import Decimal
-
     from heckle.domain.admission import AdmissionContext, DialPlan, check_can_dial
     from heckle.domain.models import Agent, AuthorisationKind
 
@@ -85,8 +83,7 @@ def test_admission_reasons(agent_changes, usage_changes, run_changes, reason):
                 "workspace_id": "workspace",
                 "concurrent_calls": 5,
                 "active_calls": 0,
-                "monthly_minutes": 100,
-                "used_minutes": Decimal(0),
+                "credits_remaining": 30,
             }
             | usage_changes
         )
@@ -95,7 +92,7 @@ def test_admission_reasons(agent_changes, usage_changes, run_changes, reason):
         **(
             {
                 "calls": 1,
-                "minutes": Decimal(1),
+                "credits_needed": 1,
                 "budget_cents": 25,
                 "estimated_cost_cents": 25,
             }

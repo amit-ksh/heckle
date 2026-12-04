@@ -36,6 +36,7 @@ OPERATIONS = {
     "/locked-tests/{id}/verify": {"post": "verifyLockedTest"},
     "/workspace/stats": {"get": "getWorkspaceStats"},
     "/workspace": {"get": "getWorkspace"},
+    "/workspace/usage": {"get": "getWorkspaceUsage"},
     "/workspace/members": {"get": "listMembers"},
     "/webhooks/clerk": {"post": "receiveClerkWebhook"},
     "/verifications/{id}": {"get": "getVerification"},

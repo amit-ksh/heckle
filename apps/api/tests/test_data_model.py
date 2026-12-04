@@ -54,6 +54,7 @@ TABLES = {
     "verifications",
     "report_cards",
     "cost_ledger",
+    "credits",
     "audit_log",
 }
 STARTERS = {

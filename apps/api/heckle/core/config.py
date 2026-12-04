@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://heckle:heckle@localhost:5432/heckle"
     redis_url: str = "redis://localhost:6379/0"
+    redis_key_prefix: str = ""
     anthropic_api_key: SecretStr = SecretStr("")
     gemini_api_key: SecretStr = SecretStr("")
     llm_provider: Literal["gemini", "anthropic", "fake"] = "gemini"
@@ -34,6 +35,8 @@ class Settings(BaseSettings):
     clerk_issuer: str = ""
     clerk_audience: str = ""
     clerk_clock_skew_seconds: int = 5
+    # Plan used when a session token carries no Clerk Billing `pla` claim (billing not set up yet).
+    billing_default_plan: Literal["free", "pro", "team"] = "free"
     clerk_jwks_url: str = ""
     clerk_webhook_secret: SecretStr = SecretStr("")
     telephony_mode: Literal["simulated", "twilio"] = "simulated"
@@ -44,7 +47,6 @@ class Settings(BaseSettings):
     twilio_caller_id: str = ""
     relay_token_secret: SecretStr = SecretStr("")
     free_concurrent_calls: PositiveInt = 5
-    free_monthly_minutes: PositiveInt = 100
     estimated_cents_per_minute: PositiveInt = 25
     telephony_cents_per_minute: NonNegativeInt = 25
     public_base_url: str = "http://localhost:8000"

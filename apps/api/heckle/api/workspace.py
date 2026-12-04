@@ -5,19 +5,22 @@ import binascii
 import hashlib
 import hmac
 import json
+from datetime import UTC, date, datetime
 from time import time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Header, Request
-from pydantic import BaseModel, PositiveInt, StringConstraints
+from fastapi import APIRouter, Depends, Header, Request
+from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 from sqlalchemy import func, select
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context, clerk_role, provision_workspace, sync_member
+from heckle.api.auth import Context, clerk_role, permit, provision_workspace, sync_member
+from heckle.api.common import lock_workspace
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.api.permissions import Role
 from heckle.core.config import Settings
+from heckle.domain.credits import Plan, calendar_month, current_grant, grant_credits, usage
 from heckle.domain.models import Member, Workspace
 from heckle.domain.repo import WorkspaceScopedRepository
 
@@ -41,6 +44,20 @@ class MemberView(s.Output):
     role: Role
 
 
+class DailySpend(s.Output):
+    date: date
+    spend_cents: int
+
+
+class WorkspaceUsage(s.Output):
+    plan: Plan
+    credits_granted: int
+    credits_used: int
+    credits_remaining: int
+    reset_at: datetime
+    spend_per_day: list[DailySpend]
+
+
 def member_role(role: str) -> Role:
     if role in ("tester", "member"):
         return "tester"
@@ -62,14 +79,34 @@ async def get_workspace(session: Session, ctx: Context, request: Request) -> Wor
     settings: Settings = request.app.state.settings
     return WorkspaceView(
         name=workspace.name,
-        plan=workspace.plan,
+        plan=ctx.plan,
         role=ctx.role,
         member_count=count or 0,
         telephony_mode=settings.telephony_mode,
     )
 
 
-@router.get("/workspace/members", operation_id="listMembers", responses=errors(401, 403, 503))
+@router.get("/workspace/usage", operation_id="getWorkspaceUsage", responses=errors(401, 403, 503))
+async def get_workspace_usage(session: Session, ctx: Context) -> WorkspaceUsage:
+    await lock_workspace(session, ctx)
+    grant = await current_grant(session, ctx.workspace_id, ctx.plan)
+    used, spend = await usage(session, grant)
+    return WorkspaceUsage(
+        plan=ctx.plan,
+        credits_granted=grant.amount,
+        credits_used=used,
+        credits_remaining=max(0, grant.amount - used),
+        reset_at=grant.reset_at,
+        spend_per_day=[DailySpend(date=day, spend_cents=cents) for day, cents in spend],
+    )
+
+
+@router.get(
+    "/workspace/members",
+    operation_id="listMembers",
+    responses=errors(401, 403, 503),
+    dependencies=[Depends(permit("read", "roles"))],
+)
 async def list_members(session: Session, ctx: Context) -> list[MemberView]:
     rows = await WorkspaceScopedRepository(session, ctx.workspace_id, Member).list(
         Member.removed.is_(False)
@@ -107,6 +144,72 @@ class MembershipData(BaseModel):
 class MembershipEvent(BaseModel):
     timestamp: PositiveInt
     data: MembershipData
+
+
+class BillingPayer(BaseModel):
+    organization_id: Annotated[str, StringConstraints(pattern=r"^org_[A-Za-z0-9]+$")] | None = None
+    organization_name: s.Text | None = None
+    user_id: Annotated[str, StringConstraints(pattern=r"^user_[A-Za-z0-9]+$")] | None = None
+
+
+class BillingPlan(BaseModel):
+    slug: str
+
+
+class BillingItem(BaseModel):
+    status: str
+    plan: BillingPlan | None = None
+    period_start: PositiveInt | None = None
+    period_end: PositiveInt | None = None
+    plan_period: str = "month"
+
+
+class SubscriptionData(BaseModel):
+    payer: BillingPayer | None = None
+    items: list[BillingItem] = Field(default_factory=list)
+
+
+class SubscriptionItemData(BillingItem):
+    payer: BillingPayer | None = None
+
+
+async def sync_subscription(
+    session: Session, payload: dict[str, object], *, single_item: bool
+) -> None:
+    event_at = payload["timestamp"]
+    if type(event_at) is not int or event_at <= 0:
+        raise ValueError("Invalid event timestamp")
+    items: list[BillingItem]
+    if single_item:
+        subscription_item = SubscriptionItemData.model_validate(payload["data"])
+        payer, items = subscription_item.payer, [subscription_item]
+    else:
+        subscription = SubscriptionData.model_validate(payload["data"])
+        payer, items = subscription.payer, subscription.items
+    if payer is None or not (payer.organization_id or payer.user_id):
+        return
+    scope = payer.organization_id or f"personal:{payer.user_id}"
+    for item in items:
+        slug = item.plan.slug if item.plan else None
+        if item.status not in ("active", "canceled") or slug not in ("free", "pro", "team"):
+            continue
+        if slug == "free" or item.plan_period == "annual":
+            start, end = calendar_month(datetime.fromtimestamp(event_at / 1000, UTC))
+        elif item.period_start and item.period_end and item.period_end > item.period_start:
+            start = datetime.fromtimestamp(item.period_start / 1000, UTC)
+            end = datetime.fromtimestamp(item.period_end / 1000, UTC)
+        else:
+            continue
+        workspace_id = await provision_workspace(
+            session,
+            scope,
+            payer.organization_name
+            or ("Organisation workspace" if payer.organization_id else "Personal workspace"),
+        )
+        await session.execute(
+            select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
+        )
+        await grant_credits(session, workspace_id, cast(Plan, slug), start, end, event_at=event_at)
 
 
 def valid_signature(secret: str, body: bytes, id: str, timestamp: str, signature: str) -> bool:
@@ -154,6 +257,20 @@ async def receive_clerk_webhook(
         if not isinstance(payload, dict):
             raise ValueError("Expected an event object")
         event_type = payload.get("type")
+        if event_type in (
+            "subscription.created",
+            "subscription.updated",
+            "subscription.active",
+            "subscriptionItem.active",
+            "subscriptionItem.updated",
+        ):
+            try:
+                await sync_subscription(
+                    session, payload, single_item=event_type.startswith("subscriptionItem.")
+                )
+            except (ValueError, KeyError, OverflowError, OSError) as exc:
+                raise ApiError(422, "validation_error", "Invalid Clerk subscription event") from exc
+            return s.WebhookAck()
         if event_type not in (
             "organizationMembership.created",
             "organizationMembership.updated",

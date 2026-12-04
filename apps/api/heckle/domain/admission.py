@@ -1,7 +1,6 @@
 """Decide whether a run may reserve call capacity and budget."""
 
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import StrEnum
 
 from heckle.domain.models import Agent, AuthorisationKind
@@ -12,7 +11,7 @@ class Refusal(StrEnum):
     NOT_AUTHORISED_NUMBER = "not_authorised_number"
     BLOCKED_NUMBER = "blocked_number"
     CONCURRENCY_LIMIT = "concurrency_limit"
-    MONTHLY_MINUTE_LIMIT = "monthly_minute_limit"
+    INSUFFICIENT_CREDITS = "insufficient_credits"
     BUDGET_EXCEEDED = "budget_exceeded"
 
 
@@ -21,14 +20,13 @@ class AdmissionContext:
     workspace_id: str
     concurrent_calls: int
     active_calls: int
-    monthly_minutes: int
-    used_minutes: Decimal
+    credits_remaining: int
 
 
 @dataclass(frozen=True)
 class DialPlan:
     calls: int
-    minutes: Decimal
+    credits_needed: int
     budget_cents: int
     estimated_cost_cents: int
 
@@ -46,8 +44,8 @@ def check_can_dial(ctx: AdmissionContext, agent: Agent, run: DialPlan) -> Refusa
         return Refusal.BLOCKED_NUMBER
     if ctx.active_calls + run.calls > ctx.concurrent_calls:
         return Refusal.CONCURRENCY_LIMIT
-    if ctx.used_minutes + run.minutes > ctx.monthly_minutes:
-        return Refusal.MONTHLY_MINUTE_LIMIT
+    if run.credits_needed > ctx.credits_remaining:
+        return Refusal.INSUFFICIENT_CREDITS
     if run.budget_cents < run.estimated_cost_cents:
         return Refusal.BUDGET_EXCEEDED
     return None

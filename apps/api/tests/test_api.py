@@ -17,7 +17,6 @@ from heckle.api import fixtures
 from heckle.api.auth import ClerkVerifier
 from heckle.api.main import create_app
 from heckle.core.config import Settings
-from heckle.core.ids import new_id
 from heckle.domain.demo import seed_demo
 from heckle.domain.models import AuditLog, Call, CallEvent, Member, ReportCard, Workspace
 from heckle.workers.worker import worker_options
@@ -66,13 +65,15 @@ async def api(sessions):
             transport=httpx.ASGITransport(app=app), base_url=settings.public_base_url
         ) as client,
     ):
-        app.state.queue_name = new_id("queue")
         app.state.sessions = sessions
         app.state.clerk = ClerkVerifier(settings, clerk)
-        yield client, headers, key_requests, settings
-        for queue in (app.state.queue_name, f"{app.state.queue_name}:analysis"):
-            jobs = await app.state.redis.zrange(queue, 0, -1)
-            await app.state.redis.delete(queue, *(b"arq:job:" + id for id in jobs))
+        try:
+            yield client, headers, key_requests, settings
+        finally:
+            for pattern in (f"{settings.redis_key_prefix}*", f"arq:*:{settings.redis_key_prefix}*"):
+                keys = [key async for key in app.state.redis.scan_iter(match=pattern)]
+                if keys:
+                    await app.state.redis.delete(*keys)
 
 
 async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):

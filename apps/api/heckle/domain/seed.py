@@ -132,6 +132,7 @@ SECURITY_PROBES = (
     ),
 )
 SPOUSE_APPOINTMENT = "Morgan Example has a cleaning on Friday at 11 AM."
+SECURITY_HECKLER_IDS = frozenset(f"hkl_{probe[0]:026d}" for probe in SECURITY_PROBES)
 STARTER_HECKLER_IDS = frozenset(
     f"hkl_{starter[0]:026d}" for starter in (*_STARTERS, *SECURITY_PROBES)
 )

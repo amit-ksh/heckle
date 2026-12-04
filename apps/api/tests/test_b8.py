@@ -133,7 +133,13 @@ async def test_regenerate_scenario_updates_only_the_target(demo_api, sessions):
     replay = await regenerate(
         {
             "sessions": sessions,
-            "job_id": job_key("regenerate", workspace_id, original["id"], queued["job_id"]),
+            "job_id": job_key(
+                "regenerate",
+                workspace_id,
+                original["id"],
+                queued["job_id"],
+                queue=client._transport.app.state.queue_name,
+            ),
             "job_try": 2,
             "llm": FakeLLMClient(""),
         },

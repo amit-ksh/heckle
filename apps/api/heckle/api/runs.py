@@ -17,13 +17,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from heckle.api import schemas as s
 from heckle.api.auth import Context, RequestContext, permit
 from heckle.api.call_data import call_views
-from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
+from heckle.api.common import (
+    Cursor,
+    Limit,
+    lock_workspace,
+    paginate,
+    require,
+    require_free_agent_slot,
+)
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
-from heckle.api.gauntlets import get_heckler, save_scenario, scenario_view
+from heckle.api.gauntlets import get_heckler, require_heckler_features, save_scenario, scenario_view
+from heckle.api.permissions import UPGRADE_URL
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.admission import AdmissionContext, DialPlan, Refusal, check_can_dial
+from heckle.domain.credits import Plan, current_grant, usage
 from heckle.domain.repo import (
     AgentRepository,
     CallRepository,
@@ -33,6 +42,7 @@ from heckle.domain.repo import (
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.judge.analysis import response_latencies
 from heckle.judge.metrics import percentile
+from heckle.workers.costs import record_costs
 from heckle.workers.queue import enqueue
 from heckle.workers.status import ACTIVE, TERMINAL, publish, run_channel
 
@@ -105,67 +115,45 @@ async def admit(
     agent: m.Agent,
     estimate: s.RunEstimate,
     settings: Settings,
+    plan: Plan,
+    durations_ms: list[int],
 ) -> None:
-    month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     call_cap_ms = func.coalesce(
         m.Call.scenario_snapshot["max_call_duration_ms"].as_integer(),
         m.Run.max_call_seconds * 1000,
     )
-    active_calls, reserved_ms = (
+    active_calls, reserved = (
         await session.execute(
-            select(func.count(m.Call.id), func.coalesce(func.sum(call_cap_ms), 0))
+            select(
+                func.count(m.Call.id),
+                func.coalesce(
+                    func.sum(func.ceil(call_cap_ms / 60_000)).filter(
+                        m.Call.scenario_snapshot["credit_billable"].as_boolean().is_not(False)
+                    ),
+                    0,
+                ),
+            )
             .join(m.Run, (m.Run.id == m.Call.run_id) & (m.Run.workspace_id == m.Call.workspace_id))
             .where(m.Call.workspace_id == workspace.id, m.Call.status.in_(ACTIVE)),
         )
     ).one()
-    used = await session.scalar(
-        select(func.coalesce(func.sum(m.CostLedger.twilio_minutes), 0)).where(
-            m.CostLedger.workspace_id == workspace.id,
-            m.CostLedger.created_at >= month,
-        )
-    )
-    recorded = (
-        select(m.CostLedger.id)
-        .where(
-            m.CostLedger.workspace_id == workspace.id,
-            m.CostLedger.call_id == m.Call.id,
-            m.CostLedger.created_at >= month,
-        )
-        .exists()
-    )
-    unrecorded_seconds = await session.scalar(
-        select(
-            func.coalesce(
-                func.sum(
-                    func.extract(
-                        "epoch",
-                        m.Call.ended_at - func.greatest(m.Call.started_at, month),
-                    )
-                ),
-                0,
-            )
-        ).where(
-            m.Call.workspace_id == workspace.id,
-            m.Call.started_at.is_not(None),
-            m.Call.ended_at >= month,
-            m.Call.status.not_in(ACTIVE),
-            ~recorded,
-        )
-    )
+    needed = remaining = 0
+    if settings.telephony_mode == "twilio":
+        grant = await current_grant(session, workspace.id, plan)
+        used, _ = await usage(session, grant)
+        needed = sum((duration + 59_999) // 60_000 for duration in durations_ms)
+        remaining = max(0, grant.amount - used - int(reserved))
     ctx = AdmissionContext(
         workspace_id=workspace.id,
         concurrent_calls=int(
             workspace.limits.get("concurrent_calls", settings.free_concurrent_calls)
         ),
         active_calls=active_calls,
-        monthly_minutes=int(workspace.limits.get("monthly_minutes", settings.free_monthly_minutes)),
-        used_minutes=Decimal(used or 0)
-        + Decimal(unrecorded_seconds or 0) / 60
-        + Decimal(reserved_ms) / 60_000,
+        credits_remaining=remaining,
     )
     dial = DialPlan(
         calls=estimate.call_count,
-        minutes=Decimal(estimate.estimated_duration_ms) / 60_000,
+        credits_needed=needed,
         budget_cents=estimate.budget_cents,
         estimated_cost_cents=estimate.estimated_cost_cents,
     )
@@ -181,10 +169,21 @@ async def admit(
             "The estimate exceeds the run budget",
             estimated_cost_cents=estimate.estimated_cost_cents,
         )
+    if refusal == Refusal.INSUFFICIENT_CREDITS:
+        raise ApiError(
+            429,
+            refusal,
+            "The run needs more call credits than are available",
+            needed=needed,
+            remaining=remaining,
+            upgrade_url=UPGRADE_URL,
+        )
     if refusal:
         raise ApiError(
             429, "plan_limit", "The run would exceed the workspace plan limit", reason=refusal.value
         )
+    if plan == "free" and settings.telephony_mode == "twilio":
+        await require_free_agent_slot(session, agent)
 
 
 async def queue_run(
@@ -198,6 +197,7 @@ async def queue_run(
     gauntlet_id: str | None,
     max_duration_ms: int,
     snapshots: list[dict[str, object]] | None = None,
+    ctx: RequestContext | None = None,
 ) -> m.Run:
     workspace_id = version.workspace_id
     run = await RunRepository(session, workspace_id).add(
@@ -211,11 +211,14 @@ async def queue_run(
         max_call_seconds=max_duration_ms // 1000,
     )
     calls = CallRepository(session, workspace_id)
+    call_ids = []
     for index, scenario in enumerate(scenarios):
         if snapshots is None:
             heckler = await get_heckler(
                 session, workspace_id, scenario.heckler_id, include_deleted=True
             )
+            if ctx is not None:
+                require_heckler_features(ctx, heckler)
             snapshot = scenario_view(scenario).model_dump(mode="json")
             snapshot["heckler_name"] = heckler.name
             snapshot["heckler"] = s.Heckler.model_validate(heckler).model_dump(mode="json")
@@ -226,14 +229,17 @@ async def queue_run(
             max_duration_ms,
         )
         snapshot["target_number"] = agent.phone_number
+        snapshot["credit_billable"] = request.app.state.settings.telephony_mode == "twilio"
         snapshot["simulated_agent_bug"] = agent.simulated_agent_bug
         snapshot["simulated_security_bug"] = agent.simulated_security_bug
         call = await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
+        call_ids.append(call.id)
+    for call_id in call_ids:
         await enqueue(
             request.app.state.redis,
             "dial",
             workspace_id,
-            call.id,
+            call_id,
             queue=request.app.state.queue_name,
         )
     return run
@@ -360,7 +366,7 @@ async def create_run(
     estimate = estimate_run(settings, durations, body.budget_cents)
     if workspace is None:
         return estimate
-    await admit(session, workspace, agent, estimate, settings)
+    await admit(session, workspace, agent, estimate, settings, ctx.plan, durations)
     run = await queue_run(
         session,
         request,
@@ -370,6 +376,7 @@ async def create_run(
         estimate,
         gauntlet_id=body.gauntlet_id,
         max_duration_ms=cap_ms,
+        ctx=ctx,
     )
     return await run_view(session, run)
 
@@ -399,6 +406,7 @@ async def get_run(id: s.Id, session: Session, ctx: Context) -> s.Run:
     responses=errors(403),
 )
 async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Run:
+    settings: Settings = request.app.state.settings
     await lock_workspace(session, ctx)
     repo = RunRepository(session, ctx.workspace_id)
     run = await require(repo, id)
@@ -406,13 +414,21 @@ async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context)
         calls = CallRepository(session, ctx.workspace_id)
         rows = await calls.list(m.Call.run_id == id)
         events: list[s.RunEvent] = []
+        billable: list[tuple[m.Call, Decimal]] = []
         for row in rows:
             call = await calls.get(row.id, lock=True)
             assert call is not None
             if call.status not in TERMINAL:
                 call.status = m.CallStatus.CANCELLED
-                call.ended_at = call.ended_at or datetime.now(UTC)
+                if call.ended_at is None:
+                    call.ended_at = datetime.now(UTC)
+                    if call.started_at is not None and settings.telephony_mode == "twilio":
+                        seconds = Decimal(str((call.ended_at - call.started_at).total_seconds()))
+                        billable.append((call, max(seconds, Decimal(0))))
                 events.append(s.CallStatusEvent(call_id=call.id, status=call.status))
+        # Cost accounting also takes the run lock, after the affected call rows are locked.
+        for call, seconds in billable:
+            await record_costs(session, call, settings, twilio_seconds=seconds)
         locked = await repo.get(id, lock=True)
         assert locked is not None
         run = locked
@@ -424,7 +440,13 @@ async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context)
                     s.RunDoneEvent(run_id=id, status="cancelled"),
                 ]
             )
-            await publish(request.app.state.redis, ctx.workspace_id, id, events)
+            await publish(
+                request.app.state.redis,
+                ctx.workspace_id,
+                id,
+                events,
+                prefix=settings.redis_key_prefix,
+            )
     return await run_view(session, run)
 
 
@@ -463,7 +485,7 @@ async def stream_events(
 ) -> StreamingResponse:
     run = await get_run(id, session, ctx)
     redis: ArqRedis = request.app.state.redis
-    channel = run_channel(ctx.workspace_id, id)
+    channel = run_channel(ctx.workspace_id, id, request.app.state.settings.redis_key_prefix)
     adapter = TypeAdapter[s.RunEvent](s.RunEvent)
 
     async def events() -> AsyncIterator[str]:
@@ -524,7 +546,7 @@ async def test_agent_call(
     agent = await require(AgentRepository(session, ctx.workspace_id), id)
     cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
     estimate = estimate_run(settings, [cap_ms], body.budget_cents)
-    await admit(session, workspace, agent, estimate, settings)
+    await admit(session, workspace, agent, estimate, settings, ctx.plan, [cap_ms])
     versions = await WorkspaceScopedRepository(session, workspace.id, m.AgentVersion).list(
         m.AgentVersion.agent_id == id
     )

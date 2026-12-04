@@ -293,4 +293,4 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
             ),
             settings=settings,
         )
-    await redis.delete(f"call:{id}")
+    await redis.delete(f"{settings.redis_key_prefix}call:{id}")

@@ -44,7 +44,7 @@ async def test_judge_groups_related_findings_and_charges_retried_usage(api, sess
             },
         }
     )
-    sink = stream_sink(app.state.redis)
+    sink = stream_sink(app.state.redis, app.state.settings.redis_key_prefix)
     for event in case.events[:-1]:
         await sink(call.id, event)
     end = case.events[-1]

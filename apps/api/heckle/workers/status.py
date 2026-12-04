@@ -32,14 +32,14 @@ PROVIDER_STATUSES = {
 }
 
 
-def run_channel(workspace_id: str, run_id: str) -> str:
-    return f"heckle:run:{workspace_id}:{run_id}"
+def run_channel(workspace_id: str, run_id: str, prefix: str = "") -> str:
+    return f"{prefix}heckle:run:{workspace_id}:{run_id}"
 
 
 async def publish(
-    redis: ArqRedis, workspace_id: str, run_id: str, events: list[s.RunEvent]
+    redis: ArqRedis, workspace_id: str, run_id: str, events: list[s.RunEvent], *, prefix: str = ""
 ) -> None:
-    channel = run_channel(workspace_id, run_id)
+    channel = run_channel(workspace_id, run_id, prefix)
     async with redis.pipeline() as pipe:
         for event in events:
             pipe.xadd(channel, {"event": event.model_dump_json()}, maxlen=256)
@@ -121,7 +121,7 @@ async def set_status(
             run.status = "running"
     if status == m.CallStatus.JUDGING:
         await enqueue(redis, "judge", call.workspace_id, call.id, queue=queue)
-    await publish(redis, call.workspace_id, run.id, events)
+    await publish(redis, call.workspace_id, run.id, events, prefix=settings.redis_key_prefix)
 
 
 async def append_callback(

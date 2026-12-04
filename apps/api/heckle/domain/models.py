@@ -456,6 +456,20 @@ class CostLedger(WorkspaceRecord):
     breakdown: Mapped[dict[str, Any]]
 
 
+class CreditGrant(Base):
+    __tablename__ = "credits"
+    __table_args__ = (CheckConstraint("amount > 0 AND reset_at > starts_at", name="valid_grant"),)
+
+    workspace_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    plan: Mapped[str] = mapped_column(primary_key=True)
+    starts_at: Mapped[datetime] = mapped_column(primary_key=True)
+    amount: Mapped[int]
+    reset_at: Mapped[datetime]
+    clerk_event_at: Mapped[int] = mapped_column(BigInteger)
+
+
 class AuditLog(WorkspaceRecord):
     __tablename__ = "audit_log"
 

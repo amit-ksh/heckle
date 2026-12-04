@@ -7,9 +7,9 @@ from redis.asyncio import Redis
 from heckle.gateway.events import Event, EventSink
 
 
-def stream_sink(redis: Redis[bytes]) -> EventSink:
+def stream_sink(redis: Redis[bytes], prefix: str = "") -> EventSink:
     async def append(call_id: str, event: Event) -> None:
-        key = f"call:{call_id}"
+        key = f"{prefix}call:{call_id}"
         async with redis.pipeline() as pipe:
             pipe.xadd(key, {"event": event.model_dump_json()})
             pipe.expire(key, 7 * 86400)

@@ -190,7 +190,9 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
         return
     key = hashlib.sha256(claims["jti"].encode()).hexdigest()
     redis: Redis[bytes] = websocket.app.state.redis
-    if not await redis.set(f"heckle:relay:{key}", "used", nx=True, ex=remaining):
+    if not await redis.set(
+        f"{settings.redis_key_prefix}heckle:relay:{key}", "used", nx=True, ex=remaining
+    ):
         await websocket.close(code=1008)
         return
     opts: RelayOptions = getattr(websocket.app.state, "relay_options", RelayOptions())
@@ -218,7 +220,7 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
                     return
                 call.twilio_call_sid = setup.call_sid
             opts = RelayOptions(
-                sinks=(stream_sink(redis),),
+                sinks=(stream_sink(redis, settings.redis_key_prefix),),
                 max_seconds=claims["max_seconds"],
                 identity_name=claims.get("identity_name"),
                 heckler=configured_heckler(call.scenario_snapshot),
