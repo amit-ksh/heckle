@@ -3,22 +3,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Button, SideNav, Tabs, type SideNavProps } from "@heckle/ui";
-import { useTheme } from "@/components/theme-provider";
+import { Button, SideNav, type SideNavProps } from "@heckle/ui";
+import { ThemeToggle } from "./theme-toggle";
 import { useListFindings, useListRuns } from "@/lib/api/hooks";
 import { NAV_GROUPS, TITLES, activeId } from "./nav";
 import { UserMenu } from "./user-menu";
-
-const THEMES = [
-  { id: "light", label: "Paper" },
-  { id: "dark", label: "Stage" },
-];
 
 /** SideNav + top bar (breadcrumb, theme toggle, user menu) + content. Below 768px the nav is a drawer. */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const active = activeId(pathname);
-  const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const runs = useListRuns();
   const findings = useListFindings();
@@ -48,7 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             Heckle / <span>{TITLES[active] ?? "Home"}</span>
           </p>
           <div className="shell__tools">
-            <Tabs label="Theme" items={THEMES} value={theme} onChange={(id) => setTheme(id === "dark" ? "dark" : "light")} />
+            <ThemeToggle className="shell__theme" />
             <UserMenu />
           </div>
         </div>

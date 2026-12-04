@@ -773,6 +773,8 @@ export interface components {
         };
         /** Call */
         Call: {
+            /** Actual Cost Cents */
+            actual_cost_cents?: number | null;
             audio: components["schemas"]["CallAudio"] | null;
             claim_counts: components["schemas"]["ClaimCounts"];
             /** Claims */
@@ -868,6 +870,8 @@ export interface components {
         };
         /** CallSummary */
         CallSummary: {
+            /** Actual Cost Cents */
+            actual_cost_cents?: number | null;
             claim_counts: components["schemas"]["ClaimCounts"];
             /** Duration Ms */
             duration_ms: number | null;
@@ -911,6 +915,8 @@ export interface components {
             reasoning: string;
             receipt: components["schemas"]["Receipt"];
             severity: components["schemas"]["Severity"] | null;
+            /** Summary */
+            summary?: string | null;
             /** Text */
             text: string;
             /** Turn Id */
@@ -982,6 +988,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Dimensions */
+            dimensions?: string[];
             /** Expected */
             expected: string;
             /** Heckler Name */
@@ -1056,6 +1064,10 @@ export interface components {
         };
         /** HealthResponse */
         HealthResponse: {
+            /** Llm Provider */
+            llm_provider?: ("gemini" | "anthropic" | "fake") | null;
+            /** Queue Depth */
+            queue_depth?: number | null;
             /**
              * Status
              * @default ok

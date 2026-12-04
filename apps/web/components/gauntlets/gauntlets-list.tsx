@@ -40,9 +40,15 @@ export function GauntletsList() {
                     <Button as={Link} href={`/gauntlets/${g.id}`} variant="secondary" size="s">
                       Open
                     </Button>
-                    <Button as={Link} href={`/runs/new?gauntlet=${g.id}`} variant="primary" size="s">
-                      Start a run
-                    </Button>
+                    {g.generation_status === "ready" ? (
+                      <Button as={Link} href={`/runs/new?gauntlet=${g.id}`} variant="primary" size="s">
+                        Start a run
+                      </Button>
+                    ) : (
+                      <Button variant="primary" size="s" disabled>
+                        Start a run
+                      </Button>
+                    )}
                   </div>
                 </li>
               ))}

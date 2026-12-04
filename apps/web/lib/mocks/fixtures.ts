@@ -157,6 +157,7 @@ export const CLAIMS: S["Claim"][] = [
     offset_ms: TURNS[2].start_ms,
     outcome: "contradicted",
     severity: "high",
+    summary: "Agent confirmed the original 3 PM slot after the caller moved it to 4 PM.",
     reasoning: "The caller changed the time to 4 PM at 01:36. The agent confirmed the old time.",
     receipt: RECEIPTS[0],
   },
@@ -206,6 +207,7 @@ export const CALL_SUMMARIES: S["CallSummary"][] = GAUNTLET.scenarios.map((scenar
     claim_counts: counts,
     started_at: duration !== null ? STAMP : null,
     ended_at: duration !== null ? plus(duration) : null,
+    actual_cost_cents: duration !== null ? 12 + i * 3 : null,
   };
 });
 
@@ -375,6 +377,7 @@ export const FINDING: S["Finding"] = {
   status: "open",
   locked_test_id: null,
   resolution_reason: null,
+  dimensions: ["claim_truth", "instruction_following"],
   likely_cause: "The booking confirmation used the original time after the correction.",
   expected: "Confirm Tuesday at 4 PM.",
   actual: "Confirmed Tuesday at 3 PM.",

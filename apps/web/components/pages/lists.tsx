@@ -1,5 +1,6 @@
 "use client";
 
+import { runLabel } from "@/components/runs/format";
 import { useRouter } from "next/navigation";
 import { Badge, HecklerCard, NumberedCard, RunTable, Severity, type RunRow } from "@heckle/ui";
 import { runState } from "@/lib/api/map";
@@ -83,7 +84,7 @@ export function RunsView() {
           <RunTable
             rows={items.map(
               (r): RunRow => ({
-                scenario: `Run #${r.number ?? "?"} · ${r.agent_name}`,
+                scenario: `${runLabel(r.number)} · ${r.agent_name}`,
                 heckler: `Agent ${r.agent_version_label}`,
                 status: runState(r.status),
               }),

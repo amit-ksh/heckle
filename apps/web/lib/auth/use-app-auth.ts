@@ -3,6 +3,7 @@
 import { useClerk, useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useCallback, useSyncExternalStore } from "react";
+import { clerkAppearance } from "@/components/auth/appearance";
 import { CLERK_KEY, MOCK_COOKIE, MOCK_SIGNED_OUT, SIGN_IN_PATH } from "./config";
 
 export interface AppUser {
@@ -16,6 +17,8 @@ export interface AppAuth {
   isSignedIn: boolean;
   user: AppUser | null;
   signOut: () => Promise<void>;
+  /** Opens the Clerk account page; the dev bypass has no account to manage, so it goes to Settings. */
+  manageAccount: () => void;
 }
 
 const MOCK_USER: AppUser = { name: "Dev User", email: "dev@heckle.local" };
@@ -45,7 +48,8 @@ function useMockAuth(): AppAuth {
     setMockSignedOut(true);
     router.push(SIGN_IN_PATH);
   }, [router]);
-  return { isLoaded: true, isSignedIn: signedIn, user: signedIn ? MOCK_USER : null, signOut };
+  const manageAccount = useCallback(() => router.push("/settings"), [router]);
+  return { isLoaded: true, isSignedIn: signedIn, user: signedIn ? MOCK_USER : null, signOut, manageAccount };
 }
 
 /* ---- clerk ---- */
@@ -61,6 +65,7 @@ function useClerkAuth(): AppAuth {
       ? { name: user.fullName || user.primaryEmailAddress?.emailAddress || "Signed in", email: user.primaryEmailAddress?.emailAddress ?? "", imageUrl: user.imageUrl }
       : null,
     signOut,
+    manageAccount: () => clerk.openUserProfile({ appearance: clerkAppearance }),
   };
 }
 

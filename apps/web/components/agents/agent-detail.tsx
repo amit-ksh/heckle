@@ -1,5 +1,6 @@
 "use client";
 
+import { runLabel } from "@/components/runs/format";
 import Link from "next/link";
 import { useState } from "react";
 import { Badge, Button, Eyebrow, Field, Frame, LiveStatus } from "@heckle/ui";
@@ -78,7 +79,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
   const versions = useListAgentVersions(a.id);
   const gauntletList = [...(gauntlets.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
   const versionList = [...(versions.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
-  const latestGauntlet = gauntletList[0]?.id;
+  const latestGauntlet = gauntletList.find((g) => g.generation_status === "ready")?.id;
   return (
           <>
             <PageHeader
@@ -165,7 +166,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                     <ul className="plain-list" aria-label="Recent runs">
                       {agentRuns.map((r) => (
                         <li key={r.id}>
-                          <Link href={`/runs/${r.id}`}>Run #{r.number ?? "?"}</Link>
+                          <Link href={`/runs/${r.id}`}>{runLabel(r.number)}</Link>
                           <span className="muted">Agent {r.agent_version_label}</span>
                           <LiveStatus state={runState(r.status)} />
                         </li>

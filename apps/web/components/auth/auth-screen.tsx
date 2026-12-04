@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Button, Eyebrow, Field, Frame, Icon, Logo, VoiceOrb } from "@heckle/ui";
-import { DEV_BYPASS, HOME_PATH, MOCK_CODE, SIGN_IN_PATH, SIGN_UP_PATH, safeRedirect } from "@/lib/auth/config";
+import { CLAIM_PATH, DEV_BYPASS, HOME_PATH, MOCK_CODE, SIGN_IN_PATH, SIGN_UP_PATH, safeRedirect } from "@/lib/auth/config";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 import { useAuthFlow, type AuthMode } from "@/lib/auth/use-auth-flow";
 
@@ -27,7 +27,13 @@ const COPY = {
 export function AuthScreen({ mode }: { mode: AuthMode }) {
   const copy = COPY[mode];
   const params = useSearchParams();
-  const redirectTo = safeRedirect(params.get("redirect_url"));
+  // A visitor coming from a public heckle carries its sign-up token; after sign-up the claim page redeems it.
+  const claim = params.get("claim");
+  const heckle = params.get("heckle");
+  const redirectTo =
+    mode === "sign-up" && claim && heckle
+      ? `${CLAIM_PATH}?claim=${encodeURIComponent(claim)}&heckle=${encodeURIComponent(heckle)}`
+      : safeRedirect(params.get("redirect_url"));
   const auth = useAppAuth();
   const flow = useAuthFlow(mode, redirectTo);
   const [email, setEmail] = useState("");

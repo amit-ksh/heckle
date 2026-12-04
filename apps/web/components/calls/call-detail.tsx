@@ -6,7 +6,7 @@ import { Badge, Eyebrow, Frame, Highlight, Severity, Tabs, TranscriptTurn, Verdi
 import { useGetCall, useListFindings } from "@/lib/api/hooks";
 import type { Schemas } from "@/lib/api/client";
 import { QueryState } from "@/components/shell/query-state";
-import { clock, formatMs, severityRank } from "@/components/runs/format";
+import { clock, formatMs, money, severityRank } from "@/components/runs/format";
 import { Player, type MarkerLink } from "./player";
 import { ReceiptCard } from "./receipt-card";
 import { useToasts, Toasts } from "./toasts";
@@ -328,11 +328,15 @@ function Timeline({ call, durationMs }: { call: S["Call"]; durationMs: number })
   const rows: [string, string][] = [
     ["Latency p50", ms(m.latency_p50_ms)],
     ["Latency p95", ms(m.latency_p95_ms)],
-    ["Agent latency p50 · p95", `${ms(m.agent_latency_p50_ms)} · ${ms(m.agent_latency_p95_ms)}`],
+    [
+      m.evidence_timing === "relay_events" ? "Agent latency p50 · p95 (simulated)" : "Agent latency p50 · p95",
+      `${ms(m.agent_latency_p50_ms)} · ${ms(m.agent_latency_p95_ms)}`,
+    ],
     ["Heckler latency p50 · p95", `${ms(m.heckler_latency_p50_ms)} · ${ms(m.heckler_latency_p95_ms)}`],
     ["Dead air (longest silence)", m.longest_silence_ms != null ? formatMs(m.longest_silence_ms) : "n/a"],
     ["Overlaps", String(m.overlap_count)],
     ["Duration", clock(durationMs)],
+    ["Cost", call.actual_cost_cents != null ? money(call.actual_cost_cents) : "n/a"],
     ["Turns", String(call.turns.length)],
   ];
   const events = [

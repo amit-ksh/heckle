@@ -22,7 +22,7 @@ describe("theme provider + /ui showcase", () => {
     );
     expect(document.querySelectorAll("section.showcase__section").length).toBeGreaterThanOrEqual(28);
     act(() => {
-      fireEvent.click(screen.getByRole("tab", { name: "Stage" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Dark" }));
     });
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(localStorage.getItem(THEME_KEY)).toBe("dark");

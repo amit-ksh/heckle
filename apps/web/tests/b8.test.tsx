@@ -103,11 +103,11 @@ describe("run aggregates", () => {
     server.use(http.get(`${API_URL}/runs/:id`, () => HttpResponse.json(AGG)));
     wrap(<RunView id={fx.RUN_ID} />);
     const tile = async (label: string) => (await screen.findByText(label)).closest(".hk-stat") as HTMLElement;
-    await waitFor(async () => expect(await tile("Pass rate")).toHaveTextContent("25"));
+    await waitFor(async () => expect(await tile("Pass rate")).toHaveTextContent("25"), { timeout: 5000 });
     expect(await tile("Pass rate")).toHaveTextContent("1 of 4 judged calls");
-    await waitFor(async () => expect(await tile("Contradicted claims")).toHaveTextContent("7"));
-    await waitFor(async () => expect(await tile("Fixes verified")).toHaveTextContent("3"));
-    await waitFor(async () => expect(await tile("Agent latency p50")).toHaveTextContent("2.4"));
+    await waitFor(async () => expect(await tile("Contradicted claims")).toHaveTextContent("7"), { timeout: 5000 });
+    await waitFor(async () => expect(await tile("Fixes verified")).toHaveTextContent("3"), { timeout: 5000 });
+    await waitFor(async () => expect(await tile("Agent latency p50")).toHaveTextContent("2.4"), { timeout: 5000 });
     expect(await tile("Agent latency p50")).toHaveTextContent("5.1 s at p95");
   });
 

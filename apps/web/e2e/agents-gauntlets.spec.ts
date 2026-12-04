@@ -46,6 +46,10 @@ test.describe("agents", () => {
     await expect(page.getByTestId("gauntlet-progress")).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/gauntlets/${GAUNTLET_ID}$`), { timeout: 10_000 });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Booking basics");
+    // Generation is asynchronous: the page shows the loader, then updates by itself.
+    await expect(page.getByTestId("gauntlet-generating")).toBeVisible();
+    await expect(page.getByText("5 scenarios, each paired with a heckler.")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("link", { name: "Start a run" })).toBeVisible();
   });
 
   test("detail page shows versions, runs and creates a version", async ({ page }) => {

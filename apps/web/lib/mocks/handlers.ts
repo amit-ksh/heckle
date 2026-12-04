@@ -52,7 +52,13 @@ const saveAgent = (agent: S["Agent"]) => {
   else createdAgents = createdAgents.map((a) => (a.id === agent.id ? agent : a));
   return agent;
 };
-const currentGauntlet = (): S["Gauntlet"] => ({ ...fx.GAUNTLET, name: gauntletName, scenarios: scenarioState });
+/** Reads of a freshly generated gauntlet that still come back "queued" before it turns ready. */
+export const MOCK_GENERATION_POLLS = 2;
+let generationReads: number | null = null;
+const currentGauntlet = (): S["Gauntlet"] =>
+  generationReads !== null && generationReads <= MOCK_GENERATION_POLLS
+    ? { ...fx.GAUNTLET, name: gauntletName, generation_status: "queued", scenarios: [] }
+    : { ...fx.GAUNTLET, name: gauntletName, scenarios: scenarioState };
 /** Emergency, premium-rate and short-code numbers, as the backend blocks them. */
 const isBlockedNumber = (n: string) => /^\+(1911|1900|449|911|112|999)/.test(n.replace(/\s/g, ""));
 const BLOCKED = fx.errorBody("blocked_number", "Emergency numbers, premium-rate numbers and short codes are blocked");
@@ -150,6 +156,7 @@ export const resetMockState = () => {
   gauntletName = fx.GAUNTLET.name;
   scenarioState = [...fx.GAUNTLET.scenarios];
   newScenarioCount = 0;
+  generationReads = null;
 };
 
 /** One handler per operationId in contracts/openapi.json. */
@@ -228,6 +235,7 @@ export const handlers = [
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     generatedFor.add(a.id);
+    generationReads = 0;
     return json({ ...currentGauntlet(), agent_id: a.id }, 201);
   }),
 
@@ -237,7 +245,12 @@ export const handlers = [
     if (!agentId) return json(page([currentGauntlet()]));
     return json(page(agentId === fx.AGENT_ID ? [currentGauntlet()] : generatedFor.has(agentId) ? [{ ...currentGauntlet(), agent_id: agentId }] : []));
   }),
-  http.get(`${B}/gauntlets/:id`, ({ params }) => (params.id === fx.GAUNTLET_ID ? json(currentGauntlet()) : notFound("Gauntlet"))),
+  http.get(`${B}/gauntlets/:id`, ({ params }) => {
+    if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
+    // Each read of a just-generated gauntlet counts as a poll; it turns ready after MOCK_GENERATION_POLLS.
+    if (generationReads !== null) generationReads += 1;
+    return json(currentGauntlet());
+  }),
   http.patch(`${B}/gauntlets/:id`, async ({ params, request }) => {
     if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
     gauntletName = ((await request.json()) as { name: string }).name;
@@ -394,9 +407,8 @@ export const handlers = [
     st.polls += 1;
     return json(publicHeckleStatus(String(params.id), st));
   }),
-  http.post(`${B}/public/heckles/:id/claim`, async ({ params, request }) => {
-    const st = publicHeckles.get(String(params.id));
-    if (!st) return notFound("Heckle");
+  // The token is the proof; the heckle itself may predate a page reload, so it isn't required to be in memory.
+  http.post(`${B}/public/heckles/:id/claim`, async ({ request }) => {
     const body = (await request.json().catch(() => ({}))) as Partial<S["PublicHeckleClaim"]>;
     if (body.signup_token !== fx.SIGNUP_TOKEN) return json(fx.errorBody("unauthorized", "That sign-up token isn't valid"), 401);
     return json(fx.REPORT);

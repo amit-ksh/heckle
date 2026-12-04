@@ -34,7 +34,7 @@ import {
   Waveform,
   type RunRow,
 } from "@heckle/ui";
-import { useTheme } from "@/components/theme-provider";
+import { ThemeToggle } from "@/components/shell/theme-toggle";
 
 function Section({ id, index, title, children }: { id: string; index: string; title: string; children: React.ReactNode }) {
   return (
@@ -61,7 +61,6 @@ const row = { display: "flex", flexWrap: "wrap", gap: "var(--space-3)", alignIte
 const grid3 = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-4)" } as const;
 
 export function Showcase() {
-  const { theme, setTheme } = useTheme();
   const [selected, setSelected] = useState(0);
   const [tab, setTab] = useState("receipts");
   const rows = ROWS.map((r, i) => ({ ...r, selected: i === selected }));
@@ -76,15 +75,7 @@ export function Showcase() {
           </h1>
           <p className="showcase__lede">All 29 components from @heckle/ui in the states shown by the design-system previews.</p>
         </div>
-        <Tabs
-          label="Theme"
-          value={theme === "dark" ? "dark" : "light"}
-          onChange={(id) => setTheme(id === "dark" ? "dark" : "light")}
-          items={[
-            { id: "light", label: "Paper" },
-            { id: "dark", label: "Stage" },
-          ]}
-        />
+        <ThemeToggle />
       </header>
 
       <Section id="logo" index="001" title="Logo and LogoMark">
@@ -205,9 +196,9 @@ export function Showcase() {
       <Section id="frame" index="009" title="Frame">
         <div style={{ ...row, gap: "24px", alignItems: "stretch" }}>
           <Frame label="Evidence" labelIndex="002" style={{ flex: 1, minHeight: "200px" }}>
-            <p style={{ margin: "24px 0 0", color: "var(--ink-muted)" }}>Paper frame with registration ticks.</p>
+            <p style={{ margin: "24px 0 0", color: "var(--ink-muted)" }}>Frame with registration ticks.</p>
           </Frame>
-          <Frame tone="night" stipple label="Stage" labelIndex="001" style={{ flex: 1.4, minHeight: "200px" }}>
+          <Frame tone="night" stipple label="Night" labelIndex="001" style={{ flex: 1.4, minHeight: "200px" }}>
             <p style={{ margin: "56px 0 0", fontSize: "36px", lineHeight: "40px" }}>
               Get heckled <span className="hk-serif">first.</span>
             </p>

@@ -11,8 +11,11 @@ export function clock(ms: number): string {
 /** 250 -> "$2.50" */
 export const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
-/** 1800 -> "1.8 s" */
-export const formatMs = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+/** 1800 -> "1.8 s". Under 100 ms (simulated calls) it reads "<0.1 s" instead of a misleading "0.0 s". */
+export const formatMs = (ms: number): string => (ms < 100 ? "<0.1 s" : `${(ms / 1000).toFixed(1)} s`);
+
+/** "Run #128", or just "Run" when the backend has not numbered it. */
+export const runLabel = (number: number | null | undefined): string => (number != null ? `Run #${number}` : "Run");
 
 /** Who said a piece of evidence: the agent under test, or the synthetic caller. */
 export const speakerLabel = (s: "agent" | "heckler" | null | undefined): "Agent" | "Caller" => (s === "heckler" ? "Caller" : "Agent");

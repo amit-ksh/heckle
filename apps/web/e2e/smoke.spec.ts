@@ -26,7 +26,7 @@ for (const theme of ["light", "dark"] as const) {
 
 test("theme switch persists across reload", async ({ page }) => {
   await page.goto("/ui");
-  await page.getByRole("tab", { name: "Stage" }).click();
+  await page.getByRole("tab", { name: "Dark" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

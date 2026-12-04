@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { useCreateRun, useGetAgent, useGetGauntlet } from "@/lib/api/hooks";
+import { GeneratingGauntlet, GenerationFailed } from "@/components/gauntlets/generation-state";
 import { clock, money } from "./format";
 
 type S = Schemas;
@@ -37,14 +38,33 @@ export function admissionMessage(e: unknown): { title: string; body: string; cod
 export function NewRun() {
   const params = useSearchParams();
   const gauntletId = params.get("gauntlet") ?? undefined;
-  const g = useGetGauntlet(gauntletId);
+  const g = useGetGauntlet(gauntletId, { fresh: true });
 
   if (!gauntletId) {
     return (
       <EmptyState icon="grid" title="Choose a gauntlet first" body="Pick a gauntlet, then start a run from it." action={{ label: "Open gauntlets", href: "/gauntlets" }} />
     );
   }
-  return <QueryState query={g}>{(gauntlet) => <Form gauntlet={gauntlet} />}</QueryState>;
+  return (
+    <QueryState query={g}>
+      {(gauntlet) => {
+        if (gauntlet.generation_status === "queued") return <GeneratingGauntlet name={gauntlet.name} />;
+        if (gauntlet.generation_status === "failed") return <GenerationFailed gauntlet={gauntlet} />;
+        if (gauntlet.scenarios.length === 0) {
+          return (
+            <EmptyState
+              icon="grid"
+              title="This gauntlet has no scenarios"
+              body="Add at least one scenario in the editor, then start a run."
+              action={{ label: "Open the gauntlet editor", href: `/gauntlets/${gauntlet.id}` }}
+            />
+          );
+        }
+        // Keyed by the scenario ids so a refetch that changes them resets the picker.
+        return <Form key={`${gauntlet.id}:${gauntlet.scenarios.map((s) => s.id).join(",")}`} gauntlet={gauntlet} />;
+      }}
+    </QueryState>
+  );
 }
 
 function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
