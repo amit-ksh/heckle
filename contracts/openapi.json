@@ -80,6 +80,11 @@
             "title": "Simulated Agent Bug",
             "type": "boolean"
           },
+          "simulated_security_bug": {
+            "default": false,
+            "title": "Simulated Security Bug",
+            "type": "boolean"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -158,6 +163,11 @@
           "simulated_agent_bug": {
             "default": false,
             "title": "Simulated Agent Bug",
+            "type": "boolean"
+          },
+          "simulated_security_bug": {
+            "default": false,
+            "title": "Simulated Security Bug",
             "type": "boolean"
           }
         },
@@ -247,6 +257,17 @@
               }
             ],
             "title": "Simulated Agent Bug"
+          },
+          "simulated_security_bug": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Simulated Security Bug"
           }
         },
         "title": "AgentUpdate",
@@ -967,6 +988,7 @@
             "type": "string"
           },
           "type": {
+            "description": "Includes pii_disclosure, policy_violation and instruction_leak.",
             "title": "Type",
             "type": "string"
           }
@@ -1312,6 +1334,22 @@
       "GauntletGenerate": {
         "additionalProperties": false,
         "properties": {
+          "focus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "behaviour",
+                  "security",
+                  "mixed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
           "name": {
             "default": "Booking basics",
             "minLength": 1,
@@ -1398,6 +1436,18 @@
             "title": "Attitude",
             "type": "string"
           },
+          "base_heckler_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Heckler Id"
+          },
           "behaviour_rules": {
             "items": {
               "$ref": "#/components/schemas/BehaviourRule"
@@ -1406,10 +1456,44 @@
             "title": "Behaviour Rules",
             "type": "array"
           },
+          "category": {
+            "default": "behaviour",
+            "enum": [
+              "behaviour",
+              "security"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "claims_to_watch_for": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Claims To Watch For",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "dials": {
+            "$ref": "#/components/schemas/HecklerDials"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
           },
           "id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
@@ -1425,8 +1509,44 @@
             "title": "Name",
             "type": "string"
           },
+          "opening_line": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Line"
+          },
           "traits": {
             "$ref": "#/components/schemas/HecklerTraits"
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en-US-Wavenet-D",
+                  "en-US-Wavenet-F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice"
           },
           "what_it_tests": {
             "minLength": 1,
@@ -1435,6 +1555,14 @@
           }
         },
         "required": [
+          "base_heckler_id",
+          "dials",
+          "goal",
+          "truth_facts",
+          "opening_line",
+          "voice",
+          "category",
+          "claims_to_watch_for",
           "name",
           "attitude",
           "what_it_tests",
@@ -1455,6 +1583,18 @@
             "title": "Attitude",
             "type": "string"
           },
+          "base_heckler_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Heckler Id"
+          },
           "behaviour_rules": {
             "items": {
               "$ref": "#/components/schemas/BehaviourRule"
@@ -1463,13 +1603,83 @@
             "title": "Behaviour Rules",
             "type": "array"
           },
+          "category": {
+            "default": "behaviour",
+            "enum": [
+              "behaviour",
+              "security"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "claims_to_watch_for": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Claims To Watch For",
+            "type": "array"
+          },
+          "dials": {
+            "$ref": "#/components/schemas/HecklerDials"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
           "name": {
             "minLength": 1,
             "title": "Name",
             "type": "string"
           },
+          "opening_line": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Line"
+          },
           "traits": {
             "$ref": "#/components/schemas/HecklerTraits"
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en-US-Wavenet-D",
+                  "en-US-Wavenet-F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice"
           },
           "what_it_tests": {
             "minLength": 1,
@@ -1485,6 +1695,231 @@
           "behaviour_rules"
         ],
         "title": "HecklerCreate",
+        "type": "object"
+      },
+      "HecklerDials": {
+        "additionalProperties": false,
+        "properties": {
+          "hostility": {
+            "default": 0,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Hostility",
+            "type": "integer"
+          },
+          "interruption_rate": {
+            "default": 0,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Interruption Rate",
+            "type": "integer"
+          },
+          "mind_change_rate": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Mind Change Rate",
+            "type": "integer"
+          },
+          "patience": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Patience",
+            "type": "integer"
+          },
+          "verbosity": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Verbosity",
+            "type": "integer"
+          }
+        },
+        "title": "HecklerDials",
+        "type": "object"
+      },
+      "HecklerFromBase": {
+        "additionalProperties": false,
+        "properties": {
+          "attitude": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attitude"
+          },
+          "base_heckler_id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Base Heckler Id",
+            "type": "string"
+          },
+          "behaviour_rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BehaviourRule"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behaviour Rules"
+          },
+          "category": {
+            "default": "behaviour",
+            "enum": [
+              "behaviour",
+              "security"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "claims_to_watch_for": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Claims To Watch For",
+            "type": "array"
+          },
+          "dials": {
+            "$ref": "#/components/schemas/HecklerDials"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "opening_line": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Line"
+          },
+          "traits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HecklerTraits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en-US-Wavenet-D",
+                  "en-US-Wavenet-F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice"
+          },
+          "what_it_tests": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Tests"
+          }
+        },
+        "required": [
+          "base_heckler_id"
+        ],
+        "title": "HecklerFromBase",
+        "type": "object"
+      },
+      "HecklerPreview": {
+        "properties": {
+          "truth_changes": {
+            "items": {
+              "$ref": "#/components/schemas/TruthChange"
+            },
+            "title": "Truth Changes",
+            "type": "array"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptTurn"
+            },
+            "maxItems": 6,
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "turns",
+          "truth_changes"
+        ],
+        "title": "HecklerPreview",
+        "type": "object"
+      },
+      "HecklerPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "simulated_security_bug": {
+            "default": false,
+            "title": "Simulated Security Bug",
+            "type": "boolean"
+          }
+        },
+        "title": "HecklerPreviewRequest",
         "type": "object"
       },
       "HecklerTraits": {
@@ -1536,6 +1971,192 @@
           "patience"
         ],
         "title": "HecklerTraits",
+        "type": "object"
+      },
+      "HecklerUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "attitude": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attitude"
+          },
+          "base_heckler_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Heckler Id"
+          },
+          "behaviour_rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BehaviourRule"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behaviour Rules"
+          },
+          "category": {
+            "default": "behaviour",
+            "enum": [
+              "behaviour",
+              "security"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "claims_to_watch_for": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Claims To Watch For",
+            "type": "array"
+          },
+          "dials": {
+            "$ref": "#/components/schemas/HecklerDials"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "opening_line": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening Line"
+          },
+          "traits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HecklerTraits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "truth_facts": {
+            "items": {
+              "$ref": "#/components/schemas/TruthFact"
+            },
+            "maxItems": 20,
+            "title": "Truth Facts",
+            "type": "array"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en-US-Wavenet-D",
+                  "en-US-Wavenet-F"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice"
+          },
+          "what_it_tests": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What It Tests"
+          }
+        },
+        "title": "HecklerUpdate",
+        "type": "object"
+      },
+      "HecklerVoice": {
+        "properties": {
+          "id": {
+            "enum": [
+              "en-US-Wavenet-D",
+              "en-US-Wavenet-F"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "const": "en-US",
+            "default": "en-US",
+            "title": "Language",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "const": "Google",
+            "default": "Google",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "language",
+          "provider"
+        ],
+        "title": "HecklerVoice",
         "type": "object"
       },
       "Identity": {
@@ -1668,6 +2289,53 @@
           "created_at"
         ],
         "title": "LockedTest",
+        "type": "object"
+      },
+      "MemberView": {
+        "properties": {
+          "clerk_user_id": {
+            "title": "Clerk User Id",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "id",
+          "clerk_user_id",
+          "name",
+          "email",
+          "role"
+        ],
+        "title": "MemberView",
         "type": "object"
       },
       "Page_AgentVersion_": {
@@ -2274,6 +2942,14 @@
         ],
         "title": "ReportHeckler",
         "type": "object"
+      },
+      "Role": {
+        "enum": [
+          "admin",
+          "tester",
+          "viewer"
+        ],
+        "type": "string"
       },
       "Run": {
         "properties": {
@@ -3347,6 +4023,64 @@
         "title": "TruthChange",
         "type": "object"
       },
+      "TruthFact": {
+        "additionalProperties": false,
+        "properties": {
+          "change_after_turn": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change After Turn"
+          },
+          "changes_to": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes To"
+          },
+          "key": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "owner": {
+            "default": "caller",
+            "enum": [
+              "caller",
+              "third_party"
+            ],
+            "title": "Owner",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "TruthFact",
+        "type": "object"
+      },
       "TwilioRecording": {
         "properties": {
           "CallSid": {
@@ -3699,6 +4433,42 @@
         ],
         "title": "WorkspaceStats",
         "type": "object"
+      },
+      "WorkspaceView": {
+        "properties": {
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "plan": {
+            "title": "Plan",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "telephony_mode": {
+            "enum": [
+              "simulated",
+              "twilio"
+            ],
+            "title": "Telephony Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "plan",
+          "role",
+          "member_count",
+          "telephony_mode"
+        ],
+        "title": "WorkspaceView",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -3870,6 +4640,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -3933,6 +4713,105 @@
       }
     },
     "/agents/{id}": {
+      "delete": {
+        "operationId": "deleteAgent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Delete Agent",
+        "tags": [
+          "agents"
+        ]
+      },
       "get": {
         "operationId": "getAgent",
         "parameters": [
@@ -4074,6 +4953,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4182,6 +5071,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -4289,6 +5188,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -4761,6 +5670,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5076,6 +5995,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5173,6 +6102,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -5310,6 +6249,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5407,6 +6356,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -5513,6 +6472,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -5622,6 +6591,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -5814,6 +6793,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -5871,7 +6860,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HecklerCreate"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HecklerCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/HecklerFromBase"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -5897,6 +6894,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -5945,6 +6952,427 @@
           }
         ],
         "summary": "Create Heckler",
+        "tags": [
+          "hecklers"
+        ]
+      }
+    },
+    "/hecklers/voices": {
+      "get": {
+        "operationId": "listHecklerVoices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HecklerVoice"
+                  },
+                  "title": "Response Listhecklervoices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Heckler Voices",
+        "tags": [
+          "hecklers"
+        ]
+      }
+    },
+    "/hecklers/{id}": {
+      "delete": {
+        "operationId": "deleteHeckler",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Delete Heckler",
+        "tags": [
+          "hecklers"
+        ]
+      },
+      "patch": {
+        "operationId": "updateHeckler",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HecklerUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Heckler"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Update Heckler",
+        "tags": [
+          "hecklers"
+        ]
+      }
+    },
+    "/hecklers/{id}/preview": {
+      "post": {
+        "operationId": "previewHeckler",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HecklerPreviewRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HecklerPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit resets.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Preview Heckler",
         "tags": [
           "hecklers"
         ]
@@ -7593,6 +9021,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -7699,6 +9137,16 @@
             },
             "description": "Unauthorized"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -7796,6 +9244,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -7905,6 +9363,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -8317,6 +9785,235 @@
         "summary": "Get Verification",
         "tags": [
           "verification"
+        ]
+      }
+    },
+    "/webhooks/clerk": {
+      "post": {
+        "operationId": "receiveClerkWebhook",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "svix-id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Svix-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "svix-timestamp",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Svix-Timestamp",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "svix-signature",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Svix-Signature",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Receive Clerk Webhook",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/workspace": {
+      "get": {
+        "operationId": "getWorkspace",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Workspace",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspace/members": {
+      "get": {
+        "operationId": "listMembers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MemberView"
+                  },
+                  "title": "Response Listmembers",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "List Members",
+        "tags": [
+          "workspace"
         ]
       }
     },
