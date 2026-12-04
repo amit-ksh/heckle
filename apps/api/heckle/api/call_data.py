@@ -1,7 +1,6 @@
 """Project recorded call evidence onto the public API schemas."""
 
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -20,10 +19,11 @@ from heckle.judge.analysis import (
     verbatim_quote,
 )
 from heckle.judge.metrics import percentile
-from heckle.storage import recording_client
+from heckle.storage import sign_audio
 
 CONNECTION_FAILURES = {
     m.CallStatus.NO_ANSWER,
+    m.CallStatus.VOICEMAIL,
     m.CallStatus.COULDNT_CONNECT,
     m.CallStatus.TIMED_OUT,
     m.CallStatus.CANCELLED,
@@ -34,16 +34,8 @@ CONNECTION_FAILURES = {
 def signed_audio(settings: Settings | None, key: str | None) -> s.CallAudio | None:
     if settings is None or not key:
         return None
-    client = recording_client(settings)
-    if client is None:
-        return None
-    expires_at = datetime.now(UTC) + timedelta(minutes=5)
-    url = client.generate_presigned_url(
-        "get_object",
-        Params={"Bucket": settings.r2_bucket, "Key": key},
-        ExpiresIn=300,
-    )
-    return s.CallAudio(url=url, expires_at=expires_at)
+    signed = sign_audio(settings, key)
+    return s.CallAudio(url=signed[0], expires_at=signed[1]) if signed else None
 
 
 def audio_snippet(settings: Settings | None, raw: Any) -> s.AudioSnippet | None:
@@ -75,6 +67,7 @@ def receipt_view(
             quote = s.EvidenceQuote.model_validate(item)
             turn = turns.get(quote.turn_id)
             quote.speaker = turn.speaker if turn else None
+            quote.snippet = None
             evidence.append(quote)
         except ValidationError:
             validated = False
@@ -86,11 +79,19 @@ def receipt_view(
             turns,
         )
     )
+    snippet = None
+    if valid:
+        snippets = raw.get("snippets")
+        for quote in evidence:
+            if isinstance(snippets, dict):
+                quote.snippet = audio_snippet(settings, snippets.get(quote.turn_id))
+            snippet = snippet or quote.snippet
+        snippet = snippet or audio_snippet(settings, raw.get("snippet"))
     return s.Receipt(
         id=raw.get("id") or f"rcp_{id.split('_', 1)[-1]}",
         number=raw.get("number"),
         evidence=evidence,
-        snippet=audio_snippet(settings, raw.get("snippet")) if valid else None,
+        snippet=snippet,
         validated=valid,
     )
 
@@ -152,8 +153,14 @@ def project_call(
     verdicts = []
     if call.status not in CONNECTION_FAILURES:
         for row in claim_rows:
-            receipt = receipt_view(row.id, row.receipt, by_id, validated=True, settings=settings)
             source = by_id.get(row.turn_id)
+            receipt = receipt_view(
+                row.id,
+                row.receipt,
+                by_id,
+                validated=source is not None and source.speaker == "agent",
+                settings=settings,
+            )
             outcome = row.outcome if receipt.validated else m.ClaimOutcome.UNVERIFIED
             citation = next((q for q in receipt.evidence if q.turn_id == row.turn_id), None)
             quote = (
@@ -169,6 +176,8 @@ def project_call(
             if quote is None:
                 receipt.validated = False
                 receipt.snippet = None
+                for citation_item in receipt.evidence:
+                    citation_item.snippet = None
                 outcome = m.ClaimOutcome.UNVERIFIED
             claims.append(
                 s.Claim(
@@ -209,10 +218,17 @@ def project_call(
                     judge_model=verdict.judge_model,
                 )
             )
+    measured_seconds = call.provider_duration_seconds
+    if measured_seconds is None:
+        measured_seconds = call.recording_duration_seconds
     duration = (
-        max(0, round((call.ended_at - call.started_at).total_seconds() * 1000))
-        if call.ended_at and call.started_at
-        else None
+        measured_seconds * 1000
+        if measured_seconds is not None
+        else (
+            max(0, round((call.ended_at - call.started_at).total_seconds() * 1000))
+            if call.ended_at and call.started_at
+            else None
+        )
     )
     counts = s.ClaimCounts.model_validate(
         {
@@ -221,13 +237,14 @@ def project_call(
         }
     )
     metrics = dict(timeline.metrics) if timeline else {}
-    lags = response_latencies(turns)
-    for speaker in ("agent", "heckler"):
-        samples = lags[speaker]
-        metrics[f"{speaker}_latency_p50_ms"] = round(median(samples)) if samples else None
-        metrics[f"{speaker}_latency_p95_ms"] = percentile(samples, 0.95)
-    metrics.setdefault("latency_p50_ms", metrics["agent_latency_p50_ms"])
-    metrics["latency_p95_ms"] = metrics["agent_latency_p95_ms"]
+    if metrics.get("evidence_timing") != "audio":
+        lags = response_latencies(turns)
+        for speaker in ("agent", "heckler"):
+            samples = lags[speaker]
+            metrics[f"{speaker}_latency_p50_ms"] = round(median(samples)) if samples else None
+            metrics[f"{speaker}_latency_p95_ms"] = percentile(samples, 0.95)
+        metrics.setdefault("latency_p50_ms", metrics["agent_latency_p50_ms"])
+        metrics["latency_p95_ms"] = metrics["agent_latency_p95_ms"]
     return s.Call(
         id=call.id,
         run_id=call.run_id,

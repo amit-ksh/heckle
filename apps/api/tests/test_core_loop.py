@@ -17,7 +17,7 @@ from test_data_model import sessions as sessions
 from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain.models import CallEvent, Workspace
-from heckle.telephony.provider import DialCall, TwilioTelephony
+from heckle.telephony.provider import DialCall, TwilioTelephony, answer_twiml
 
 
 async def test_twilio_dials_with_signed_relay_and_dual_channel():
@@ -37,7 +37,13 @@ async def test_twilio_dials_with_signed_relay_and_dual_channel():
     args = sdk.calls.create.call_args.kwargs
     assert args["record"] is True and args["recording_channels"] == "dual"
     assert args["to"] == call.phone and args["time_limit"] == 30
-    relay = ElementTree.fromstring(args["twiml"]).find("./Connect/ConversationRelay")
+    assert args["url"] == (
+        f"{provider.settings.public_base_url}/twilio/answer?"
+        f"workspace_id={call.workspace_id}&call_id={call.id}"
+    )
+    relay = ElementTree.fromstring(answer_twiml(provider.settings, call)).find(
+        "./Connect/ConversationRelay"
+    )
     assert relay is not None
     url = relay.attrib["url"]
     assert url.startswith("wss://relay.example/relay/")
@@ -58,10 +64,8 @@ async def test_twilio_dials_with_signed_relay_and_dual_channel():
         voice="en-US-Wavenet-F",
         dials=s.HecklerDials(patience=10),
     )
-    await provider.place_call(replace(call, heckler=custom))
-    relay = ElementTree.fromstring(sdk.calls.create.call_args.kwargs["twiml"]).find(
-        "./Connect/ConversationRelay"
-    )
+    twiml = answer_twiml(provider.settings, replace(call, heckler=custom))
+    relay = ElementTree.fromstring(twiml).find("./Connect/ConversationRelay")
     assert relay is not None
     assert relay.attrib["voice"] == "en-US-Wavenet-F"
     assert relay.attrib["ttsProvider"] == "Google"

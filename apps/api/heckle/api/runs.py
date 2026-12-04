@@ -42,8 +42,6 @@ from heckle.domain.repo import (
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.judge.analysis import response_latencies
 from heckle.judge.metrics import percentile
-from heckle.workers.alerts import notify_low_credits
-from heckle.workers.costs import record_costs
 from heckle.workers.queue import enqueue
 from heckle.workers.status import ACTIVE, TERMINAL, publish, run_channel
 
@@ -102,6 +100,9 @@ def estimate_run(
 ) -> s.RunEstimate:
     duration = sum(durations_ms)
     cents = (duration * settings.estimated_cents_per_minute + 59_999) // 60_000
+    if settings.telephony_mode == "twilio":
+        minutes = sum((ms + 59_999) // 60_000 for ms in durations_ms)
+        cents = max(cents, minutes * settings.telephony_price_per_minute_cents)
     return s.RunEstimate(
         call_count=len(durations_ms),
         estimated_duration_ms=duration,
@@ -421,23 +422,25 @@ async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context)
         calls = CallRepository(session, ctx.workspace_id)
         rows = await calls.list(m.Call.run_id == id)
         events: list[s.RunEvent] = []
-        billable: list[tuple[m.Call, Decimal]] = []
         for row in rows:
             call = await calls.get(row.id, lock=True)
             assert call is not None
             if call.status not in TERMINAL:
+                if (
+                    settings.telephony_mode == "twilio"
+                    and call.status in ACTIVE
+                    and call.twilio_call_sid
+                ):
+                    await enqueue(
+                        request.app.state.redis,
+                        "hang_up_call",
+                        ctx.workspace_id,
+                        call.id,
+                        queue=request.app.state.queue_name,
+                    )
                 call.status = m.CallStatus.CANCELLED
-                if call.ended_at is None:
-                    call.ended_at = datetime.now(UTC)
-                    if call.started_at is not None and settings.telephony_mode == "twilio":
-                        seconds = Decimal(str((call.ended_at - call.started_at).total_seconds()))
-                        billable.append((call, max(seconds, Decimal(0))))
+                call.ended_at = call.ended_at or datetime.now(UTC)
                 events.append(s.CallStatusEvent(call_id=call.id, status=call.status))
-        # Cost accounting also takes the run lock, after the affected call rows are locked.
-        for call, seconds in billable:
-            await record_costs(session, call, settings, twilio_seconds=seconds)
-        if billable:
-            await notify_low_credits(session, request.app.state.redis, settings, ctx.workspace_id)
         locked = await repo.get(id, lock=True)
         assert locked is not None
         run = locked

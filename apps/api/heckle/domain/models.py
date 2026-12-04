@@ -36,6 +36,7 @@ class CallStatus(StrEnum):
     JUDGING = "judging"
     DONE = "done"
     NO_ANSWER = "no_answer"
+    VOICEMAIL = "voicemail"
     COULDNT_CONNECT = "couldnt_connect"
     TIMED_OUT = "timed_out"
     CANCELLED = "cancelled"
@@ -311,6 +312,8 @@ class Call(WorkspaceRecord, UpdatedRecord):
     started_at: Mapped[datetime | None]
     ended_at: Mapped[datetime | None]
     recording_key: Mapped[str | None]
+    provider_duration_seconds: Mapped[int | None]
+    recording_duration_seconds: Mapped[int | None]
     actual_cost: Mapped[Decimal] = mapped_column(server_default="0")
     reserved_cost: Mapped[Decimal] = mapped_column(server_default="0")
 

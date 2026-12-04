@@ -378,7 +378,7 @@ async def test_twilio_callbacks_are_signed_scoped_and_idempotent(api, sessions):
     }
     path = f"/twilio/status?workspace_id={workspace_id}"
     rejected = await client.post(path, data=data)
-    assert rejected.status_code == 401, rejected.text
+    assert rejected.status_code == 403, rejected.text
     signed = RequestValidator(settings.twilio_auth_token.get_secret_value()).compute_signature(
         settings.public_base_url + path, data
     )

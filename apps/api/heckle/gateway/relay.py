@@ -12,7 +12,15 @@ from uuid import uuid4
 
 import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, NonNegativeInt, StrictBool, TypeAdapter
+from pydantic import (
+    AnyHttpUrl,
+    BaseModel,
+    Field,
+    NonNegativeInt,
+    StrictBool,
+    TypeAdapter,
+    model_validator,
+)
 from redis.asyncio import Redis
 from twilio.request_validator import RequestValidator  # type: ignore[import-untyped]
 
@@ -47,6 +55,13 @@ class Prompt(BaseModel):
     text: Annotated[str, Field(alias="voicePrompt", max_length=8_192)]
     last: StrictBool
     turn_state: Literal["start", "interim", "end"] | None = Field(None, alias="turnState")
+    lang: str | None = None
+
+    @model_validator(mode="after")
+    def consistent_turn_state(self) -> "Prompt":
+        if self.turn_state is not None and self.last != (self.turn_state == "end"):
+            raise ValueError("Prompt last flag does not match turnState")
+        return self
 
 
 class Interrupt(BaseModel):
@@ -77,6 +92,14 @@ class Text(BaseModel):
     last: bool
 
 
+class Play(BaseModel):
+    type: Literal["play"] = "play"
+    source: AnyHttpUrl
+    loop: Annotated[int, Field(ge=0, le=1000)] = 1
+    preemptible: StrictBool = False
+    interruptible: StrictBool = True
+
+
 _INPUT = TypeAdapter(
     Annotated[Prompt | Interrupt | Dtmf | RelayError | Info, Field(discriminator="type")]
 )
@@ -95,7 +118,7 @@ RELAY_OPERATION = {
                 for model in (RelaySetup, Prompt, Interrupt, Dtmf, RelayError, Info)
             ]
         },
-        "outbound": {"oneOf": [Text.model_json_schema(), RelayEnd.model_json_schema()]},
+        "outbound": {"oneOf": [model.model_json_schema() for model in (Text, RelayEnd, Play)]},
     },
 }
 
@@ -136,7 +159,7 @@ def issue_call_token(
         {
             "aud": _AUDIENCE,
             "sub": call_sid,
-            "jti": uuid4().hex,
+            "jti": call_sid if workspace_id else uuid4().hex,
             "exp": int(datetime.now(UTC).timestamp()) + expires_in,
             "persona": persona,
             "workspace_id": workspace_id,
@@ -154,14 +177,17 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
     secret = settings.relay_token_secret.get_secret_value()
     twilio_secret = settings.twilio_auth_token.get_secret_value()
     signature = websocket.headers.get("x-twilio-signature")
-    url = f"{settings.gateway_public_wss.rstrip('/')}{websocket.url.path}"
-    if websocket.url.query:
-        url += f"?{websocket.url.query}"
+    url = settings.gateway_public_wss.rstrip("/") + websocket.scope["raw_path"].decode("ascii")
+    query = websocket.scope["query_string"].decode("ascii")
+    suffix = f"?{query}" if query else ""
     if (
         not secret
         or not twilio_secret
         or not signature
-        or not RequestValidator(twilio_secret).validate(url, {}, signature)
+        or not any(
+            RequestValidator(twilio_secret).validate(candidate + suffix, {}, signature)
+            for candidate in (url, f"{url}/")
+        )
     ):
         await websocket.close(code=1008)
         return
@@ -202,8 +228,7 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
             raw_setup = await websocket.receive_json()
             setup = RelaySetup.model_validate(raw_setup)
         if (not workspace_id and setup.call_sid != call_sid) or (
-            settings.twilio_account_sid
-            and raw_setup.get("accountSid") != settings.twilio_account_sid
+            settings.twilio_account_sid and setup.account_sid != settings.twilio_account_sid
         ):
             await websocket.close(code=1008)
             return
@@ -239,6 +264,7 @@ async def relay_conversation(websocket: WebSocket, call_token: str) -> None:
         target="T1" if opts.simulated else "twilio",
         simulated=opts.simulated,
         agent_bug=opts.agent_bug,
+        started_at=datetime.now(UTC).isoformat(),
     )
     await run_session(websocket, settings, cast(PersonaId, persona), log, opts)
 

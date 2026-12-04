@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, SecretStr
+from pydantic import AliasChoices, BaseModel, Field, NonNegativeInt, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -47,10 +47,22 @@ class Settings(BaseSettings):
     twilio_account_sid: str = ""
     twilio_auth_token: SecretStr = SecretStr("")
     twilio_caller_id: str = ""
+    twilio_machine_detection: Literal["Enable", "DetectMessageEnd"] = "Enable"
+    twilio_smoke_workspace_id: str = ""
+    twilio_smoke_agent_version_id: str = ""
+    twilio_smoke_scenario_id: str = ""
     relay_token_secret: SecretStr = SecretStr("")
     free_concurrent_calls: PositiveInt = 5
     estimated_cents_per_minute: PositiveInt = 25
-    telephony_cents_per_minute: NonNegativeInt = 25
+    telephony_price_per_minute_cents: Annotated[
+        NonNegativeInt,
+        Field(
+            validation_alias=AliasChoices(
+                "telephony_price_per_minute_cents",
+                "telephony_cents_per_minute",
+            ),
+        ),
+    ] = 25
     public_base_url: str = "http://localhost:8000"
     public_web_url: str = "http://localhost:3000"
     gateway_public_wss: str = "wss://localhost:8001"
@@ -58,5 +70,7 @@ class Settings(BaseSettings):
     r2_access_key_id: SecretStr = SecretStr("")
     r2_secret_access_key: SecretStr = SecretStr("")
     r2_bucket: str = "heckle-dev"
+    recordings_dir: Path = Path("recordings")
+    recording_wait_seconds: Annotated[int, Field(ge=1, le=120)] = 45
     sentry_dsn: str = ""
     cors_origins: list[str] = ["http://localhost:3000"]

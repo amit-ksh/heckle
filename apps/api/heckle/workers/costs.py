@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 from decimal import Decimal
+from math import ceil
 from typing import Literal
 
 import structlog
@@ -33,6 +34,9 @@ async def reserve_cost(
     estimate = (Decimal(duration_seconds) * settings.estimated_cents_per_minute / 6000).quantize(
         USD_PRECISION
     )
+    if settings.telephony_mode == "twilio":
+        minutes = (duration_seconds + 59) // 60
+        estimate = max(estimate, Decimal(minutes * settings.telephony_price_per_minute_cents) / 100)
     if run.actual_cost + (reserved or 0) + estimate > run.budget:
         return False
     call.reserved_cost = estimate
@@ -84,7 +88,9 @@ async def record_costs(
         smart.add(smart_attempt)
     if twilio_seconds is not None:
         twilio_minutes = twilio_seconds / 60
-        twilio_cost = twilio_minutes * settings.telephony_cents_per_minute / 100
+        twilio_cost = (
+            Decimal(ceil(twilio_minutes) * settings.telephony_price_per_minute_cents) / 100
+        )
     llm_cost = llm_cost.quantize(USD_PRECISION)
     twilio_cost = twilio_cost.quantize(USD_PRECISION)
     fields = {

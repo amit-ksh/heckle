@@ -6,14 +6,16 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, cast
 
+import jwt
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context, RequestContext, permit
-from heckle.api.call_data import call_view, call_views, signed_audio
+from heckle.api.call_data import call_view, call_views, project_call, signed_audio
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
@@ -29,6 +31,7 @@ from heckle.domain.repo import (
     WorkspaceScopedRepository,
 )
 from heckle.gateway.relay import MAX_CALL_SECONDS
+from heckle.storage import LOCAL_AUDIO_AUDIENCE, local_audio_path
 from heckle.workers.queue import enqueue
 
 calls = APIRouter(tags=["calls"], responses=errors(401, 404, 422, 503))
@@ -38,13 +41,42 @@ workspace_stats = APIRouter(tags=["workspace"], responses=errors(401, 422, 503))
 reports = APIRouter(tags=["reportCards"], responses=errors(404, 422))
 
 
+@calls.get("/audio/{token}", include_in_schema=False)
+async def local_audio(token: str, request: Request) -> FileResponse:
+    settings: Settings = request.app.state.settings
+    secret = settings.relay_token_secret.get_secret_value()
+    if settings.environment != "dev" or not secret:
+        raise missing("Audio")
+    try:
+        claims = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            audience=LOCAL_AUDIO_AUDIENCE,
+            options={"require": ["exp", "sub"]},
+        )
+        path = local_audio_path(settings, claims["sub"])
+    except (jwt.PyJWTError, ValueError) as exc:
+        raise missing("Audio") from exc
+    if not path.is_file():
+        raise missing("Audio")
+    return FileResponse(
+        path, media_type="audio/wav", headers={"Cache-Control": "private, no-store"}
+    )
+
+
 @calls.get("/calls/{id}", operation_id="getCall")
 async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Call:
     row = await require(CallRepository(session, ctx.workspace_id), id)
     settings = cast(Settings, request.app.state.settings)
     call = await call_view(session, row, settings)
     call.audio = signed_audio(settings, row.recording_key)
-    if row.recording_key is None and settings.telephony_mode == "twilio" and settings.r2_endpoint:
+    if (
+        row.recording_key is None
+        and row.status != m.CallStatus.VOICEMAIL
+        and settings.telephony_mode == "twilio"
+        and (settings.r2_endpoint or settings.environment == "dev")
+    ):
         callbacks = await WorkspaceScopedRepository(session, ctx.workspace_id, m.CallEvent).page(
             None, 1, m.CallEvent.call_id == id, m.CallEvent.type == "twilio.recording.completed"
         )
@@ -57,6 +89,7 @@ async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -
                     ctx.workspace_id,
                     id,
                     sid,
+                    callbacks[0].payload.get("recording_start"),
                     queue=request.app.state.queue_name,
                 )
     return call
@@ -71,7 +104,26 @@ async def finding_view(
 ) -> s.Finding:
     workspace_id = finding.workspace_id
     row = await require(CallRepository(session, workspace_id), finding.call_id)
-    call = await call_view(session, row, settings)
+    timelines = await WorkspaceScopedRepository(session, workspace_id, m.Timeline).page(
+        None, 1, m.Timeline.call_id == row.id
+    )
+    claim_row = (
+        await WorkspaceScopedRepository(session, workspace_id, m.Claim).get(finding.claim_id)
+        if finding.claim_id
+        else None
+    )
+    verdict_row = (
+        await WorkspaceScopedRepository(session, workspace_id, m.Verdict).get(finding.verdict_id)
+        if finding.verdict_id
+        else None
+    )
+    call = project_call(
+        row,
+        timelines[0] if timelines else None,
+        [claim_row] if claim_row and claim_row.call_id == row.id else [],
+        [verdict_row] if verdict_row and verdict_row.call_id == row.id else [],
+        settings,
+    )
     run = await require(RunRepository(session, workspace_id), row.run_id)
     claim = next((claim for claim in call.claims if claim.id == finding.claim_id), None)
     verdict = next((verdict for verdict in call.verdicts if verdict.id == finding.verdict_id), None)
@@ -425,7 +477,11 @@ async def get_verification(id: s.Id, session: Session, ctx: Context) -> s.Verifi
 
 
 async def report_view(
-    session: AsyncSession, row: m.ReportCard, *, receipts: list[s.Receipt] | None = None
+    session: AsyncSession,
+    row: m.ReportCard,
+    *,
+    receipts: list[s.Receipt] | None = None,
+    settings: Settings | None = None,
 ) -> s.ReportCard:
     workspace_id = row.workspace_id
     run = await run_view(session, await require(RunRepository(session, workspace_id), row.run_id))
@@ -438,7 +494,7 @@ async def report_view(
         receipts = [
             receipt
             for finding in findings
-            for receipt in (await finding_view(session, finding)).receipts
+            for receipt in (await finding_view(session, finding, settings)).receipts
         ]
     gauntlet = (
         await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(run.gauntlet_id)
@@ -486,6 +542,7 @@ async def report_view(
 async def create_report_card(
     id: s.Id,
     body: s.ReportCardCreate,
+    request: Request,
     session: Session,
     ctx: Context,
 ) -> s.ReportCard:
@@ -502,11 +559,11 @@ async def create_report_card(
             row = updated
     else:
         row = await repo.add(run_id=id, visibility=body.visibility, share_token=token)
-    return await report_view(session, row)
+    return await report_view(session, row, settings=request.app.state.settings)
 
 
 @reports.get("/r/{token}", operation_id="getPublicReportCard")
-async def get_public_report_card(token: str, session: Session) -> s.ReportCard:
+async def get_public_report_card(token: str, request: Request, session: Session) -> s.ReportCard:
     workspace_id, separator, secret = token.partition(".")
     if not separator or not workspace_id.startswith("wsp_") or len(secret) != 43:
         raise missing("Report card")
@@ -520,7 +577,7 @@ async def get_public_report_card(token: str, session: Session) -> s.ReportCard:
     )
     if not rows:
         raise missing("Report card")
-    return await report_view(session, rows[0])
+    return await report_view(session, rows[0], settings=request.app.state.settings)
 
 
 @workspace_stats.get("/workspace/stats", operation_id="getWorkspaceStats")

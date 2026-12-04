@@ -59,7 +59,6 @@ async def set_status(
     *,
     settings: Settings,
     queue: str = QUEUE,
-    duration_seconds: int | None = None,
 ) -> None:
     answered = status in (m.CallStatus.IN_CALL, m.CallStatus.JUDGING)
     if status == m.CallStatus.JUDGING and call.scenario_snapshot.get("connection_check"):
@@ -77,28 +76,18 @@ async def set_status(
                 m.CallStatus.CANCELLED,
                 m.CallStatus.TIMED_OUT,
                 m.CallStatus.INTERRUPTED_BY_INFRA,
+                m.CallStatus.VOICEMAIL,
             )
         )
     ):
         return
     run = await RunRepository(session, call.workspace_id).get(call.run_id, lock=True)
     assert run is not None
-    was_ended = call.ended_at is not None
-    billed = False
     call.status = status
     if answered and call.started_at is None:
         call.started_at = datetime.now(UTC)
     if status == m.CallStatus.JUDGING or status in TERMINAL:
         call.ended_at = call.ended_at or datetime.now(UTC)
-        if duration_seconds is not None or not was_ended:
-            seconds = Decimal(0)
-            if settings.telephony_mode == "twilio":
-                if duration_seconds is not None:
-                    seconds = Decimal(duration_seconds)
-                elif call.started_at:
-                    seconds = Decimal(str((call.ended_at - call.started_at).total_seconds()))
-            await record_costs(session, call, settings, twilio_seconds=max(Decimal(0), seconds))
-            billed = seconds > 0
     if status in CONNECTION_FAILURES and status != m.CallStatus.CANCELLED:
         await session.execute(
             update(m.Verification)
@@ -126,8 +115,6 @@ async def set_status(
     if status == m.CallStatus.JUDGING:
         await enqueue(redis, "judge", call.workspace_id, call.id, queue=queue)
     await publish(redis, call.workspace_id, run.id, events, prefix=settings.redis_key_prefix)
-    if billed:
-        await notify_low_credits(session, redis, settings, call.workspace_id)
     if run.status == "done" or (verdict and verdict.verdict == m.VerdictOutcome.FAIL):
         await notify_call_alerts(session, redis, settings, run, calls, call, verdict)
 
@@ -241,11 +228,14 @@ async def append_callback(
     call: m.Call,
     event_type: str,
     payload: dict[str, str],
+    *,
+    recording_sid: str | None = None,
 ) -> bool:
     events = WorkspaceScopedRepository(session, call.workspace_id, m.CallEvent)
-    duplicate = await events.page(
-        None, 1, m.CallEvent.call_id == call.id, m.CallEvent.type == event_type
-    )
+    filters = [m.CallEvent.call_id == call.id, m.CallEvent.type == event_type]
+    if recording_sid is not None:
+        filters.append(m.CallEvent.payload["recording_sid"].as_string() == recording_sid)
+    duplicate = await events.page(None, 1, *filters)
     if duplicate:
         return False
     seq = await session.scalar(
@@ -273,6 +263,7 @@ async def record_provider_status(
     queue: str,
     settings: Settings,
     duration_seconds: int | None = None,
+    voicemail: bool = False,
 ) -> None:
     if await append_callback(
         session,
@@ -280,16 +271,27 @@ async def record_provider_status(
         f"twilio.status.{status}",
         {"call_status": status},
     ):
-        if call.status in TERMINAL and duration_seconds is not None:
-            await record_costs(session, call, settings, twilio_seconds=Decimal(duration_seconds))
-            if settings.telephony_mode == "twilio" and duration_seconds > 0:
-                await notify_low_credits(session, redis, settings, call.workspace_id)
+        if duration_seconds is not None:
+            call.provider_duration_seconds = duration_seconds
         await set_status(
             session,
             redis,
             call,
-            PROVIDER_STATUSES[status],
+            m.CallStatus.VOICEMAIL if voicemail else PROVIDER_STATUSES[status],
             queue=queue,
             settings=settings,
-            duration_seconds=duration_seconds,
         )
+        if settings.telephony_mode == "twilio" and call.ended_at is not None:
+            await meter_telephony(session, redis, call, settings)
+
+
+async def meter_telephony(
+    session: AsyncSession, redis: ArqRedis, call: m.Call, settings: Settings
+) -> None:
+    seconds = call.provider_duration_seconds
+    if seconds is None:
+        seconds = call.recording_duration_seconds
+    if seconds is not None:
+        await record_costs(session, call, settings, twilio_seconds=Decimal(seconds))
+        if seconds and call.status != m.CallStatus.VOICEMAIL:
+            await notify_low_credits(session, redis, settings, call.workspace_id)

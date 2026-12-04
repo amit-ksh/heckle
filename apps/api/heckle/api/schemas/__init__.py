@@ -405,6 +405,11 @@ class HecklerPreview(Output):
     truth_changes: list[TruthChange]
 
 
+class SpeechSpan(Output):
+    start_ms: int
+    end_ms: int
+
+
 class CallMetrics(Output):
     latency_p50_ms: int | None = None
     latency_p95_ms: int | None = None
@@ -415,6 +420,21 @@ class CallMetrics(Output):
     longest_silence_ms: int | None = None
     overlap_count: int = 0
     evidence_timing: Literal["relay_events", "audio"] | None = None
+    evidence_timing_reason: str | None = Field(
+        default=None, exclude_if=lambda reason: reason is None
+    )
+    speech_segments: dict[Speaker, list[SpeechSpan]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    overlaps: list[SpeechSpan] | None = Field(default=None, exclude_if=lambda value: value is None)
+    talk_over_ms: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    interruptions: dict[Speaker, int] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    silences: list[SpeechSpan] | None = Field(default=None, exclude_if=lambda value: value is None)
+    talk_ratio: dict[Speaker, float] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class CallAudio(Output):
@@ -435,6 +455,7 @@ class EvidenceQuote(Output):
     quote: str
     offset_ms: int
     speaker: Speaker | None = None
+    snippet: AudioSnippet | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Receipt(Output):
@@ -608,8 +629,11 @@ class PublicHeckleClaim(Input):
     signup_token: Text
 
 
+TwilioCallSid = Annotated[str, Field(pattern=r"^CA[0-9a-fA-F]{32}$")]
+
+
 class TwilioStatus(BaseModel):
-    call_sid: str = Field(alias="CallSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+    call_sid: TwilioCallSid = Field(alias="CallSid")
     call_status: Literal[
         "queued",
         "initiated",
@@ -624,7 +648,7 @@ class TwilioStatus(BaseModel):
 
 
 class TwilioRecording(BaseModel):
-    call_sid: str = Field(alias="CallSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+    call_sid: TwilioCallSid = Field(alias="CallSid")
     recording_sid: str = Field(alias="RecordingSid", pattern=r"^RE[0-9a-fA-F]{32}$")
     recording_status: Literal["in-progress", "completed", "absent", "failed"] = Field(
         alias="RecordingStatus"
@@ -634,6 +658,8 @@ class TwilioRecording(BaseModel):
 class RelaySetup(BaseModel):
     type: Literal["setup"]
     call_sid: str = Field(alias="callSid", pattern=r"^CA[0-9a-fA-F]{32}$")
+    account_sid: str | None = Field(None, alias="accountSid")
+    session_id: str | None = Field(None, alias="sessionId")
 
 
 class RelayEnd(BaseModel):
