@@ -12,9 +12,10 @@ import httpx
 from twilio.http.http_client import TwilioHttpClient  # type: ignore[import-untyped]
 from twilio.rest import Client  # type: ignore[import-untyped]
 
+from heckle.api.schemas import Heckler as HecklerConfig
 from heckle.core.config import Settings
 from heckle.gateway.events import EventSink
-from heckle.gateway.heckler import PersonaId
+from heckle.gateway.heckler import PersonaId, speech_timeout_ms
 from heckle.gateway.relay import issue_call_token
 from heckle.llm import LLMClient
 from heckle.telephony.numbers import normalise_number
@@ -30,6 +31,9 @@ class DialCall:
     simulated_agent_bug: bool = False
     identity_name: str | None = None
     connection_check: bool = False
+    simulated_security_bug: bool = False
+    heckler: HecklerConfig | None = None
+    scenario_goal: str | None = None
 
 
 type StatusCallback = Callable[[DialCall, str, str], Awaitable[None]]
@@ -60,12 +64,24 @@ class TwilioTelephony:
         # Build TwiML as XML so callback and relay URLs are encoded safely.
         document = Element("Response")
         if not call.connection_check:
+            profile_attributes = {}
+            if call.heckler:
+                profile_attributes["speechTimeout"] = str(
+                    speech_timeout_ms(call.heckler.dials.patience)
+                )
+                if call.heckler.voice:
+                    profile_attributes.update(
+                        ttsProvider="Google", voice=call.heckler.voice, ttsLanguage="en-US"
+                    )
             SubElement(
                 SubElement(document, "Connect"),
                 "ConversationRelay",
-                url=url,
-                partialPrompts="true",
-                includeInPrompt="turn-state",
+                {
+                    "url": url,
+                    "partialPrompts": "true",
+                    "includeInPrompt": "turn-state",
+                    **profile_attributes,
+                },
             )
         else:
             SubElement(document, "Hangup")

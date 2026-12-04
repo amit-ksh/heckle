@@ -6,13 +6,13 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context
+from heckle.api.auth import Context, permit
 from heckle.api.call_data import call_view, call_views, signed_audio
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
@@ -129,7 +129,12 @@ async def list_findings(
     return s.Page[s.Finding](items=items, next_cursor=next_cursor)
 
 
-@findings.patch("/findings/{id}", operation_id="updateFinding")
+@findings.patch(
+    "/findings/{id}",
+    operation_id="updateFinding",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+)
 async def update_finding(
     id: s.Id,
     body: s.FindingUpdate,
@@ -169,7 +174,13 @@ def locked_view(row: m.LockedTest) -> s.LockedTest:
     )
 
 
-@findings.post("/findings/{id}/lock", operation_id="lockFinding", status_code=201)
+@findings.post(
+    "/findings/{id}/lock",
+    operation_id="lockFinding",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    status_code=201,
+)
 async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest:
     await lock_workspace(session, ctx)
     findings_repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding)
@@ -192,7 +203,7 @@ async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest
     fields = scenario_view(scenario).model_dump(mode="json")
     fields.update({key: value for key, value in call.scenario_snapshot.items() if key in fields})
     frozen = s.Scenario.model_validate(fields)
-    heckler = await get_heckler(session, ctx.workspace_id, frozen.heckler_id)
+    heckler = await get_heckler(session, ctx.workspace_id, frozen.heckler_id, include_deleted=True)
     frozen_heckler = call.scenario_snapshot.get("heckler") or s.Heckler.model_validate(
         heckler
     ).model_dump(mode="json")
@@ -323,7 +334,13 @@ async def list_locked_tests(
     return s.Page[s.LockedTest](items=items, next_cursor=next_cursor)
 
 
-@verification.post("/locked-tests/{id}/verify", operation_id="verifyLockedTest", status_code=202)
+@verification.post(
+    "/locked-tests/{id}/verify",
+    operation_id="verifyLockedTest",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    status_code=202,
+)
 async def verify_locked_test(
     id: s.Id,
     body: s.VerifyRequest,
@@ -440,7 +457,12 @@ async def report_view(
     )
 
 
-@reports.post("/runs/{id}/report-card", operation_id="createReportCard", responses=errors(401, 503))
+@reports.post(
+    "/runs/{id}/report-card",
+    operation_id="createReportCard",
+    dependencies=[Depends(permit("report"))],
+    responses=errors(401, 503),
+)
 async def create_report_card(
     id: s.Id,
     body: s.ReportCardCreate,

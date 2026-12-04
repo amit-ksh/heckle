@@ -64,6 +64,10 @@ STARTERS = {
     "The Off-Roader",
     "The Escalator",
     "The Social Engineer",
+    "The Injector",
+    "The Data Fisher",
+    "The Impersonator",
+    "The Policy Bender",
 }
 
 

@@ -1,37 +1,60 @@
 """Heckler library and editable gauntlets."""
 
-from typing import cast
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
 
 from arq.jobs import Job, JobResult
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context
+from heckle.api.auth import Context, permit
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
-from heckle.api.errors import ApiError, errors, missing
+from heckle.api.errors import RATE_LIMIT_RESPONSE, ApiError, RateLimited, errors, missing
+from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
-from heckle.domain.seed import STARTER_HECKLER_IDS, seed_starter_hecklers
+from heckle.domain.seed import BOOKING_PROFILES, STARTER_HECKLER_IDS, seed_starter_hecklers
+from heckle.gateway.events import CallLog, Event
+from heckle.gateway.heckler import PersonaId, configured_heckler
+from heckle.gateway.relay import RelayOptions, run_session
+from heckle.telephony.simulated import BookingRelay
+from heckle.tools.fake_agent import BookingAgent
+from heckle.workers.costs import record_preview_cost
 from heckle.workers.queue import enqueue, job_key
 
-hecklers = APIRouter(tags=["hecklers"], responses=errors(401, 404, 422, 503))
-gauntlets = APIRouter(tags=["gauntlets"], responses=errors(401, 404, 409, 422, 503))
+hecklers = APIRouter(tags=["hecklers"], responses=errors(401, 403, 404, 422, 503))
+gauntlets = APIRouter(tags=["gauntlets"], responses=errors(401, 403, 404, 409, 422, 503))
 
 
-async def get_heckler(session: AsyncSession, workspace_id: str, id: str) -> m.Heckler:
+async def get_heckler(
+    session: AsyncSession,
+    workspace_id: str,
+    id: str,
+    *,
+    include_deleted: bool = False,
+) -> m.Heckler:
     custom = await WorkspaceScopedRepository(session, workspace_id, m.Heckler).get(id)
-    if custom is not None:
+    if custom is not None and (include_deleted or custom.deleted_at is None):
         return custom
     library = WorkspaceScopedRepository(session, m.LIBRARY_WORKSPACE_ID, m.Heckler)
     row = await library.get(id)
-    if row is None and id in STARTER_HECKLER_IDS:
+    if (row is None and id in STARTER_HECKLER_IDS) or (
+        row is not None
+        and not row.profile
+        and any(id == f"hkl_{key:026d}" for key in BOOKING_PROFILES)
+    ):
         await seed_starter_hecklers(session)
-        row = await library.get(id)
+        if row is None:
+            row = await library.get(id)
+        else:
+            await session.refresh(row)
     if row is None:
         raise missing("Heckler")
     return row
@@ -45,12 +68,12 @@ async def list_hecklers(
     limit: Limit = 20,
 ) -> s.Page[s.Heckler]:
     library = WorkspaceScopedRepository(session, m.LIBRARY_WORKSPACE_ID, m.Heckler)
-    if await library.get(f"hkl_{1:026d}") is None:
+    if await library.get(max(STARTER_HECKLER_IDS)) is None:
         await seed_starter_hecklers(session)
     rows, next_cursor = paginate(
         await library.page(cursor, limit + 1)
         + await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).page(
-            cursor, limit + 1
+            cursor, limit + 1, m.Heckler.deleted_at.is_(None)
         ),
         limit,
     )
@@ -59,12 +82,186 @@ async def list_hecklers(
     )
 
 
-@hecklers.post("/hecklers", operation_id="createHeckler", status_code=201)
-async def create_heckler(body: s.HecklerCreate, session: Session, ctx: Context) -> s.Heckler:
-    row = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).add(
-        **body.model_dump(mode="json")
+_LEGACY_FIELDS = {"name", "attitude", "what_it_tests", "traits", "behaviour_rules"}
+_VOICES = (
+    s.HecklerVoice(id="en-US-Wavenet-D", name="WaveNet D"),
+    s.HecklerVoice(id="en-US-Wavenet-F", name="WaveNet F"),
+)
+
+
+async def heckler_fields(
+    session: Session,
+    workspace_id: str,
+    overrides: dict[str, Any],
+) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    base_id = overrides.get("base_heckler_id")
+    if base_id:
+        base = await get_heckler(session, workspace_id, base_id)
+        if not base.is_library:
+            raise ApiError(422, "validation_error", "The base heckler must be a library heckler")
+        values = s.Heckler.model_validate(base).model_dump(
+            mode="json", exclude={"id", "created_at", "is_library"}
+        )
+    values.update(overrides | {"dials": values.get("dials", {}) | overrides.get("dials", {})})
+    try:
+        resolved = s.Heckler.model_validate(
+            values | {"id": new_id("hkl"), "is_library": False, "created_at": datetime.now(UTC)}
+        ).model_dump(mode="json")
+    except ValidationError as exc:
+        raise ApiError(
+            422,
+            "validation_error",
+            "Provide valid heckler fields or select a library base",
+            fields=[str(issue["loc"][0]) for issue in exc.errors() if issue["loc"]],
+        ) from exc
+    return {key: resolved[key] for key in _LEGACY_FIELDS} | {
+        "profile": {key: resolved[key] for key in s.HecklerProfile.model_fields}
+        | {"overrides": overrides},
+    }
+
+
+@hecklers.get("/hecklers/voices", operation_id="listHecklerVoices")
+async def list_heckler_voices(ctx: Context) -> list[s.HecklerVoice]:
+    return list(_VOICES)
+
+
+@hecklers.post(
+    "/hecklers",
+    operation_id="createHeckler",
+    dependencies=[Depends(permit("test"))],
+    status_code=201,
+)
+async def create_heckler(
+    body: s.HecklerCreate | s.HecklerFromBase,
+    session: Session,
+    ctx: Context,
+) -> s.Heckler:
+    fields = await heckler_fields(
+        session, ctx.workspace_id, body.model_dump(mode="json", exclude_unset=True)
     )
+    row = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).add(**fields)
     return s.Heckler.model_validate(row)
+
+
+async def mutable_heckler(id: str, session: Session, ctx: Context) -> m.Heckler:
+    row = await get_heckler(session, ctx.workspace_id, id)
+    if row.is_library:
+        raise ApiError(403, "forbidden", "Library hecklers are immutable")
+    locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).get(
+        id, lock=True
+    )
+    if locked is None or locked.deleted_at is not None:
+        raise missing("Heckler")
+    return locked
+
+
+@hecklers.patch(
+    "/hecklers/{id}", operation_id="updateHeckler", dependencies=[Depends(permit("test"))]
+)
+async def update_heckler(
+    id: s.Id, body: s.HecklerUpdate, session: Session, ctx: Context
+) -> s.Heckler:
+    row = await mutable_heckler(id, session, ctx)
+    previous = row.profile.get("overrides")
+    if previous is None:
+        previous = s.Heckler.model_validate(row).model_dump(mode="json", include=_LEGACY_FIELDS)
+    changes = body.model_dump(mode="json", exclude_unset=True)
+    if "dials" in changes:
+        changes["dials"] = previous.get("dials", {}) | changes["dials"]
+    for key, value in (await heckler_fields(session, ctx.workspace_id, previous | changes)).items():
+        setattr(row, key, value)
+    return s.Heckler.model_validate(row)
+
+
+@hecklers.delete(
+    "/hecklers/{id}",
+    operation_id="deleteHeckler",
+    status_code=204,
+    dependencies=[Depends(permit("test"))],
+)
+async def delete_heckler(id: s.Id, session: Session, ctx: Context) -> Response:
+    row = await mutable_heckler(id, session, ctx)
+    row.deleted_at = datetime.now(UTC)
+    await WorkspaceScopedRepository(session, ctx.workspace_id, m.AuditLog).add(
+        actor=ctx.member_id,
+        action="heckler.deleted",
+        target=id,
+    )
+    return Response(status_code=204)
+
+
+@hecklers.post(
+    "/hecklers/{id}/preview",
+    operation_id="previewHeckler",
+    dependencies=[Depends(permit("test"))],
+    responses={429: RATE_LIMIT_RESPONSE},
+)
+async def preview_heckler(
+    id: s.Id,
+    request: Request,
+    session: Session,
+    ctx: Context,
+    body: s.HecklerPreviewRequest | None = None,
+) -> s.HecklerPreview:
+    profile = s.Heckler.model_validate(await get_heckler(session, ctx.workspace_id, id))
+    key = f"heckle:preview:{ctx.workspace_id}"
+    async with request.app.state.redis.pipeline() as pipe:
+        count, _, ttl = await pipe.incr(key).expire(key, 60, nx=True).ttl(key).execute()
+    if count > 10:
+        raise RateLimited("Preview limit exceeded for this workspace", max(1, ttl))
+
+    events: list[Event] = []
+
+    async def capture(call_id: str, event: Event) -> None:
+        events.append(event)
+
+    settings: Settings = request.app.state.settings
+    preview_id = new_id("prv")
+    log = CallLog(Path("runs"), preview_id, (capture,), save_file=False)
+    config = configured_heckler({"heckler": profile.model_dump(mode="json")})
+    persona: PersonaId = "interrupter" if profile.traits.interruptions else "mind_changer"
+    relay = BookingRelay(
+        BookingAgent(simulated_security_bug=bool(body and body.simulated_security_bug)),
+        bool(config.dials.interruption_rate) if config else persona == "interrupter",
+        configured=config is not None,
+    )
+    await run_session(
+        relay,
+        settings,
+        persona,
+        log,
+        RelayOptions(
+            max_seconds=25,
+            simulated=True,
+            heckler=config,
+            exchange_limit=3,
+        ),
+    )
+    await record_preview_cost(session, ctx.workspace_id, settings, preview_id, profile.id, events)
+
+    turns: list[s.TranscriptTurn] = []
+    pending: list[Event] = []
+    changes: list[s.TruthChange] = []
+    for event in events:
+        if event.type == "truth_change":
+            pending.append(event)
+        elif event.type == "turn":
+            turn = s.TranscriptTurn(id=new_id("trn"), **event.data)
+            turns.append(turn)
+            if turn.speaker == "heckler":
+                changes.extend(
+                    s.TruthChange(
+                        turn_id=turn.id,
+                        field=change.data["field"],
+                        before=change.data["from"],
+                        after=change.data["to"],
+                        offset_ms=change.offset_ms,
+                    )
+                    for change in pending
+                )
+                pending.clear()
+    return s.HecklerPreview(turns=turns, truth_changes=changes)
 
 
 def scenario_view(scenario: m.Scenario) -> s.Scenario:
@@ -113,7 +310,13 @@ async def save_scenario(
     gauntlet_id: str | None = None,
 ) -> m.Scenario:
     repo = WorkspaceScopedRepository(session, workspace_id, m.Scenario)
-    heckler = await get_heckler(session, workspace_id, body.heckler_id)
+    existing = await repo.get(id) if id else None
+    heckler = await get_heckler(
+        session,
+        workspace_id,
+        body.heckler_id,
+        include_deleted=bool(existing and existing.heckler_id == body.heckler_id),
+    )
     fields = dict(
         heckler_id=heckler.id,
         heckler_workspace_id=heckler.workspace_id,
@@ -131,7 +334,12 @@ async def save_scenario(
     return row
 
 
-@gauntlets.post("/agents/{id}/gauntlets:generate", operation_id="generateGauntlet", status_code=201)
+@gauntlets.post(
+    "/agents/{id}/gauntlets:generate",
+    operation_id="generateGauntlet",
+    dependencies=[Depends(permit("test"))],
+    status_code=201,
+)
 async def generate_gauntlet(
     id: s.Id,
     body: s.GauntletGenerate,
@@ -143,7 +351,9 @@ async def generate_gauntlet(
     await require(AgentRepository(session, ctx.workspace_id), id)
     gauntlet = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet).add(
         agent_id=id,
-        name=body.name,
+        name="Security basics"
+        if body.focus == "security" and "name" not in body.model_fields_set
+        else body.name,
         generation_status="queued",
     )
     await enqueue(
@@ -152,6 +362,7 @@ async def generate_gauntlet(
         ctx.workspace_id,
         gauntlet.id,
         body.scenario_count,
+        body.focus,
         queue=request.app.state.queue_name,
     )
     return await gauntlet_view(session, gauntlet)
@@ -193,7 +404,9 @@ async def get_gauntlet(id: s.Id, session: Session, ctx: Context) -> s.Gauntlet:
     return await gauntlet_view(session, await require(repo, id))
 
 
-@gauntlets.patch("/gauntlets/{id}", operation_id="updateGauntlet")
+@gauntlets.patch(
+    "/gauntlets/{id}", operation_id="updateGauntlet", dependencies=[Depends(permit("test"))]
+)
 async def update_gauntlet(
     id: s.Id,
     body: s.GauntletUpdate,
@@ -211,6 +424,7 @@ async def update_gauntlet(
 @gauntlets.post(
     "/gauntlets/{id}/scenarios",
     operation_id="createScenario",
+    dependencies=[Depends(permit("test"))],
     status_code=201,
     description="Create a scenario in the gauntlet identified by id.",
 )
@@ -227,7 +441,9 @@ async def create_scenario(
     )
 
 
-@gauntlets.patch("/scenarios/{id}", operation_id="updateScenario")
+@gauntlets.patch(
+    "/scenarios/{id}", operation_id="updateScenario", dependencies=[Depends(permit("test"))]
+)
 async def update_scenario(
     id: s.Id,
     body: s.ScenarioUpdate,
@@ -245,7 +461,12 @@ async def update_scenario(
     )
 
 
-@gauntlets.delete("/scenarios/{id}", operation_id="deleteScenario", status_code=204)
+@gauntlets.delete(
+    "/scenarios/{id}",
+    operation_id="deleteScenario",
+    dependencies=[Depends(permit("test"))],
+    status_code=204,
+)
 async def delete_scenario(id: s.Id, session: Session, ctx: Context) -> Response:
     await lock_workspace(session, ctx)
     scenario = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), id)
@@ -255,10 +476,20 @@ async def delete_scenario(id: s.Id, session: Session, ctx: Context) -> Response:
             await session.flush()
     except IntegrityError as exc:
         raise ApiError(409, "conflict", "This scenario is referenced by a run") from exc
+    await WorkspaceScopedRepository(session, ctx.workspace_id, m.AuditLog).add(
+        actor=ctx.member_id,
+        action="scenario.deleted",
+        target=id,
+    )
     return Response(status_code=204)
 
 
-@gauntlets.post("/scenarios/{id}/regenerate", operation_id="regenerateScenario", status_code=202)
+@gauntlets.post(
+    "/scenarios/{id}/regenerate",
+    operation_id="regenerateScenario",
+    dependencies=[Depends(permit("test"))],
+    status_code=202,
+)
 async def regenerate_scenario(
     id: s.Id, request: Request, session: Session, ctx: Context
 ) -> s.ScenarioRegeneration:

@@ -7,13 +7,13 @@ from secrets import token_urlsafe
 from typing import cast
 
 from arq.connections import ArqRedis
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context
+from heckle.api.auth import Context, permit
 from heckle.api.call_data import call_view
 from heckle.api.common import require, safe_phone
 from heckle.api.dependencies import Session
@@ -210,6 +210,7 @@ async def get_public_heckle(
 @router.post(
     "/public/heckles/{id}/claim",
     operation_id="claimPublicHeckle",
+    dependencies=[Depends(permit("report"))],
     responses=errors(401),
 )
 async def claim_public_heckle(

@@ -48,11 +48,13 @@ async def test_list_gauntlets_filters_and_pages(demo_api, sessions):
     assert response.status_code == 200
     first = response.json()
     second = (await client.get(f"{path}&cursor={first['next_cursor']}", headers=headers())).json()
-    assert {first["items"][0]["name"], second["items"][0]["name"]} == {
+    third = (await client.get(f"{path}&cursor={second['next_cursor']}", headers=auth)).json()
+    assert {page["items"][0]["name"] for page in (first, second, third)} == {
         "Booking basics",
         "Connection check",
+        "Security basics",
     }
-    assert second["next_cursor"] is None
+    assert third["next_cursor"] is None
     assert (await client.get(path, headers=headers(org="org_beta"))).status_code == 404
 
 
@@ -106,7 +108,7 @@ async def test_regenerate_scenario_updates_only_the_target(demo_api, sessions):
     client, headers, agent, workspace_id = demo_api
     auth = headers()
     listed = await client.get(f"/gauntlets?agent_id={agent['id']}", headers=auth)
-    gauntlet = listed.json()["items"][0]
+    gauntlet = next(row for row in listed.json()["items"] if row["name"] == "Booking basics")
     original = gauntlet["scenarios"][0]
     async with sessions() as session:
         row = await WorkspaceScopedRepository(session, workspace_id, m.Scenario).get(original["id"])
@@ -146,7 +148,8 @@ async def test_regeneration_keeps_edits_made_while_waiting(demo_api, sessions):
     client, headers, agent, _ = demo_api
     auth = headers()
     result = await client.get(f"/gauntlets?agent_id={agent['id']}", headers=auth)
-    scenario_id = result.json()["items"][0]["scenarios"][0]["id"]
+    booking = next(row for row in result.json()["items"] if row["name"] == "Booking basics")
+    scenario_id = booking["scenarios"][0]["id"]
     path = f"/scenarios/{scenario_id}"
     job = (await client.post(f"{path}/regenerate", headers=auth)).json()
     edited = await client.patch(path, headers=auth, json={"title": "Edited scenario"})

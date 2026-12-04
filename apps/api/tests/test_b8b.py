@@ -253,9 +253,10 @@ async def test_public_status_failed_when_call_does_not_connect(public_api, sessi
 async def test_public_report_card_includes_gauntlet_hecklers_and_evidence_speakers(demo_api):
     client, headers, agent, _ = demo_api
     auth = headers()
-    gauntlet = (await client.get(f"/gauntlets?agent_id={agent['id']}", headers=auth)).json()[
+    gauntlets = (await client.get(f"/gauntlets?agent_id={agent['id']}", headers=auth)).json()[
         "items"
-    ][0]
+    ]
+    gauntlet = next(row for row in gauntlets if row["name"] == "Booking basics")
     runs = (await client.get("/runs", headers=auth)).json()["items"]
     run = next(run for run in runs if run["gauntlet_id"] == gauntlet["id"])
     created = await client.post(

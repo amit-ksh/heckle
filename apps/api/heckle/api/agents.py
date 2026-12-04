@@ -3,11 +3,11 @@
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, select, tuple_
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context
+from heckle.api.auth import Context, permit
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require, safe_phone
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
@@ -38,6 +38,7 @@ def agent_view(
         language=agent.language,
         prompt=agent.prompt,
         simulated_agent_bug=agent.simulated_agent_bug,
+        simulated_security_bug=agent.simulated_security_bug,
         authorisation=authorisation,
         latest_version=s.AgentVersion.model_validate(version) if version else None,
         last_run=last_run,
@@ -129,7 +130,13 @@ async def list_agents(
     return s.Page[s.Agent](items=items, next_cursor=next_cursor)
 
 
-@router.post("/agents", operation_id="createAgent", status_code=201)
+@router.post(
+    "/agents",
+    operation_id="createAgent",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    status_code=201,
+)
 async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s.Agent:
     phone = safe_phone(body.phone_number, body.phone_region)
     project_repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Project)
@@ -147,6 +154,7 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
         language=body.language,
         prompt=body.prompt,
         simulated_agent_bug=body.simulated_agent_bug,
+        simulated_security_bug=body.simulated_security_bug,
     )
     version = await WorkspaceScopedRepository(session, ctx.workspace_id, m.AgentVersion).add(
         agent_id=agent.id,
@@ -163,7 +171,12 @@ async def get_agent(id: s.Id, session: Session, ctx: Context) -> s.Agent:
     return (await agent_views(session, ctx, [agent]))[0]
 
 
-@router.patch("/agents/{id}", operation_id="updateAgent")
+@router.patch(
+    "/agents/{id}",
+    operation_id="updateAgent",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+)
 async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Context) -> s.Agent:
     await lock_workspace(session, ctx)
     repo = AgentRepository(session, ctx.workspace_id)
@@ -187,7 +200,12 @@ async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Con
     return (await agent_views(session, ctx, [updated]))[0]
 
 
-@router.post("/agents/{id}/authorise", operation_id="authoriseAgent")
+@router.post(
+    "/agents/{id}/authorise",
+    operation_id="authoriseAgent",
+    dependencies=[Depends(permit("admin"))],
+    responses=errors(403),
+)
 async def authorise_agent(
     id: s.Id,
     body: s.AuthorisationRequest,
@@ -221,6 +239,25 @@ async def authorise_agent(
     return (await agent_views(session, ctx, [updated]))[0]
 
 
+@router.delete(
+    "/agents/{id}",
+    operation_id="deleteAgent",
+    status_code=204,
+    dependencies=[Depends(permit("admin"))],
+    responses=errors(403),
+)
+async def delete_agent(id: s.Id, session: Session, ctx: Context) -> Response:
+    await lock_workspace(session, ctx)
+    agent = await require(AgentRepository(session, ctx.workspace_id), id)
+    agent.deleted_at = datetime.now(UTC)
+    await WorkspaceScopedRepository(session, ctx.workspace_id, m.AuditLog).add(
+        actor=ctx.member_id,
+        action="agent.deleted",
+        target=id,
+    )
+    return Response(status_code=204)
+
+
 @router.get("/agents/{id}/versions", operation_id="listAgentVersions")
 async def list_agent_versions(
     id: s.Id, session: Session, ctx: Context, cursor: Cursor = None, limit: Limit = 20
@@ -252,7 +289,13 @@ async def list_agent_versions(
     )
 
 
-@router.post("/agents/{id}/versions", operation_id="createAgentVersion", status_code=201)
+@router.post(
+    "/agents/{id}/versions",
+    operation_id="createAgentVersion",
+    dependencies=[Depends(permit("test"))],
+    responses=errors(403),
+    status_code=201,
+)
 async def create_version(
     id: s.Id,
     body: s.VersionCreate,

@@ -22,6 +22,14 @@ STAMP = datetime(2026, 12, 3, 14, 2, tzinfo=UTC)
 AGENT_ID = fixture_id("agt", 1)
 VERSION_ID = fixture_id("av", 3)
 GAUNTLET_ID = fixture_id("gnt", 1)
+SECURITY_GAUNTLET_ID = fixture_id("gnt", 2)
+CUSTOM_HECKLER_ID = fixture_id("hkl", 12)
+CUSTOM_HECKLER = s.HecklerFromBase(
+    base_heckler_id=fixture_id("hkl", 3),
+    name="The Rescheduler",
+    dials=s.HecklerDials(mind_change_rate=10, patience=8, verbosity=3),
+    voice="en-US-Wavenet-F",
+)
 RUN_ID = fixture_id("run", 128)
 VERIFICATION_RUN_ID = fixture_id("run", 129)
 LOCK_ID = fixture_id("lkt", 14)
