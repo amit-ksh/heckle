@@ -30,3 +30,6 @@ Plans for Organizations: `free` (the default), `pro`, `team`. Features: `custom_
 
 ## User steps
 In Clerk: enable Billing, connect Stripe (test mode for the hackathon), create the plans and features with the keys above.
+
+## Also (from lead)
+- Test isolation: `tests/test_core_loop.py` failed once while live workers were running against the same Redis, and passed when re-run alone. Give every test its own arq queue names and Redis key prefix so a running dev worker can never take a test job.
