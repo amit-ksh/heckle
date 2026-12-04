@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from heckle.api import schemas as s
 from heckle.api.auth import (
     Context,
+    WorkspaceReadContext,
     clerk_role,
     observe_billing,
     permit,
@@ -82,7 +83,9 @@ def member_role(role: str) -> Role:
 
 
 @router.get("/workspace", operation_id="getWorkspace", responses=errors(401, 403, 503))
-async def get_workspace(session: Session, ctx: Context, request: Request) -> WorkspaceView:
+async def get_workspace(
+    session: Session, ctx: WorkspaceReadContext, request: Request
+) -> WorkspaceView:
     workspace = await session.get(Workspace, ctx.workspace_id)
     if workspace is None:
         raise missing("Workspace")

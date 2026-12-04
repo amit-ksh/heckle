@@ -22,6 +22,7 @@ jobs:
       run:
         working-directory: apps/api
     env:
+      ENVIRONMENT: test
       DATABASE_URL: postgresql+asyncpg://heckle:heckle@localhost:5432/heckle
       REDIS_URL: redis://localhost:6379/0
     services:
@@ -62,3 +63,9 @@ jobs:
       - run: uv run python -m heckle.tools.export_openapi
       - run: git ls-files --error-unmatch ../../contracts/openapi.json
       - run: git diff --exit-code -- ../../contracts/openapi.json
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag heckle-api:ci apps/api

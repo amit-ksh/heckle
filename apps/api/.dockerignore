@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!uv.lock
+!.python-version
+!heckle/
+!heckle/**
+!migrations/
+!migrations/**
+!alembic.ini
+**/__pycache__
+**/*.pyc

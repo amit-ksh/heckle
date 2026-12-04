@@ -77,7 +77,10 @@ async def test_api_key_lifecycle_and_entitlements(api, sessions, team):
     listed = await client.get(KEYS, headers=team)
     assert listed.json() == [{k: v for k, v in key.items() if k != "key"}]
     assert (await client.get(KEYS, headers=bearer)).status_code == 401
-    assert (await client.get("/workspace", headers=bearer)).status_code == 401
+    workspace = await client.get("/workspace", headers=bearer)
+    assert workspace.status_code == 200
+    assert workspace.json()["plan"] == "team"
+    assert (await client.patch("/workspace", headers=bearer, json={})).status_code == 401
     fake = {"Authorization": f"Bearer hk_live_{'a' * 32}"}
     path = f"{CHECKS}/ci_{'0' * 26}"
     assert (await client.get(path, headers=fake)).status_code == 401
@@ -87,6 +90,7 @@ async def test_api_key_lifecycle_and_entitlements(api, sessions, team):
         denied = await client.post(KEYS, headers=headers(pla=f"o:{plan}"), json={"name": "CI"})
         assert denied.status_code == 403
         assert denied.json()["error"]["code"] == "feature_required"
+        assert (await client.get("/workspace", headers=bearer)).status_code == 403
         assert (await client.get(path, headers=bearer)).json()["error"][
             "code"
         ] == "feature_required"
@@ -100,6 +104,7 @@ async def test_api_key_lifecycle_and_entitlements(api, sessions, team):
     assert (await client.delete(f"{KEYS}/{key['id']}", headers=other)).status_code == 404
     assert (await client.delete(f"{KEYS}/{key['id']}", headers=team)).status_code == 204
     assert (await client.get(path, headers=bearer)).status_code == 401
+    assert (await client.get("/workspace", headers=bearer)).status_code == 401
     async with sessions() as session:
         scope = await workspace_id(session)
         row = await session.scalar(select(m.ApiKey).where(m.ApiKey.workspace_id == scope))

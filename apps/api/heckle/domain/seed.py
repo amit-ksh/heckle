@@ -4,9 +4,10 @@ import argparse
 import asyncio
 
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from heckle.core.config import Settings
+from heckle.core.database import database_engine
 from heckle.domain.models import LIBRARY_WORKSPACE_ID, Heckler, Workspace
 
 # These keys are permanent so a rerun preserves existing references and edits.
@@ -204,7 +205,7 @@ async def main() -> None:
     args = parser.parse_args()
     if args.demo != bool(args.workspace_id):
         parser.error("--demo and --workspace-id must be supplied together")
-    engine = create_async_engine(Settings().database_url)
+    engine = database_engine(Settings().database_url)
     try:
         async with async_sessionmaker(engine).begin() as session:
             if args.demo:

@@ -36,6 +36,8 @@ WorkspaceQuery = Annotated[s.Id, Query(description="Workspace encoded in the sig
 
 
 async def signed_form(request: Request, signature: TwilioSignature) -> FormData:
+    if not signature:
+        raise ApiError(403, "invalid_signature", "Twilio signature verification failed")
     settings = cast(Settings, request.app.state.settings)
     token = settings.twilio_auth_token.get_secret_value()
     if not token:
@@ -44,7 +46,7 @@ async def signed_form(request: Request, signature: TwilioSignature) -> FormData:
     if query := request.scope["query_string"]:
         url += "?" + query.decode("ascii")
     form = await request.form()
-    if not signature or not RequestValidator(token).validate(url, form, signature):
+    if not RequestValidator(token).validate(url, form, signature):
         raise ApiError(403, "invalid_signature", "Twilio signature verification failed")
     if settings.twilio_account_sid and form.get("AccountSid") != settings.twilio_account_sid:
         raise ApiError(403, "invalid_signature", "Twilio account does not match")

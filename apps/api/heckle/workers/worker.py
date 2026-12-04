@@ -10,9 +10,10 @@ import structlog
 from arq import Retry, cron
 from arq.connections import RedisSettings
 from arq.worker import Worker, func
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from heckle.core.config import Settings
+from heckle.core.database import database_engine
 from heckle.core.logging import configure_logging, timing
 from heckle.llm import FakeLLMClient, create_llm_client
 from heckle.workers.alerts import deliver_alert
@@ -71,7 +72,7 @@ def worker_options(
         ctx["settings"] = settings
         ctx["queue_name"] = queue_name.removesuffix(":analysis")
         if sessions is None:
-            ctx["engine"] = create_async_engine(settings.database_url, pool_pre_ping=True)
+            ctx["engine"] = database_engine(settings.database_url)
             ctx["sessions"] = async_sessionmaker(ctx["engine"], expire_on_commit=False)
         else:
             ctx["sessions"] = sessions
