@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
 
 from heckle.api import (
@@ -34,6 +34,7 @@ from heckle.api import (
 from heckle.api.auth import ClerkVerifier
 from heckle.api.errors import errors, install_error_handlers
 from heckle.core.config import Settings
+from heckle.core.database import database_engine
 from heckle.core.ids import new_id
 from heckle.core.logging import configure_logging
 from heckle.gateway import relay
@@ -56,7 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure_logging(config.sentry_dsn)
-        engine = create_async_engine(config.database_url, pool_pre_ping=True)
+        engine = database_engine(config.database_url)
         try:
             async with (
                 ArqRedis.from_url(config.redis_url) as redis,

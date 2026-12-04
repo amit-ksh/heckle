@@ -2,6 +2,8 @@
 
 Use Python 3.12, `uv`, Postgres at `localhost:5432` with database, user and password `heckle`, and Redis at `localhost:6379`. Run these commands from `apps/api`.
 
+Set `ENVIRONMENT=dev` in your local `.env` before running the API, workers, or Alembic. Production settings require HTTPS, external service credentials, and PostgreSQL TLS.
+
 ```sh
 uv sync
 uv run alembic upgrade head

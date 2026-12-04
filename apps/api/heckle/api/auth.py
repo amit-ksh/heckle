@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import re
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from time import monotonic, time
@@ -313,16 +314,16 @@ def api_key_hash(settings: Settings, secret: str) -> str:
     return hmac.new(pepper.encode(), secret.encode(), hashlib.sha256).hexdigest()
 
 
-async def get_ci_context(
+@asynccontextmanager
+async def bearer_context(
     request: Request,
     session: Session,
-    clerk: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
-    api_key: Annotated[HTTPAuthorizationCredentials | None, Security(api_key_bearer)],
+    credentials: HTTPAuthorizationCredentials | None,
 ) -> AsyncIterator[RequestContext]:
     settings: Settings = request.app.state.settings
-    token = api_key.credentials if api_key else ""
+    token = credentials.credentials if credentials else ""
     if not token.startswith(API_KEY_PREFIX):
-        yield await get_context(request, clerk)
+        yield await get_context(request, credentials)
         return
     invalid = ApiError(401, "unauthenticated", "Invalid or revoked workspace API key")
     if (
@@ -344,8 +345,32 @@ async def get_ci_context(
     key.last_used_at = datetime.now(UTC)
 
 
+async def get_ci_context(
+    request: Request,
+    session: Session,
+    clerk: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    api_key: Annotated[HTTPAuthorizationCredentials | None, Security(api_key_bearer)],
+) -> AsyncIterator[RequestContext]:
+    async with bearer_context(request, session, api_key or clerk) as ctx:
+        yield ctx
+
+
+async def get_workspace_read_context(
+    request: Request,
+    session: Session,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+) -> AsyncIterator[RequestContext]:
+    async with bearer_context(request, session, credentials) as ctx:
+        if credentials and credentials.credentials.startswith(API_KEY_PREFIX):
+            require_feature(ctx.features, "ci_gate")
+        yield ctx
+
+
 Context = Annotated[RequestContext, Depends(get_context)]
 CiContext = Annotated[RequestContext, Depends(get_ci_context, scope="function")]
+WorkspaceReadContext = Annotated[
+    RequestContext, Depends(get_workspace_read_context, scope="function")
+]
 
 
 def permit(action: Action, feature: Feature | None = None) -> Callable[[Context], None]:

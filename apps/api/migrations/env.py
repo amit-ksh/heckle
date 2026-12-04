@@ -6,10 +6,9 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import Connection
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
 from heckle.core.config import Settings
+from heckle.core.database import database_engine
 from heckle.domain.models import Base
 
 config = context.config
@@ -33,7 +32,10 @@ def run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    engine = create_async_engine(Settings().database_url, poolclass=NullPool)
+    settings = Settings()
+    engine = database_engine(
+        settings.migration_database_url or settings.database_url, migrations=True
+    )
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)
@@ -42,8 +44,9 @@ async def run_async_migrations() -> None:
 
 
 if context.is_offline_mode():
+    settings = Settings()
     context.configure(
-        url=Settings().database_url,
+        url=settings.migration_database_url or settings.database_url,
         target_metadata=Base.metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
