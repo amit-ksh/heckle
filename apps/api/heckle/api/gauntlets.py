@@ -307,6 +307,7 @@ def scenario_view(scenario: m.Scenario) -> s.Scenario:
         fail_conditions=details.get("fail_conditions", ["Do not complete the requested task."]),
         required_steps=details.get("required_steps", []),
         claims_to_watch_for=details.get("claims_to_watch_for", []),
+        truth_facts=details.get("truth_facts", []),
     )
 
 
@@ -481,6 +482,8 @@ async def update_scenario(
 ) -> s.Scenario:
     await lock_workspace(session, ctx)
     scenario = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), id)
+    if scenario.details.get("import_source"):
+        raise ApiError(409, "conflict", "Draft a scenario from the import before editing it")
     fields = scenario_view(scenario).model_dump(exclude={"id", "gauntlet_id"})
     fields.update(body.model_dump(exclude_none=True))
     return scenario_view(
@@ -523,6 +526,8 @@ async def regenerate_scenario(
     id: s.Id, request: Request, session: Session, ctx: Context
 ) -> s.ScenarioRegeneration:
     scenario = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), id)
+    if scenario.details.get("import_source"):
+        raise ApiError(409, "conflict", "Draft a scenario from the import before editing it")
     require_heckler_features(
         ctx, await get_heckler(session, ctx.workspace_id, scenario.heckler_id, include_deleted=True)
     )

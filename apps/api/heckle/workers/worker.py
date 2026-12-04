@@ -7,7 +7,7 @@ from functools import wraps
 from typing import Any, Literal
 
 import structlog
-from arq import Retry
+from arq import Retry, cron
 from arq.connections import RedisSettings
 from arq.worker import Worker, func
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -21,6 +21,7 @@ from heckle.workers.judging import judge
 from heckle.workers.orchestrator import dial, hang_up_call
 from heckle.workers.queue import ANALYSIS_QUEUE, QUEUE
 from heckle.workers.recordings import store_recording
+from heckle.workers.retention import purge_retention
 
 log = structlog.get_logger(__name__)
 
@@ -103,6 +104,9 @@ def worker_options(
             ]
         ),
         "redis_settings": RedisSettings.from_dsn(settings.redis_url),
+        "cron_jobs": [cron(purge_retention, name=f"{queue_name}:purge_retention", hour=3, minute=0)]
+        if queue_name.endswith(":analysis")
+        else [],
         "queue_name": queue_name,
         "max_jobs": 20,
         "on_startup": startup,

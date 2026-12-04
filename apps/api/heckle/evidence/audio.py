@@ -23,6 +23,7 @@ SPEAKERS: tuple[Speaker, Speaker] = ("agent", "heckler")
 class Recording:
     sample_rate: int
     tracks: tuple[array[int], array[int]]
+    channels: int = 2
 
     @property
     def duration_ms(self) -> int:
@@ -44,8 +45,11 @@ class Recording:
         return output.getvalue()
 
 
-def read_wav(data: bytes) -> Recording:
-    if ffmpeg := shutil.which("ffmpeg"):
+def read_wav(data: bytes, *, allow_mono: bool = False, input_format: str = "wav") -> Recording:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg and input_format != "wav":
+        raise ValueError("MP3 decoding requires ffmpeg")
+    if ffmpeg:
         try:
             data = subprocess.run(
                 [
@@ -54,7 +58,7 @@ def read_wav(data: bytes) -> Recording:
                     "-loglevel",
                     "error",
                     "-f",
-                    "wav",
+                    input_format,
                     "-i",
                     "pipe:0",
                     "-c:a",
@@ -69,17 +73,24 @@ def read_wav(data: bytes) -> Recording:
                 timeout=20,
             ).stdout
         except (OSError, subprocess.SubprocessError):
-            pass
+            if input_format != "wav":
+                raise ValueError("The audio could not be decoded") from None
     with wave.open(BytesIO(data), "rb") as file:
-        if file.getnchannels() != 2 or file.getsampwidth() != 2:
+        channels = file.getnchannels()
+        if channels not in ((1, 2) if allow_mono else (2,)) or file.getsampwidth() != 2:
             raise ValueError("Expected a dual-channel 16-bit PCM WAV")
+        rate = file.getframerate()
         samples = array("h")
-        samples.frombytes(file.readframes(file.getnframes()))
+        frames = file.readframes(file.getnframes())
+        if len(frames) % (channels * 2):
+            raise ValueError("The WAV has an incomplete frame")
+        samples.frombytes(frames)
         if sys.byteorder == "big":
             samples.byteswap()
-        if not samples or len(samples) % 2:
-            raise ValueError("The WAV has no complete stereo frames")
-        return Recording(file.getframerate(), (samples[::2], samples[1::2]))
+        if not samples:
+            raise ValueError("The WAV has no complete frames")
+        tracks = (samples, samples) if channels == 1 else (samples[::2], samples[1::2])
+        return Recording(rate, tracks, channels)
 
 
 def speech_segments(samples: array[int], rate: int) -> list[AudioSpan]:

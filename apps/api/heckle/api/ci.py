@@ -102,7 +102,11 @@ async def create_ci_check(
         select(m.LockedTest, m.Call)
         .join(sources, sources.c.finding_id == m.LockedTest.source_finding_id)
         .join(m.Call, m.Call.id == sources.c.call_id)
-        .where(m.LockedTest.workspace_id == workspace.id, m.Call.workspace_id == workspace.id)
+        .where(
+            m.LockedTest.workspace_id == workspace.id,
+            m.LockedTest.deleted_at.is_(None),
+            m.Call.workspace_id == workspace.id,
+        )
         .order_by(m.LockedTest.created_at, m.LockedTest.id)
     )
     if selected_ids:

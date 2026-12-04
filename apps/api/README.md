@@ -37,3 +37,19 @@ uv run python -m heckle.tools.twilio_smoke --to <authorised-e164-number>
 ```
 
 The tool checks configuration and public readiness, then submits one ordinary run for the configured scenario. It prints the call status, measured duration, agent latency percentiles, and snippet count. Offline tests mock Twilio HTTP and generate their own dual-channel audio. The evidence worker uses `ffmpeg` and `webrtcvad` when available and supports PCM WAV and energy-based speech detection with the Python standard library.
+
+## Call imports and retention
+
+Apply migration `0010` with `uv run alembic upgrade head` and start the API and analysis worker. Submit a transcript to `POST /agents/{id}/imports` as JSON turns, plain text with `Agent:` and `Caller:` lines, or multipart with a `transcript` field and an optional `audio` file. WAV and MP3 uploads are limited to 25 MB. MP3 needs `ffmpeg` on both the API and worker hosts. Production audio storage uses the private R2 bucket.
+
+`GET /imports/{id}` returns the judged call. To turn an imported failure into a regression test, call `POST /imports/{id}/scenario` with a `gauntlet_id`, then lock the finding. The import and scenario draft record LLM spend without consuming call credits.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `PII_REDACTION` | `regex` | Accepts `off`, `regex`, or `llm`. The model pass receives text after regex redaction. |
+| `PII_KEEP_ORIGINAL` | `false` | Saves the import redaction map until retention purges it. |
+| `RETENTION_FREE_DAYS` | `7` | Free plan retention in days. |
+| `RETENTION_PRO_DAYS` | `30` | Pro plan retention in days. |
+| `RETENTION_TEAM_DAYS` | `90` | Team plan retention in days. |
+
+Workspace admins can set `redact_report_cards` and shorten `retention_days` with `PATCH /workspace`. Set `retention_days` to `null` to restore the plan default. The analysis worker runs retention daily. Expired report cards keep redacted receipts. Deleting a locked test releases its expired evidence at the next purge.

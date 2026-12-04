@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import CallRepository, WorkspaceScopedRepository
-from heckle.evidence.audio import SPEAKERS, audio_metrics, read_wav, speech_segments
+from heckle.evidence.audio import SPEAKERS, Recording, audio_metrics, read_wav, speech_segments
 from heckle.storage import put_audio
 from heckle.telephony.provider import TwilioTelephony
 
@@ -20,6 +20,13 @@ def analyse_recording(audio: bytes, started_at: str | None) -> dict[str, Any]:
         recording = read_wav(audio)
     except (ValueError, EOFError, wave.Error):
         return {"evidence_timing": "relay_events", "evidence_timing_reason": "invalid_recording"}
+    return recording_metrics(recording, started_at)
+
+
+def recording_metrics(recording: Recording, started_at: str | None) -> dict[str, Any]:
+    if recording.channels == 1:
+        spans = speech_segments(recording.tracks[0], recording.sample_rate)
+        return {"voice_activity": [span.model_dump() for span in spans]}
     segments = {
         speaker: speech_segments(track, recording.sample_rate)
         for speaker, track in zip(SPEAKERS, recording.tracks, strict=True)
@@ -46,21 +53,23 @@ async def store_recording(
             if (
                 call is None
                 or call.recording_key is not None
+                or call.purged_at is not None
                 or call.status == m.CallStatus.VOICEMAIL
             ):
                 return
         audio = await TwilioTelephony(settings).download_recording(sid)
         key = f"recordings/{workspace_id}/{id}.wav"
-        await asyncio.to_thread(put_audio, settings, key, audio)
         metrics = await asyncio.to_thread(analyse_recording, audio, started_at)
         async with sessions.begin() as session:
             call = await CallRepository(session, workspace_id).get(id, lock=True)
             if (
                 call is None
                 or call.recording_key is not None
+                or call.purged_at is not None
                 or call.status == m.CallStatus.VOICEMAIL
             ):
                 return
+            await asyncio.to_thread(put_audio, settings, key, audio)
             call.recording_key = key
             if call.status in (m.CallStatus.DIALING, m.CallStatus.IN_CALL, m.CallStatus.JUDGING):
                 timelines = WorkspaceScopedRepository(session, workspace_id, m.Timeline)

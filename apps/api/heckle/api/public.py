@@ -20,6 +20,7 @@ from heckle.api.dependencies import Session
 from heckle.api.errors import RATE_LIMIT_RESPONSE, ApiError, RateLimited, errors, missing
 from heckle.api.evidence import report_view
 from heckle.api.gauntlets import save_scenario
+from heckle.api.report_data import report_evidence
 from heckle.api.runs import estimate_run, queue_run
 from heckle.core.config import Settings
 from heckle.domain import models as m
@@ -159,12 +160,12 @@ async def request_public_heckle(
     return s.PublicHeckle(id=calls[0].id)
 
 
-def ranked_receipts(call: s.Call) -> list[s.Receipt]:
+def ranked_receipts(call: s.Call, safe: dict[str, s.Receipt]) -> list[s.Receipt]:
     evidence: list[s.Claim | s.Verdict] = [*call.claims, *call.verdicts]
     ranked = [
         (SEVERITY[item.severity], receipt)
         for item in evidence
-        if (receipt := item.receipt) and receipt.validated
+        if (receipt := safe.get(item.id)) and receipt.validated
     ]
     ranked.sort(key=lambda row: (row[0], -len(row[1].evidence)))
     return list({receipt.id: receipt for _, receipt in ranked}.values())
@@ -202,7 +203,10 @@ async def get_public_heckle(
     result = s.PublicHeckleStatus(id=id, status=PHASES.get(call.status, "failed"))
     response.headers["Cache-Control"] = "no-store"
     if call.status == m.CallStatus.DONE:
-        receipts = ranked_receipts(await call_view(session, call))
+        view = await call_view(session, call)
+        receipts = ranked_receipts(
+            view, await report_evidence(call, view, request.app.state.settings, redact=True)
+        )
         if receipts:
             result.teaser = receipts[0].model_copy(update={"evidence": receipts[0].evidence[:3]})
         report = await public_report(session, call)
@@ -217,7 +221,12 @@ async def get_public_heckle(
     responses=errors(401),
 )
 async def claim_public_heckle(
-    id: s.Id, body: s.PublicHeckleClaim, response: Response, session: Session, ctx: Context
+    id: s.Id,
+    body: s.PublicHeckleClaim,
+    request: Request,
+    response: Response,
+    session: Session,
+    ctx: Context,
 ) -> s.ReportCard:
     call = await require(CallRepository(session, PUBLIC_WORKSPACE_ID), id)
     if call.status != m.CallStatus.DONE:
@@ -231,5 +240,10 @@ async def claim_public_heckle(
         raise missing("Public report")
     report.claimed_workspace_id = ctx.workspace_id
     response.headers["Cache-Control"] = "no-store"
-    receipts = ranked_receipts(await call_view(session, call))
-    return await report_view(session, report, receipts=receipts)
+    view = await call_view(session, call)
+    receipts = ranked_receipts(
+        view, await report_evidence(call, view, request.app.state.settings, redact=True)
+    )
+    return await report_view(
+        session, report, receipts=receipts, settings=request.app.state.settings
+    )

@@ -153,6 +153,8 @@ class Workspace(CreatedRecord, UpdatedRecord, Base):
     billing_features: Mapped[list[str] | None] = mapped_column(JSONB)
     billing_observed_at: Mapped[int | None] = mapped_column(BigInteger)
     billing_expires_at: Mapped[datetime | None]
+    redact_report_cards: Mapped[bool] = mapped_column(server_default=text("true"))
+    retention_days_override: Mapped[int | None]
 
 
 class Member(WorkspaceRecord, UpdatedRecord):
@@ -316,6 +318,10 @@ class Call(WorkspaceRecord, UpdatedRecord):
     recording_duration_seconds: Mapped[int | None]
     actual_cost: Mapped[Decimal] = mapped_column(server_default="0")
     reserved_cost: Mapped[Decimal] = mapped_column(server_default="0")
+    imported: Mapped[bool] = mapped_column(server_default=text("false"))
+    purged_at: Mapped[datetime | None]
+    redaction_map: Mapped[list[dict[str, Any]] | None]
+    archived_receipts: Mapped[dict[str, Any] | None]
 
 
 class CallEvent(WorkspaceRecord):
@@ -421,6 +427,7 @@ class LockedTest(WorkspaceRecord):
     frozen_heckler: Mapped[dict[str, Any]]
     frozen_identity: Mapped[dict[str, Any]]
     failing_moment: Mapped[dict[str, Any]]
+    deleted_at: Mapped[datetime | None]
 
 
 class Verification(WorkspaceRecord):

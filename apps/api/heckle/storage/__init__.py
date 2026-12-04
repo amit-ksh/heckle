@@ -35,14 +35,16 @@ def local_audio_path(settings: Settings, key: str) -> Path:
         raise ValueError("Local recording storage is available only in development without R2")
     root = settings.recordings_dir.resolve()
     path = (root / key).resolve()
-    if not path.is_relative_to(root) or path.suffix != ".wav":
+    if not path.is_relative_to(root) or path.suffix not in (".wav", ".mp3"):
         raise ValueError("Invalid recording path")
     return path
 
 
 def put_audio(settings: Settings, key: str, audio: bytes) -> None:
     if client := recording_client(settings):
-        client.put_object(Bucket=settings.r2_bucket, Key=key, Body=audio, ContentType="audio/wav")
+        client.put_object(
+            Bucket=settings.r2_bucket, Key=key, Body=audio, ContentType=audio_content_type(key)
+        )
         return
     path = local_audio_path(settings, key)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +63,17 @@ def get_audio(settings: Settings, key: str) -> bytes:
         with response["Body"] as body:
             return bytes(body.read())
     return local_audio_path(settings, key).read_bytes()
+
+
+def delete_audio(settings: Settings, key: str) -> None:
+    if client := recording_client(settings):
+        client.delete_object(Bucket=settings.r2_bucket, Key=key)
+    else:
+        local_audio_path(settings, key).unlink(missing_ok=True)
+
+
+def audio_content_type(key: str) -> str:
+    return "audio/mpeg" if key.endswith(".mp3") else "audio/wav"
 
 
 def sign_audio(settings: Settings, key: str) -> tuple[str, datetime] | None:
