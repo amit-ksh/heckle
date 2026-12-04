@@ -1,4 +1,9 @@
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
+from textwrap import dedent
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,19 +42,49 @@ def test_readiness_reports_unavailable_dependencies(field, unavailable_url):
         assert client.get("/health/ready").status_code == 503
 
 
-def test_settings_load_env_file_and_environment_overrides(tmp_path, monkeypatch):
-    env = tmp_path / ".env"
-    env.write_text(
-        "ANTHROPIC_API_KEY=fake\nR2_BUCKET=from-file\nNEXT_PUBLIC_USE_MOCKS=true\n",
+def test_settings_ignore_developer_configuration(tmp_path):
+    (tmp_path / ".env").write_text(
+        "BILLING_DEFAULT_PLAN=team\nTELEPHONY_MODE=twilio\n", encoding="utf-8"
+    )
+    (tmp_path / "test_settings.py").write_text(
+        dedent("""\
+            from heckle.core.config import Settings
+
+            def test_settings_defaults():
+                settings = Settings()
+                assert settings.billing_default_plan == "free"
+                assert settings.telephony_mode == "simulated"
+                assert settings.environment == "test"
+                assert settings.llm_provider == "gemini"
+                assert settings.cors_origins == ["http://localhost:3000"]
+                assert settings.telephony_price_per_minute_cents == 25
+        """),
         encoding="utf-8",
     )
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest"],
+        cwd=tmp_path,
+        env=os.environ
+        | {
+            "PYTHONPATH": str(Path(__file__).resolve().parent),
+            "ENVIRONMENT": "dev",
+            "LLM_PROVIDER": "anthropic",
+            "CORS_ORIGINS": '["https://developer.example"]',
+            "TELEPHONY_CENTS_PER_MINUTE": "99",
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_settings_allow_explicit_environment_overrides(monkeypatch):
     monkeypatch.setenv("R2_BUCKET", "from-environment")
 
-    settings = Settings(_env_file=env)
+    settings = Settings()
 
-    assert settings.anthropic_api_key.get_secret_value() == "fake"
     assert settings.r2_bucket == "from-environment"
     assert settings.llm_provider == "gemini"
     assert settings.llm_fast_model == "gemini-flash-latest"
