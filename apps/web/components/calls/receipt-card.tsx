@@ -97,6 +97,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
         evidence={evidence}
         actions={actions}
       />
+      {claim.summary && claim.summary !== claim.text ? <p className="rc-summary">{claim.summary}</p> : null}
       {notABug && resolution ? <p className="rc-note hk-mono">{`Marked not a bug: ${resolution}`}</p> : null}
       {reasoning && !notABug ? (
         <form

@@ -37,9 +37,17 @@ test.describe("runs", () => {
 
 test.describe("run view", () => {
   test("live status transitions from the stream until the run is done", async ({ page }) => {
+    // "Judging 4 of 5" is a transient state the replayed stream moves past within a second, so polling for it
+    // races on a slow machine. Record it as it appears instead, then assert it was seen.
+    await page.addInitScript(() => {
+      const w = window as unknown as { __sawJudging?: boolean };
+      new MutationObserver(() => {
+        if (document.body?.innerText.includes("Judging 4 of 5")) w.__sawJudging = true;
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
     await page.goto(`/runs/${RUN_ID}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Clinic booking line");
-    await expect(page.getByText("Judging 4 of 5").first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __sawJudging?: boolean }).__sawJudging === true)).toBe(true);
     await expect(page.getByText("Run finished")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("row", { name: /Vague answers only/ })).toContainText("Inconclusive");
     await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);

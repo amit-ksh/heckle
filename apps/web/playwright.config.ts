@@ -5,6 +5,9 @@ const PORT = 3100;
 export default defineConfig({
   testDir: "./e2e",
   timeout: 60_000,
+  // A cold `next start` plus MSW service-worker boot can exceed the 5s default on a busy machine.
+  expect: { timeout: 10_000 },
+  workers: process.env.CI ? 2 : 4,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,

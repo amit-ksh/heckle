@@ -79,6 +79,9 @@ function FindingRow({ finding: f, index }: { finding: S["Finding"]; index: numbe
           <Severity level={f.severity} />
           <Badge tone={f.status === "open" ? "warn" : f.status === "confirmed" ? "fail" : "neutral"}>{STATUS_LABEL[f.status]}</Badge>
           <span className="hk-mono">{f.category.replace(/_/g, " ")}</span>
+          {(f.dimensions ?? []).map((d) => (
+            <Badge key={d}>{d.replace(/_/g, " ")}</Badge>
+          ))}
         </div>
         <h2 className="fl__title">{f.title}</h2>
         <p className="fl__body">{`Expected: ${f.expected} Actual: ${f.actual}`}</p>

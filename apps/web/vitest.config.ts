@@ -11,6 +11,10 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     include: ["tests/**/*.test.{ts,tsx}"],
     css: false,
+    // jsdom + MSW + GSAP count-ups are CPU-bound; capping workers and giving each test room keeps a busy machine from timing them out.
+    maxWorkers: 4,
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
     env: { NEXT_PUBLIC_USE_MOCKS: "true", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "" },
   },
 });
