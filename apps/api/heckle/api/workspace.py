@@ -261,6 +261,7 @@ async def sync_subscription(
             plan_features(plan),
             event_at,
             end if slug != "free" and item.status == "canceled" else None,
+            source="webhook",
         )
 
 

@@ -153,6 +153,7 @@ class Workspace(CreatedRecord, UpdatedRecord, Base):
     billing_features: Mapped[list[str] | None] = mapped_column(JSONB)
     billing_observed_at: Mapped[int | None] = mapped_column(BigInteger)
     billing_expires_at: Mapped[datetime | None]
+    billing_source: Mapped[str | None]
     redact_report_cards: Mapped[bool] = mapped_column(server_default=text("true"))
     retention_days_override: Mapped[int | None]
 

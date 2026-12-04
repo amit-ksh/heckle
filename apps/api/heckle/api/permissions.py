@@ -53,13 +53,13 @@ def scoped_slugs(claim: object, *, organization: bool) -> set[str]:
 
 def billing_claims(
     plan: object, features: object, *, organization: bool
-) -> tuple[Plan, frozenset[Feature]]:
+) -> tuple[Plan | None, frozenset[Feature]]:
     plans = scoped_slugs(plan, organization=organization).intersection(ALLOWANCES)
-    # Missing, unknown, and ambiguous plans receive the default allowance.
-    selected = cast(Plan, next(iter(plans))) if len(plans) == 1 else "free"
+    # Conflicting known plans fail closed.
+    selected: Plan | None = None
+    if plans:
+        selected = cast(Plan, next(iter(plans))) if len(plans) == 1 else "free"
     enabled = scoped_slugs(features, organization=organization).intersection(FEATURE_PLANS)
-    if selected != "team":
-        enabled.difference_update(("ci_gate", "alerts"))
     return selected, frozenset(cast(Feature, slug) for slug in enabled)
 
 
