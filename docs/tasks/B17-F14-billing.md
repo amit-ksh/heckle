@@ -1,4 +1,4 @@
-# Task B17 + F14: Billing (proposal; start after the user confirms the approach)
+# Task B17 + F14: Billing (approved Dec 4: plans as drafted, refuse on overage)
 
 **Approach:** **Clerk Billing** (built on Stripe) handles subscriptions and seats. **Heckle's own credit ledger** handles call usage.
 - Clerk Billing supports flat and per-seat plans for Organizations, with the `<PricingTable />` and checkout components and `has({ plan })` / `has({ feature })` checks. Usage-based billing is "coming soon", so call usage is metered by us.
@@ -6,7 +6,7 @@
 - **Later**, when Clerk ships usage billing (or by moving to Stripe Billing meters directly), charge overage instead of refusing.
 - Fees per Clerk's pricing page: Stripe 2.9% + $0.30, plus Clerk Billing 0.7%. Verify before launch.
 
-## Plans (draft; the user decides the numbers)
+## Plans (approved)
 | Plan | Price | Seats | Credits per month | Features |
 |---|---|---|---|---|
 | Free | $0 | 1 | 30 min | simulated agent, 1 real agent, public report cards |
@@ -24,6 +24,9 @@
 - `/pricing` (public) and Settings → Billing, using Clerk `<PricingTable for="organization">` styled with clerkAppearance.
 - A usage meter in Settings and the sidebar footer (credits remaining), and the upgrade prompt on `insufficient_credits`.
 - Feature-gated UI (custom hecklers, security pack, CI gate) shows "Pro" or "Team" badges and an upgrade path.
+
+## Clerk keys (the user creates these in test mode, using Clerk's development gateway)
+Plans for Organizations: `free` (the default), `pro`, `team`. Features: `custom_hecklers`, `security_pack`, `roles`, `ci_gate`, `alerts`. Pro has custom_hecklers and security_pack; Team has all five.
 
 ## User steps
 In Clerk: enable Billing, connect Stripe (test mode for the hackathon), create the plans and features with the keys above.
