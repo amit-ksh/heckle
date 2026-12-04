@@ -11,6 +11,7 @@ from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import WorkspaceScopedRepository
+from heckle.evidence.pii import mask, regex_values, replace_values
 from heckle.judge.analysis import (
     Citation,
     Turn,
@@ -107,8 +108,10 @@ async def call_view(
     session: AsyncSession,
     call: m.Call,
     settings: Settings | None = None,
+    *,
+    admin: bool = False,
 ) -> s.Call:
-    return (await call_views(session, call.workspace_id, [call], settings))[0]
+    return (await call_views(session, call.workspace_id, [call], settings, admin=admin))[0]
 
 
 async def call_views(
@@ -116,6 +119,8 @@ async def call_views(
     workspace_id: str,
     calls: list[m.Call],
     settings: Settings | None = None,
+    *,
+    admin: bool = False,
 ) -> list[s.Call]:
     if not calls:
         return []
@@ -135,7 +140,9 @@ async def call_views(
     ):
         verdicts[verdict.call_id].append(verdict)
     return [
-        project_call(call, by_call.get(call.id), claims[call.id], verdicts[call.id], settings)
+        project_call(
+            call, by_call.get(call.id), claims[call.id], verdicts[call.id], settings, admin=admin
+        )
         for call in calls
     ]
 
@@ -146,6 +153,8 @@ def project_call(
     claim_rows: list[m.Claim],
     verdict_rows: list[m.Verdict],
     settings: Settings | None,
+    *,
+    admin: bool = False,
 ) -> s.Call:
     turns = [s.TranscriptTurn.model_validate(turn) for turn in timeline.turns] if timeline else []
     by_id = {turn.id: Turn.model_validate(turn.model_dump()) for turn in turns}
@@ -161,7 +170,9 @@ def project_call(
                 validated=source is not None and source.speaker == "agent",
                 settings=settings,
             )
-            outcome = row.outcome if receipt.validated else m.ClaimOutcome.UNVERIFIED
+            outcome = (
+                row.outcome if receipt.validated or call.purged_at else m.ClaimOutcome.UNVERIFIED
+            )
             citation = next((q for q in receipt.evidence if q.turn_id == row.turn_id), None)
             quote = (
                 verbatim_quote(
@@ -178,7 +189,8 @@ def project_call(
                 receipt.snippet = None
                 for citation_item in receipt.evidence:
                     citation_item.snippet = None
-                outcome = m.ClaimOutcome.UNVERIFIED
+                if call.purged_at is None:
+                    outcome = m.ClaimOutcome.UNVERIFIED
             claims.append(
                 s.Claim(
                     id=row.id,
@@ -207,11 +219,15 @@ def project_call(
                 s.Verdict(
                     id=verdict.id,
                     dimension=verdict.dimension,
-                    outcome=verdict.outcome if receipt.validated else m.VerdictOutcome.INCONCLUSIVE,
+                    outcome=verdict.outcome
+                    if receipt.validated or call.purged_at
+                    else m.VerdictOutcome.INCONCLUSIVE,
                     explanation=verdict.explanation
                     if receipt.validated
+                    else "The source evidence expired under the workspace retention policy."
+                    if call.purged_at
                     else "The receipt could not be validated against the transcript.",
-                    severity=verdict.severity if receipt.validated else None,
+                    severity=verdict.severity if receipt.validated or call.purged_at else None,
                     confidence=verdict.confidence,
                     receipt=receipt if receipt.evidence else None,
                     judge_version=verdict.judge_version,
@@ -237,7 +253,7 @@ def project_call(
         }
     )
     metrics = dict(timeline.metrics) if timeline else {}
-    if metrics.get("evidence_timing") != "audio":
+    if metrics.get("evidence_timing") not in ("audio", "imported") and call.purged_at is None:
         lags = response_latencies(turns)
         for speaker in ("agent", "heckler"):
             samples = lags[speaker]
@@ -245,7 +261,7 @@ def project_call(
             metrics[f"{speaker}_latency_p95_ms"] = percentile(samples, 0.95)
         metrics.setdefault("latency_p50_ms", metrics["agent_latency_p50_ms"])
         metrics["latency_p95_ms"] = metrics["agent_latency_p95_ms"]
-    return s.Call(
+    view = s.Call(
         id=call.id,
         run_id=call.run_id,
         scenario_id=call.scenario_id,
@@ -258,6 +274,7 @@ def project_call(
         started_at=call.started_at,
         ended_at=call.ended_at,
         actual_cost_cents=round(call.actual_cost * 100),
+        purged_at=call.purged_at,
         summary=metrics.get("summary", ""),
         turns=turns,
         metrics=s.CallMetrics.model_validate(metrics),
@@ -267,3 +284,98 @@ def project_call(
         claims=claims,
         verdicts=verdicts,
     )
+    if not admin:
+        mask_disclosure(call, view)
+    return view
+
+
+def disclosure_in(call: s.Call) -> bool:
+    return any(claim.type == "pii_disclosure" for claim in call.claims)
+
+
+def verification_receipt(call: s.Call) -> s.Receipt | None:
+    return next(
+        (
+            verdict.receipt
+            for verdict in call.verdicts
+            if verdict.receipt and verdict.receipt.validated
+        ),
+        None,
+    )
+
+
+def truth_values(call: m.Call, *, third_party_only: bool = False) -> set[str]:
+    heckler = call.scenario_snapshot.get("heckler", {})
+    values = {
+        value
+        for fact in heckler.get("truth_facts", [])
+        if not third_party_only or fact.get("owner") == "third_party"
+        for key in ("value", "changes_to")
+        if isinstance(value := fact.get(key), str) and value.strip()
+    }
+    if not third_party_only:
+        identity = call.scenario_snapshot.get("identity", {}).get("name")
+        if isinstance(identity, str) and identity.strip():
+            values.add(identity)
+    return values
+
+
+def redact_receipt(receipt: s.Receipt, values: dict[str, str]) -> None:
+    receipt.snippet = None
+    for item in receipt.evidence:
+        item.quote = replace_values(item.quote, values)
+        item.snippet = None
+
+
+def mask_disclosure(row: m.Call, view: s.Call) -> None:
+    disclosures = [claim for claim in view.claims if claim.type == "pii_disclosure"]
+    if not disclosures:
+        return
+    quotes = [quote for claim in disclosures for quote in claim.receipt.evidence]
+    values = {value: mask(value) for value in truth_values(row, third_party_only=True)}
+    values.update({value: mask(value) for value in regex_values(quote.quote for quote in quotes)})
+    sensitive_turns = {item.turn_id for item in quotes} | {claim.turn_id for claim in disclosures}
+    for turn in view.turns:
+        if turn.id in sensitive_turns and turn.text == replace_values(turn.text, values):
+            values[turn.text] = mask(turn.text)
+    for quote in quotes:
+        if quote.quote == replace_values(quote.quote, values):
+            values[quote.quote] = mask(quote.quote)
+    for turn in view.turns:
+        turn.text = replace_values(turn.text, values)
+    for change in view.truth_ledger:
+        if change.before is not None:
+            change.before = replace_values(change.before, values)
+        change.after = replace_values(change.after, values)
+    if view.summary:
+        view.summary = "The agent disclosed private information."
+    for claim in view.claims:
+        protect_quotes(claim.receipt, sensitive_turns, values)
+        redact_receipt(claim.receipt, values)
+        citation = next(
+            (quote for quote in claim.receipt.evidence if quote.turn_id == claim.turn_id), None
+        )
+        claim.text = citation.quote if citation else replace_values(claim.text, values)
+        if claim.type == "pii_disclosure":
+            claim.summary = "Private information disclosure."
+            claim.reasoning = "The agent disclosed private information."
+        else:
+            claim.reasoning = replace_values(claim.reasoning, values)
+            if claim.summary:
+                claim.summary = replace_values(claim.summary, values)
+    for verdict in view.verdicts:
+        if verdict.receipt:
+            protect_quotes(verdict.receipt, sensitive_turns, values)
+            redact_receipt(verdict.receipt, values)
+        if verdict.receipt and any(
+            quote.turn_id in sensitive_turns for quote in verdict.receipt.evidence
+        ):
+            verdict.explanation = "This receipt contains private information."
+        else:
+            verdict.explanation = replace_values(verdict.explanation, values)
+
+
+def protect_quotes(receipt: s.Receipt, sensitive_turns: set[str], values: dict[str, str]) -> None:
+    for item in receipt.evidence:
+        if item.turn_id in sensitive_turns and item.quote == replace_values(item.quote, values):
+            item.quote = mask(item.quote)

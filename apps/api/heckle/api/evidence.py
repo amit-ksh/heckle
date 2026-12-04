@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, cast
 
 import jwt
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Select, func, select
@@ -15,12 +15,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context, RequestContext, permit
-from heckle.api.call_data import call_view, call_views, project_call, signed_audio
+from heckle.api.call_data import (
+    call_view,
+    call_views,
+    disclosure_in,
+    signed_audio,
+    verification_receipt,
+)
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.api.gauntlets import get_heckler, require_heckler_features, scenario_view
 from heckle.api.permissions import require_feature
+from heckle.api.report_data import report_evidence
 from heckle.api.runs import admit, estimate_run, queue_run, run_view
 from heckle.core.config import Settings
 from heckle.domain import models as m
@@ -30,8 +37,9 @@ from heckle.domain.repo import (
     RunRepository,
     WorkspaceScopedRepository,
 )
+from heckle.evidence.pii import regex_values, replace_values
 from heckle.gateway.relay import MAX_CALL_SECONDS
-from heckle.storage import LOCAL_AUDIO_AUDIENCE, local_audio_path
+from heckle.storage import LOCAL_AUDIO_AUDIENCE, audio_content_type, local_audio_path
 from heckle.workers.queue import enqueue
 
 calls = APIRouter(tags=["calls"], responses=errors(401, 404, 422, 503))
@@ -61,7 +69,9 @@ async def local_audio(token: str, request: Request) -> FileResponse:
     if not path.is_file():
         raise missing("Audio")
     return FileResponse(
-        path, media_type="audio/wav", headers={"Cache-Control": "private, no-store"}
+        path,
+        media_type=audio_content_type(path.name),
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -69,10 +79,14 @@ async def local_audio(token: str, request: Request) -> FileResponse:
 async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -> s.Call:
     row = await require(CallRepository(session, ctx.workspace_id), id)
     settings = cast(Settings, request.app.state.settings)
-    call = await call_view(session, row, settings)
-    call.audio = signed_audio(settings, row.recording_key)
+    admin = ctx.role == "admin"
+    call = await call_view(session, row, settings, admin=admin)
+    if admin or (row.status == m.CallStatus.DONE and not disclosure_in(call)):
+        call.audio = signed_audio(settings, row.recording_key)
     if (
         row.recording_key is None
+        and row.purged_at is None
+        and not row.imported
         and row.status != m.CallStatus.VOICEMAIL
         and settings.telephony_mode == "twilio"
         and (settings.r2_endpoint or settings.environment == "dev")
@@ -101,29 +115,11 @@ async def finding_view(
     settings: Settings | None = None,
     *,
     locked_test_id: str | None = None,
+    admin: bool = False,
 ) -> s.Finding:
     workspace_id = finding.workspace_id
     row = await require(CallRepository(session, workspace_id), finding.call_id)
-    timelines = await WorkspaceScopedRepository(session, workspace_id, m.Timeline).page(
-        None, 1, m.Timeline.call_id == row.id
-    )
-    claim_row = (
-        await WorkspaceScopedRepository(session, workspace_id, m.Claim).get(finding.claim_id)
-        if finding.claim_id
-        else None
-    )
-    verdict_row = (
-        await WorkspaceScopedRepository(session, workspace_id, m.Verdict).get(finding.verdict_id)
-        if finding.verdict_id
-        else None
-    )
-    call = project_call(
-        row,
-        timelines[0] if timelines else None,
-        [claim_row] if claim_row and claim_row.call_id == row.id else [],
-        [verdict_row] if verdict_row and verdict_row.call_id == row.id else [],
-        settings,
-    )
+    call = await call_view(session, row, settings, admin=admin)
     run = await require(RunRepository(session, workspace_id), row.run_id)
     claim = next((claim for claim in call.claims if claim.id == finding.claim_id), None)
     verdict = next((verdict for verdict in call.verdicts if verdict.id == finding.verdict_id), None)
@@ -148,9 +144,15 @@ async def finding_view(
         severity=finding.severity,
         status=finding.status,
         locked_test_id=locked_test_id,
-        likely_cause=finding.likely_cause,
-        resolution_reason=finding.resolution_reason,
-        expected=row.scenario_snapshot.get("expected_behaviour", ""),
+        likely_cause=(
+            (claim.reasoning if claim else verdict.explanation if verdict else "")
+            if not admin and disclosure_in(call)
+            else finding.likely_cause
+        ),
+        resolution_reason=None if not admin and disclosure_in(call) else finding.resolution_reason,
+        expected=""
+        if not admin and disclosure_in(call)
+        else row.scenario_snapshot.get("expected_behaviour", ""),
         actual=claim.text if claim else (verdict.explanation if verdict else ""),
         receipts=receipts,
         created_at=finding.created_at,
@@ -170,12 +172,19 @@ async def list_findings(
     )
     rows, next_cursor = paginate(rows, limit)
     locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest).page(
-        None, limit, m.LockedTest.source_finding_id.in_([row.id for row in rows])
+        None,
+        limit,
+        m.LockedTest.source_finding_id.in_([row.id for row in rows]),
+        m.LockedTest.deleted_at.is_(None),
     )
     by_finding = {row.source_finding_id: row.id for row in locked}
     items = [
         await finding_view(
-            session, row, request.app.state.settings, locked_test_id=by_finding.get(row.id)
+            session,
+            row,
+            request.app.state.settings,
+            locked_test_id=by_finding.get(row.id),
+            admin=ctx.role == "admin",
         )
         for row in rows
     ]
@@ -207,10 +216,14 @@ async def update_finding(
     if row is None:
         raise missing("Finding")
     locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest).page(
-        None, 1, m.LockedTest.source_finding_id == id
+        None, 1, m.LockedTest.source_finding_id == id, m.LockedTest.deleted_at.is_(None)
     )
     return await finding_view(
-        session, row, request.app.state.settings, locked_test_id=locked[0].id if locked else None
+        session,
+        row,
+        request.app.state.settings,
+        locked_test_id=locked[0].id if locked else None,
+        admin=ctx.role == "admin",
     )
 
 
@@ -227,6 +240,24 @@ def locked_view(row: m.LockedTest) -> s.LockedTest:
     )
 
 
+async def visible_locked_receipt(
+    session: AsyncSession, row: m.LockedTest, *, admin: bool, settings: Settings | None = None
+) -> s.Receipt:
+    saved = s.Receipt.model_validate(row.failing_moment)
+    finding = await require(
+        WorkspaceScopedRepository(session, row.workspace_id, m.Finding), row.source_finding_id
+    )
+    view = await finding_view(session, finding, settings, admin=admin)
+    for receipt in view.receipts:
+        if receipt.id == saved.id:
+            return receipt
+    if not admin:
+        saved.evidence = []
+        saved.snippet = None
+        saved.validated = False
+    return saved
+
+
 @findings.post(
     "/findings/{id}/lock",
     operation_id="lockFinding",
@@ -234,32 +265,54 @@ def locked_view(row: m.LockedTest) -> s.LockedTest:
     responses=errors(403),
     status_code=201,
 )
-async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest:
+async def lock_finding(id: s.Id, request: Request, session: Session, ctx: Context) -> s.LockedTest:
     await lock_workspace(session, ctx)
     findings_repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding)
     row = await findings_repo.get(id, lock=True)
     if row is None:
         raise missing("Finding")
     repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest)
-    existing = await repo.page(None, 1, m.LockedTest.source_finding_id == id)
+    existing = await repo.page(
+        None, 1, m.LockedTest.source_finding_id == id, m.LockedTest.deleted_at.is_(None)
+    )
+    settings: Settings = request.app.state.settings
+    admin = ctx.role == "admin"
     if existing:
         row.status = m.FindingStatus.LOCKED
-        return locked_view(existing[0])
-    finding = await finding_view(session, row)
+        locked = locked_view(existing[0])
+        locked.failing_moment = await visible_locked_receipt(
+            session, existing[0], admin=admin, settings=settings
+        )
+        return locked
+    call = await require(CallRepository(session, ctx.workspace_id), row.call_id)
+    if call.purged_at is not None:
+        raise ApiError(409, "invalid_receipt", "The source evidence has expired")
+    finding = await finding_view(session, row, admin=True)
     if not finding.receipts:
         raise ApiError(409, "invalid_receipt", "A validated receipt is required to lock a finding")
-    call = await require(CallRepository(session, ctx.workspace_id), finding.call_id)
+    scenario_id = (
+        call.scenario_snapshot.get("drafted_scenario_id") if call.imported else call.scenario_id
+    )
+    if not scenario_id:
+        raise ApiError(409, "draft_required", "Draft a scenario from the import before locking it")
     scenario = await require(
         WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario),
-        call.scenario_id,
+        scenario_id,
     )
     fields = scenario_view(scenario).model_dump(mode="json")
-    fields.update({key: value for key, value in call.scenario_snapshot.items() if key in fields})
+    if not call.imported:
+        fields.update(
+            {key: value for key, value in call.scenario_snapshot.items() if key in fields}
+        )
     frozen = s.Scenario.model_validate(fields)
     heckler = await get_heckler(session, ctx.workspace_id, frozen.heckler_id, include_deleted=True)
     frozen_heckler = call.scenario_snapshot.get("heckler") or s.Heckler.model_validate(
         heckler
     ).model_dump(mode="json")
+    if frozen.truth_facts:
+        frozen_heckler = frozen_heckler | {
+            "truth_facts": [fact.model_dump(mode="json") for fact in frozen.truth_facts]
+        }
     saved = await repo.add(
         source_finding_id=id,
         frozen_scenario=frozen.model_dump(mode="json"),
@@ -268,10 +321,20 @@ async def lock_finding(id: s.Id, session: Session, ctx: Context) -> s.LockedTest
         failing_moment=finding.receipts[0].model_dump(mode="json"),
     )
     row.status = m.FindingStatus.LOCKED
-    return locked_view(saved)
+    locked = locked_view(saved)
+    locked.failing_moment = await visible_locked_receipt(
+        session, saved, admin=admin, settings=settings
+    )
+    return locked
 
 
-async def verification_view(session: AsyncSession, row: m.Verification) -> s.Verification:
+async def verification_view(
+    session: AsyncSession,
+    row: m.Verification,
+    *,
+    admin: bool = False,
+    settings: Settings | None = None,
+) -> s.Verification:
     locked = await require(
         WorkspaceScopedRepository(session, row.workspace_id, m.LockedTest),
         row.locked_test_id,
@@ -285,16 +348,9 @@ async def verification_view(session: AsyncSession, row: m.Verification) -> s.Ver
     versions = WorkspaceScopedRepository(session, row.workspace_id, m.AgentVersion)
     before_version = await require(versions, before_run.agent_version_id)
     after_version = await require(versions, after_run.agent_version_id)
-    after_call = await call_view(session, after)
-    after_receipt = next(
-        (
-            verdict.receipt
-            for verdict in after_call.verdicts
-            if verdict.receipt and verdict.receipt.validated
-        ),
-        None,
-    )
-    comparable = (
+    after_call = await call_view(session, after, settings, admin=admin)
+    after_receipt = verification_receipt(after_call)
+    comparable = not before.imported and (
         before_run.judge_version == after_run.judge_version
         and before.scenario_id == after.scenario_id
         and all(
@@ -319,7 +375,9 @@ async def verification_view(session: AsyncSession, row: m.Verification) -> s.Ver
             run_id=before.run_id,
             run_number=before_run.number,
             agent_version_label=before_version.label,
-            receipt=locked_view(locked).failing_moment,
+            receipt=await visible_locked_receipt(session, locked, admin=admin, settings=settings)
+            if locked.deleted_at is None
+            else None,
         ),
         after=s.VerificationSide(
             call_id=after.id,
@@ -351,10 +409,11 @@ def locked_source_calls(workspace_id: str, agent_id: str) -> Select[str, str]:
 async def locked_replay(
     session: AsyncSession, ctx: RequestContext, locked: m.LockedTest, before: m.Call
 ) -> tuple[m.Scenario, dict[str, object], int]:
-    scenario = await require(
-        WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), before.scenario_id
-    )
     frozen = locked_view(locked)
+    scenario = await require(
+        WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario),
+        frozen.scenario.id if before.imported else before.scenario_id,
+    )
     heckler = await get_heckler(
         session, ctx.workspace_id, frozen.scenario.heckler_id, include_deleted=True
     )
@@ -369,6 +428,7 @@ async def locked_replay(
 
 @verification.get("/locked-tests", operation_id="listLockedTests")
 async def list_locked_tests(
+    request: Request,
     session: Session,
     ctx: Context,
     agent_id: s.Id | None = None,
@@ -377,7 +437,7 @@ async def list_locked_tests(
 ) -> s.Page[s.LockedTest]:
     workspace_id = ctx.workspace_id
     repo = WorkspaceScopedRepository(session, workspace_id, m.LockedTest)
-    filters = []
+    filters = [m.LockedTest.deleted_at.is_(None)]
     if agent_id is not None:
         await require(AgentRepository(session, workspace_id), agent_id)
         filters.append(
@@ -407,10 +467,38 @@ async def list_locked_tests(
     items = []
     for row in rows:
         item = locked_view(row)
+        item.failing_moment = await visible_locked_receipt(
+            session, row, admin=ctx.role == "admin", settings=request.app.state.settings
+        )
         if verification_row := by_test.get(row.id):
-            item.latest_verification = await verification_view(session, verification_row)
+            item.latest_verification = await verification_view(
+                session,
+                verification_row,
+                admin=ctx.role == "admin",
+                settings=request.app.state.settings,
+            )
         items.append(item)
     return s.Page[s.LockedTest](items=items, next_cursor=next_cursor)
+
+
+@verification.delete(
+    "/locked-tests/{id}",
+    operation_id="deleteLockedTest",
+    dependencies=[Depends(permit("test"))],
+    status_code=204,
+)
+async def delete_locked_test(id: s.Id, session: Session, ctx: Context) -> Response:
+    await lock_workspace(session, ctx)
+    row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.LockedTest), id)
+    if row.deleted_at is None:
+        row.deleted_at = datetime.now(UTC)
+        row.failing_moment = {}
+        finding = await require(
+            WorkspaceScopedRepository(session, ctx.workspace_id, m.Finding), row.source_finding_id
+        )
+        if finding.status == m.FindingStatus.LOCKED:
+            finding.status = m.FindingStatus.CONFIRMED
+    return Response(status_code=204)
 
 
 @verification.post(
@@ -430,6 +518,8 @@ async def verify_locked_test(
     settings = cast(Settings, request.app.state.settings)
     workspace = await lock_workspace(session, ctx)
     locked = await require(WorkspaceScopedRepository(session, workspace.id, m.LockedTest), id)
+    if locked.deleted_at is not None:
+        raise missing("Locked test")
     finding = await require(
         WorkspaceScopedRepository(session, workspace.id, m.Finding),
         locked.source_finding_id,
@@ -467,13 +557,17 @@ async def verify_locked_test(
         before_call_id=before.id,
         after_call_id=after[0].id,
     )
-    return await verification_view(session, row)
+    return await verification_view(session, row, admin=ctx.role == "admin", settings=settings)
 
 
 @verification.get("/verifications/{id}", operation_id="getVerification")
-async def get_verification(id: s.Id, session: Session, ctx: Context) -> s.Verification:
+async def get_verification(
+    id: s.Id, request: Request, session: Session, ctx: Context
+) -> s.Verification:
     row = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Verification), id)
-    return await verification_view(session, row)
+    return await verification_view(
+        session, row, admin=ctx.role == "admin", settings=request.app.state.settings
+    )
 
 
 async def report_view(
@@ -490,19 +584,32 @@ async def report_view(
         m.Finding.call_id.in_(call_ids)
     )
     visible = row.visibility == "public"
+    workspace = await session.get(m.Workspace, workspace_id)
+    redact = (workspace is None or workspace.redact_report_cards) and (
+        settings is None or settings.pii_redaction != "off"
+    )
+    calls = await CallRepository(session, workspace_id).list(m.Call.run_id == run.id)
     if receipts is None:
-        receipts = [
-            receipt
-            for finding in findings
-            for receipt in (await finding_view(session, finding, settings)).receipts
-        ]
+        views = await call_views(session, workspace_id, calls, settings)
+        by_call = {
+            call.id: await report_evidence(call, view, settings, redact=redact)
+            for call, view in zip(calls, views, strict=True)
+        }
+        receipts = []
+        for finding in findings:
+            evidence = by_call[finding.call_id]
+            receipts.extend(
+                evidence[id]
+                for id in (finding.claim_id, finding.verdict_id)
+                if id is not None and id in evidence
+            )
     gauntlet = (
         await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(run.gauntlet_id)
         if run.gauntlet_id
         else None
     )
     hecklers: dict[str, s.ReportHeckler] = {}
-    for call in await CallRepository(session, workspace_id).list(m.Call.run_id == run.id):
+    for call in calls:
         if heckler_id := call.scenario_snapshot.get("heckler_id"):
             hecklers.setdefault(
                 heckler_id,
@@ -510,7 +617,7 @@ async def report_view(
                     id=heckler_id, name=call.scenario_snapshot.get("heckler_name", "Heckler")
                 ),
             )
-    return s.ReportCard(
+    report = s.ReportCard(
         id=row.id,
         run_id=run.id,
         visibility="public" if visible else "private",
@@ -531,6 +638,18 @@ async def report_view(
         receipts=receipts,
         created_at=row.created_at,
     )
+    if redact or any(call.purged_at is not None for call in calls):
+        values = regex_values(
+            [report.agent_name, report.agent_version_label, report.gauntlet_name or ""]
+            + [heckler.name for heckler in report.hecklers_used]
+        )
+        report.agent_name = replace_values(report.agent_name, values)
+        report.agent_version_label = replace_values(report.agent_version_label, values)
+        if report.gauntlet_name:
+            report.gauntlet_name = replace_values(report.gauntlet_name, values)
+        for heckler in report.hecklers_used:
+            heckler.name = replace_values(heckler.name, values)
+    return report
 
 
 @reports.post(

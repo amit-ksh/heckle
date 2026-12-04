@@ -44,6 +44,7 @@ def test_settings_load_env_file_and_environment_overrides(tmp_path, monkeypatch)
         encoding="utf-8",
     )
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     monkeypatch.setenv("R2_BUCKET", "from-environment")
 
     settings = Settings(_env_file=env)

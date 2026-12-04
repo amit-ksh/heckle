@@ -1,7 +1,9 @@
 """Validate persisted call evidence and append its analysis."""
 
 import asyncio
-from datetime import UTC, datetime
+import wave
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from statistics import median
 from typing import Any
 
@@ -28,11 +30,12 @@ from heckle.judge.analysis import (
     transcript_turns,
 )
 from heckle.llm import FakeLLMClient, LLMClient
-from heckle.llm.usage import collect_usage
+from heckle.llm.usage import TokenUsage, collect_usage
 from heckle.storage import get_audio, put_audio
 from heckle.tools.relay_simulator import ScriptedJudge
 from heckle.workers.costs import record_costs
 from heckle.workers.orchestrator import consume_events
+from heckle.workers.recordings import recording_metrics
 from heckle.workers.status import set_status
 
 log = structlog.get_logger(__name__)
@@ -94,7 +97,12 @@ def align_truth(events: list[Event], turns: list[Turn], spans: dict[str, AudioSp
 
 
 def save_snippets(
-    settings: Settings, workspace_id: str, id: str, recording: Recording, result: Result
+    settings: Settings,
+    workspace_id: str,
+    id: str,
+    recording: Recording,
+    result: Result,
+    timed_turns: set[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     cited = {
         citation.turn_id
@@ -108,39 +116,84 @@ def save_snippets(
     }
     snippets = {}
     for turn in result.transcript:
-        if turn.id in cited:
+        if turn.id in cited and (timed_turns is None or turn.id in timed_turns):
             start = max(0, turn.start_ms - SNIPPET_PAD_MS)
             end = min(recording.duration_ms, turn.end_ms + SNIPPET_PAD_MS)
+            if end <= start or not turn.start_ms < recording.duration_ms:
+                continue
             key = f"snippets/{workspace_id}/{id}/{turn.id}.wav"
             put_audio(settings, key, recording.snippet(start, end))
             snippets[turn.id] = {"key": key, "start_ms": start, "end_ms": end}
     return snippets
 
 
-async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
+def imported_events(call_id: str, turns: list[Turn]) -> tuple[list[Event], dict[int, str]]:
+    events = [
+        Event(
+            seq=0,
+            offset_ms=0,
+            type="setup",
+            data={
+                "call_id": call_id,
+                "target": "import",
+                "persona": "Caller",
+                "agent_bug": None,
+                "simulated": False,
+            },
+        ),
+        *(
+            Event(
+                seq=index,
+                offset_ms=turn.start_ms,
+                type="turn",
+                data=turn.model_dump(exclude={"id"}),
+            )
+            for index, turn in enumerate(turns, 1)
+        ),
+        Event(
+            seq=len(turns) + 1,
+            offset_ms=turns[-1].end_ms if turns else 0,
+            type="end",
+            data={"reason": "goodbye"},
+        ),
+    ]
+    return events, {index: turn.id for index, turn in enumerate(turns, 1)}
+
+
+async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool = False) -> None:
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
     redis: ArqRedis = ctx["redis"]
     settings: Settings = ctx["settings"]
     llm: LLMClient = ctx["llm"]
     scripted = isinstance(llm, FakeLLMClient)
+    imported_turns: list[Turn] = []
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)
+        if call is None and importing and ctx["job_try"] < 6:
+            raise Retry(defer=1)
         if call is None or call.status != m.CallStatus.JUDGING:
             return
-        events = await consume_events(session, redis, call, settings)
+        imported = call.imported
         scenario = call.scenario_snapshot
         ended_at = call.ended_at
         recording_key = call.recording_key
         timelines = WorkspaceScopedRepository(session, workspace_id, m.Timeline)
         existing = await timelines.page(None, 1, m.Timeline.call_id == id)
         metrics = dict(existing[0].metrics) if existing else {}
-        turn_ids = {
-            row.payload["relay_seq"]: f"trn_{row.id.split('_', 1)[1]}"
-            for row in await WorkspaceScopedRepository(session, workspace_id, m.CallEvent).list(
-                m.CallEvent.call_id == id, m.CallEvent.type == "turn"
-            )
-            if "relay_seq" in row.payload
-        }
+        if imported:
+            if existing:
+                imported_turns = [Turn.model_validate(turn) for turn in existing[0].turns]
+            events, turn_ids = imported_events(id, imported_turns)
+            scripted = type(llm) is FakeLLMClient
+        else:
+            events = await consume_events(session, redis, call, settings)
+            turn_ids = {
+                row.payload["relay_seq"]: f"trn_{row.id.split('_', 1)[1]}"
+                for row in await WorkspaceScopedRepository(session, workspace_id, m.CallEvent).list(
+                    m.CallEvent.call_id == id, m.CallEvent.type == "turn"
+                )
+                if "relay_seq" in row.payload
+            }
         run = await RunRepository(session, workspace_id).get(call.run_id)
         assert run is not None
         version = await WorkspaceScopedRepository(session, workspace_id, m.AgentVersion).get(
@@ -163,7 +216,9 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 )
         return
     connection_check = scenario.get("connection_check")
-    expects_recording = settings.telephony_mode == "twilio" and not connection_check
+    expects_recording = (
+        settings.telephony_mode == "twilio" and not connection_check and not imported
+    )
     waiting = (
         ended_at is not None
         and (datetime.now(UTC) - ended_at).total_seconds() < settings.recording_wait_seconds
@@ -176,6 +231,23 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
         raise Retry(defer=1)
     audio_timeline = None
     recording = None
+    if imported and recording_key:
+        try:
+            recording = await asyncio.to_thread(
+                lambda: read_wav(
+                    get_audio(settings, recording_key),
+                    allow_mono=True,
+                    input_format=PurePosixPath(recording_key).suffix[1:],
+                )
+            )
+            metrics.update(await asyncio.to_thread(recording_metrics, recording, None))
+        except (ValueError, EOFError, wave.Error):
+            metrics["evidence_timing_reason"] = "invalid_recording"
+        except Exception:
+            if ctx["job_try"] < 6:
+                raise Retry(defer=2) from None
+            metrics["evidence_timing_reason"] = "recording_unavailable"
+        metrics["evidence_timing"] = "imported"
     if expects_recording and events and metrics.get("evidence_timing") == "audio" and recording_key:
         relay_turns = transcript_turns(events, turn_ids)
         audio_timeline = recording_alignment(events, relay_turns, metrics) or None
@@ -220,27 +292,21 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     }
                     | {"agent_description": version.description, "agent_prompt": version.prompt},
                     turn_ids=turn_ids,
+                    imported=imported,
                 )
         except Exception as exc:
             log.warning("judge_analysis_failed", error_type=type(exc).__name__)
             if ctx["job_try"] < 6 or (expects_recording and waiting and ctx["job_try"] < 29):
                 raise Retry(defer=min(5, ctx["job_try"])) from exc
         finally:
+            if imported and result is not None and not (usage.input_tokens or usage.output_tokens):
+                estimated = result.estimated_usage["smart"]
+                usage = TokenUsage(estimated.input_tokens, estimated.output_tokens)
             if usage.input_tokens or usage.output_tokens:
                 async with sessions.begin() as session:
                     call = await CallRepository(session, workspace_id).get(id, lock=True)
                     if call is not None:
                         await record_costs(session, call, settings, smart_attempt=usage)
-    snippets: dict[str, dict[str, Any]] = {}
-    if result is not None and recording is not None:
-        try:
-            snippets = await asyncio.to_thread(
-                save_snippets, settings, workspace_id, id, recording, result
-            )
-        except Exception as exc:
-            if ctx["job_try"] < 6 or (waiting and ctx["job_try"] < 29):
-                raise Retry(defer=2) from exc
-            metrics["evidence_timing_reason"] = "snippet_storage_failed"
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)
         if call is None or call.status != m.CallStatus.JUDGING:
@@ -250,17 +316,36 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
         if connection_check:
             await set_status(session, redis, call, m.CallStatus.DONE, settings=settings)
             return
+        snippets: dict[str, dict[str, Any]] = {}
+        if recording is not None:
+            if imported and call.ended_at is not None:
+                call.started_at = call.ended_at - timedelta(milliseconds=recording.duration_ms)
+            if result is not None:
+                try:
+                    snippets = await asyncio.to_thread(
+                        save_snippets,
+                        settings,
+                        workspace_id,
+                        id,
+                        recording,
+                        result,
+                        set(scenario.get("timed_turns", [])) if imported else None,
+                    )
+                except Exception as exc:
+                    if ctx["job_try"] < 6 or (waiting and ctx["job_try"] < 29):
+                        raise Retry(defer=2) from exc
+                    metrics["evidence_timing_reason"] = "snippet_storage_failed"
         claims = WorkspaceScopedRepository(session, workspace_id, m.Claim)
         findings = WorkspaceScopedRepository(session, workspace_id, m.Finding)
         outcome = m.VerdictOutcome.INCONCLUSIVE
         explanation = "Complete, aligned evidence was unavailable."
         citations: list[Citation] = []
         contradicted: dict[str, tuple[m.Claim, m.Finding]] = {}
-        turns = []
+        turns = imported_turns
         changes = []
         if result is not None:
             turns = result.transcript
-            lags = result.relay_latency_ms["agent"]
+            lags = result.relay_latency_ms["agent"] if not imported else []
             for event in result.truth_ledger:
                 if event.type == "truth_change":
                     turn = next(

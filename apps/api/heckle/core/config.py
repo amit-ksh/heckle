@@ -72,5 +72,18 @@ class Settings(BaseSettings):
     r2_bucket: str = "heckle-dev"
     recordings_dir: Path = Path("recordings")
     recording_wait_seconds: Annotated[int, Field(ge=1, le=120)] = 45
+    pii_redaction: Literal["off", "regex", "llm"] = "regex"
+    pii_keep_original: bool = False
+    retention_free_days: PositiveInt = 7
+    retention_pro_days: PositiveInt = 30
+    retention_team_days: PositiveInt = 90
     sentry_dsn: str = ""
     cors_origins: list[str] = ["http://localhost:3000"]
+
+    def retention_days(self, plan: str, override: int | None = None) -> int:
+        maximum = {
+            "free": self.retention_free_days,
+            "pro": self.retention_pro_days,
+            "team": self.retention_team_days,
+        }.get(plan, self.retention_free_days)
+        return maximum if override is None else min(maximum, override)

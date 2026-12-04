@@ -225,6 +225,8 @@ async def test_clerk_webhook_preserves_authoritative_membership(api, sessions):
         "role": "viewer",
         "member_count": 1,
         "telephony_mode": "simulated",
+        "redact_report_cards": True,
+        "retention_days": 90,
     }
     [member] = (await client.get("/workspace/members", headers=auth)).json()
     assert (member["role"], member["name"], member["email"]) == (

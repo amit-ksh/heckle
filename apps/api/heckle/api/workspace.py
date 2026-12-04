@@ -42,6 +42,13 @@ class WorkspaceView(s.Output):
     role: Role
     member_count: int
     telephony_mode: Literal["simulated", "twilio"]
+    redact_report_cards: bool
+    retention_days: int
+
+
+class WorkspaceUpdate(s.Input):
+    redact_report_cards: bool | None = None
+    retention_days: PositiveInt | None = None
 
 
 class MemberView(s.Output):
@@ -91,7 +98,32 @@ async def get_workspace(session: Session, ctx: Context, request: Request) -> Wor
         role=ctx.role,
         member_count=count or 0,
         telephony_mode=settings.telephony_mode,
+        redact_report_cards=workspace.redact_report_cards,
+        retention_days=settings.retention_days(ctx.plan, workspace.retention_days_override),
     )
+
+
+@router.patch(
+    "/workspace",
+    operation_id="updateWorkspace",
+    dependencies=[Depends(permit("admin"))],
+    responses=errors(401, 403, 422, 503),
+)
+async def update_workspace(
+    body: WorkspaceUpdate, session: Session, ctx: Context, request: Request
+) -> WorkspaceView:
+    workspace = await lock_workspace(session, ctx)
+    settings: Settings = request.app.state.settings
+    if "retention_days" in body.model_fields_set:
+        maximum = settings.retention_days(ctx.plan)
+        if body.retention_days is not None and body.retention_days > maximum:
+            raise ApiError(
+                422, "validation_error", "Retention exceeds the plan limit", maximum=maximum
+            )
+        workspace.retention_days_override = body.retention_days
+    if body.redact_report_cards is not None:
+        workspace.redact_report_cards = body.redact_report_cards
+    return await get_workspace(session, ctx, request)
 
 
 @router.get("/workspace/usage", operation_id="getWorkspaceUsage", responses=errors(401, 403, 503))

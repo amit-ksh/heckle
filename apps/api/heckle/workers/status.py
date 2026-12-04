@@ -231,6 +231,8 @@ async def append_callback(
     *,
     recording_sid: str | None = None,
 ) -> bool:
+    if call.purged_at is not None:
+        return False
     events = WorkspaceScopedRepository(session, call.workspace_id, m.CallEvent)
     filters = [m.CallEvent.call_id == call.id, m.CallEvent.type == event_type]
     if recording_sid is not None:

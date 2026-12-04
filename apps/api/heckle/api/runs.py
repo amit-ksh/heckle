@@ -90,6 +90,8 @@ async def run_target(
             raise ApiError(409, "conflict", "Gauntlet generation is still queued")
     if not selected:
         raise ApiError(422, "validation_error", "The run target has no scenarios")
+    if any(scenario.details.get("import_source") for scenario in selected):
+        raise ApiError(422, "validation_error", "Draft a runnable scenario from the import first")
     return agent, version, selected
 
 
@@ -225,6 +227,8 @@ async def queue_run(
             snapshot = scenario_view(scenario).model_dump(mode="json")
             snapshot["heckler_name"] = heckler.name
             snapshot["heckler"] = s.Heckler.model_validate(heckler).model_dump(mode="json")
+            if snapshot["truth_facts"]:
+                snapshot["heckler"]["truth_facts"] = snapshot["truth_facts"]
         else:
             snapshot = snapshots[index].copy()
         snapshot["max_call_duration_ms"] = min(

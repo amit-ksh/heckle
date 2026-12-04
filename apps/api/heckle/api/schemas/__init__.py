@@ -260,6 +260,7 @@ class ScenarioCreate(Input):
     claims_to_watch_for: list[Text] = Field(default_factory=list)
     severity: Severity
     max_call_duration_ms: CallLength
+    truth_facts: list[TruthFact] = Field(default_factory=list, max_length=20)
 
 
 class ScenarioUpdate(Input):
@@ -274,6 +275,7 @@ class ScenarioUpdate(Input):
     claims_to_watch_for: list[Text] | None = None
     severity: Severity | None = None
     max_call_duration_ms: CallLength | None = None
+    truth_facts: Annotated[list[TruthFact], Field(max_length=20)] | None = None
 
 
 class Scenario(ScenarioCreate, Output):
@@ -346,6 +348,7 @@ class CallSummary(Output):
     started_at: datetime | None
     ended_at: datetime | None
     actual_cost_cents: int | None = Field(default=None, exclude_if=lambda cost: cost is None)
+    purged_at: datetime | None = None
 
 
 class RunSummary(Output):
@@ -419,7 +422,10 @@ class CallMetrics(Output):
     heckler_latency_p95_ms: int | None = None
     longest_silence_ms: int | None = None
     overlap_count: int = 0
-    evidence_timing: Literal["relay_events", "audio"] | None = None
+    evidence_timing: Literal["relay_events", "audio", "imported"] | None = None
+    voice_activity: list[SpeechSpan] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     evidence_timing_reason: str | None = Field(
         default=None, exclude_if=lambda reason: reason is None
     )
