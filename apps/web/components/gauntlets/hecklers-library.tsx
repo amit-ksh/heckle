@@ -5,6 +5,8 @@ import { useState } from "react";
 import { Button, Eyebrow, HecklerCard } from "@heckle/ui";
 import { SecurityBadge } from "@/components/hecklers/shield";
 import { usePermissions } from "@/lib/auth/permissions";
+import { PlanBadge } from "@/components/billing/upgrade-prompt";
+import { usePlan } from "@/lib/billing/use-plan";
 import type { Schemas } from "@/lib/api/client";
 import { useListHecklers } from "@/lib/api/hooks";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -35,11 +37,15 @@ function traitRows(h: Heckler): [string, string][] {
 /** "New heckler": testers and admins only. */
 export function NewHecklerButton() {
   const { can } = usePermissions();
+  const { allows } = usePlan();
   if (!can("tester")) return null;
   return (
-    <Button as={Link} href="/hecklers/new" variant="primary" icon="plus">
-      New heckler
-    </Button>
+    <span className="gate-tag">
+      {allows("custom_hecklers") ? null : <PlanBadge plan="pro" />}
+      <Button as={Link} href="/hecklers/new" variant="primary" icon="plus">
+        New heckler
+      </Button>
+    </span>
   );
 }
 

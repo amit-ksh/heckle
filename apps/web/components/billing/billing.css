@@ -1,0 +1,65 @@
+/* Billing: upgrade prompts, usage meter, pricing table, settings section. Tokens only. */
+.pub--wide { max-width: 1120px; }
+.pub__head { display: flex; flex-direction: column; gap: var(--space-3); }
+.pub__eyebrow { margin: 0; font: 500 11px/14px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+
+/* Upgrade prompt */
+.upg { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); align-items: center; padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--lime-soft); color: var(--ink); }
+.upg > svg { flex: none; }
+.upg__text { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.upg__text b { font: 600 15px/22px var(--font-sans); }
+.upg__text p { margin: 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.upg__code { font-size: 11px; color: var(--ink-muted); }
+
+/* Usage meter */
+.um { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; color: var(--ink); text-decoration: none; }
+.um__row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.um__plan { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+.um__count { font-size: 13px; color: var(--ink-muted); }
+.um__count b { font: 600 15px/20px var(--font-mono); color: var(--ink); }
+.um__bar { height: 8px; border: 1px solid var(--line-strong); border-radius: var(--radius-xs); background: var(--paper-sunken); overflow: hidden; }
+.um__bar i { display: block; height: 100%; background: var(--ink); }
+.um__bar.is-low { border-color: var(--fail); }
+.um__bar.is-low i { background: var(--fail); background-image: repeating-linear-gradient(45deg, transparent 0 4px, var(--paper-raised) 4px 6px); }
+.um__note { margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-muted); }
+.um--compact { padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--paper-raised); }
+.um--compact:hover { border-color: var(--line-strong); }
+.um--compact:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.nav-foot { display: flex; flex-direction: column; gap: var(--space-3); }
+
+/* Pricing table */
+.pt { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); align-items: stretch; }
+.pt__item { min-width: 0; display: flex; }
+.pt__item > * { flex: 1; }
+.pt__body { display: flex; flex-direction: column; gap: var(--space-4); height: 100%; min-width: 0; }
+.pt__body > .hk-btn { margin-top: auto; justify-content: center; }
+.pt__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.pt__name { margin: 0; font: 600 22px/28px var(--font-sans); letter-spacing: -0.02em; }
+.pt__blurb { margin: 0; font-size: 14px; line-height: 21px; opacity: .8; }
+.pt__price { margin: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.pt__amount { font: 600 40px/44px var(--font-sans); letter-spacing: -0.03em; }
+.pt__per { font-size: 13px; line-height: 18px; opacity: .75; }
+.pt__facts { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid currentColor; border-bottom: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); }
+.pt__facts > div { display: flex; justify-content: space-between; gap: var(--space-3); font-size: 13px; }
+.pt__facts dt { opacity: .75; }
+.pt__facts dd { margin: 0; text-align: right; color: inherit; }
+.pt__features { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: 14px; line-height: 20px; }
+.pt__features li { display: flex; align-items: center; gap: var(--space-2); }
+.pt__features svg { flex: none; }
+@media (max-width: 1023px) { .pt { grid-template-columns: 1fr; } }
+
+/* Settings: billing */
+.bill { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
+.bill__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+.bill__cols > * { min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.bill__feats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.bill__feats li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--line); font-size: 14px; }
+.bill__feats li:first-child { border-top: 0; }
+.bill__spend { display: flex; align-items: flex-end; gap: var(--space-2); height: 72px; margin: 0; padding: 0; list-style: none; }
+.bill__spend li { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.bill__spend i { display: block; background: var(--ink); border-radius: var(--radius-xs) var(--radius-xs) 0 0; min-height: 2px; }
+.bill__days { display: flex; justify-content: space-between; font: 500 11px/14px var(--font-mono); color: var(--ink-muted); }
+@media (max-width: 1023px) { .bill__cols { grid-template-columns: 1fr; } }
+
+/* Gated controls */
+.gate-tag { display: inline-flex; align-items: center; gap: var(--space-2); }

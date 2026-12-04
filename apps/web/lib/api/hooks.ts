@@ -17,6 +17,7 @@ export const qk = {
   hecklerVoices: ["hecklers", "voices"] as const,
   workspace: ["workspace", "view"] as const,
   members: ["workspace", "members"] as const,
+  usage: ["workspace", "usage"] as const,
   runs: ["runs"] as const,
   run: (id: string) => ["runs", id] as const,
   call: (id: string) => ["calls", id] as const,
@@ -95,7 +96,9 @@ export const useListHecklerVoices = () =>
 
 /** Name, plan, your role, member count and telephony mode of the current workspace. */
 export const useGetWorkspace = () => useQuery({ queryKey: qk.workspace, queryFn: () => unwrap(api.GET("/workspace")) });
-export const useListMembers = () => useQuery({ queryKey: qk.members, queryFn: () => unwrap(api.GET("/workspace/members")) });
+/** Plan, call credits granted, used and remaining, the reset date and spend per day. */
+export const useGetWorkspaceUsage = () => useQuery({ queryKey: qk.usage, queryFn: () => unwrap(api.GET("/workspace/usage")) });
+export const useListMembers =() => useQuery({ queryKey: qk.members, queryFn: () => unwrap(api.GET("/workspace/members")) });
 
 export const useListRuns = (limit?: number) =>
   useQuery({ queryKey: [...qk.runs, "list", { limit }], queryFn: () => unwrap(api.GET("/runs", { params: { query: { limit } } })) });
@@ -299,7 +302,7 @@ export function useCreateRun() {
     mutationFn: (body: S["RunCreate"]) => unwrap(api.POST("/runs", { body })),
     onSuccess: (r) => {
       if (r.kind === "run") qc.setQueryData(qk.run(r.id), r);
-      return invalidate(qc, qk.runs);
+      return invalidate(qc, qk.runs, qk.usage);
     },
   });
 }

@@ -4,6 +4,8 @@ import { Badge, Button, Frame, Skeleton } from "@heckle/ui";
 import { useGetWorkspace, useGetWorkspaceStats, useListMembers } from "@/lib/api/hooks";
 import { ROLE_LABEL } from "@/lib/auth/permissions";
 import { useWorkspaces } from "@/lib/auth/use-workspaces";
+import { BillingSection } from "@/components/billing/billing-section";
+import { PLAN_LABEL, normalisePlan } from "@/lib/billing/plans";
 import { InviteDialog } from "./invite-dialog";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 import { PageHeader } from "./page-header";
@@ -27,7 +29,7 @@ function WorkspaceDetails() {
     <dl className="set__rows">
       <Row label="Name">{w.name}</Row>
       <Row label="Plan">
-        <Badge>{w.plan}</Badge>
+        <Badge>{PLAN_LABEL[normalisePlan(w.plan)]}</Badge>
       </Row>
       <Row label="Your role" note={ROLE_NOTE[w.role]}>
         <span data-testid="my-role"><Badge tone={ROLE_TONE[w.role]}>{ROLE_LABEL[w.role]}</Badge></span>
@@ -177,11 +179,17 @@ export function SettingsView() {
           </div>
         </Frame>
 
-        <Frame label="Members" labelIndex="004">
+        <div id="billing" className="set__anchor">
+          <Frame label="Billing" labelIndex="004">
+            <BillingSection />
+          </Frame>
+        </div>
+
+        <Frame label="Members" labelIndex="005">
           <Members />
         </Frame>
 
-        <Frame label="Telephony" labelIndex="005">
+        <Frame label="Telephony" labelIndex="006">
           <div className="set__body">
             <dl className="set__rows">
               <Row label="Calls">
@@ -191,7 +199,7 @@ export function SettingsView() {
           </div>
         </Frame>
 
-        <Frame label="Danger zone" labelIndex="006">
+        <Frame label="Danger zone" labelIndex="007">
           <div className="set__body set__danger">
             <div>
               <p className="set__name">Delete workspace</p>

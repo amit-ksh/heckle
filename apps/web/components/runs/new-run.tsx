@@ -9,6 +9,7 @@ import { QueryState } from "@/components/shell/query-state";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { useCreateRun, useGetAgent, useGetGauntlet } from "@/lib/api/hooks";
 import { GeneratingGauntlet, GenerationFailed } from "@/components/gauntlets/generation-state";
+import { billingRefusal } from "@/lib/billing/refusal";
 import { clock, money } from "./format";
 
 type S = Schemas;
@@ -107,7 +108,9 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
   }, [valid, body, requestEstimate, resetEstimate]);
 
   const est = estimateReq.data?.kind === "estimate" ? estimateReq.data : null;
-  const refusal = estimateReq.isError ? admissionMessage(estimateReq.error) : create.isError ? admissionMessage(create.error) : null;
+  const refusalError = estimateReq.isError ? estimateReq.error : create.isError ? create.error : null;
+  const refusal = refusalError ? admissionMessage(refusalError) : null;
+  const billing = refusalError ? billingRefusal(refusalError) : null;
 
   function start() {
     if (!body || !est) return;
@@ -188,7 +191,31 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
       <aside className="nr__est" aria-label="Estimate">
         <Frame tone="night" label="Estimate" labelIndex="002" stipple>
           <div className="nr__estin" aria-live="polite">
-            {refusal ? (
+            {billing ? (
+              <div className="nr__refuse" role="alert" data-code={billing.code} data-testid="credits-refusal">
+                <Icon name="lock" size={20} />
+                <div>
+                  <b>{billing.title}</b>
+                  <p>{billing.body}</p>
+                  {billing.needed !== undefined ? (
+                    <dl className="nr__stats">
+                      <div>
+                        <dt>Credits needed</dt>
+                        <dd data-testid="credits-needed">{billing.needed}</dd>
+                      </div>
+                      <div>
+                        <dt>Credits remaining</dt>
+                        <dd data-testid="credits-left">{billing.remaining ?? 0}</dd>
+                      </div>
+                    </dl>
+                  ) : null}
+                  <Button as={Link} href={billing.href} variant="primary" size="s" arrow>
+                    {billing.cta}
+                  </Button>
+                  <span className="hk-mono">{billing.code}</span>
+                </div>
+              </div>
+            ) : refusal ? (
               <div className="nr__refuse" role="alert" data-code={refusal.code}>
                 <Icon name="alert" size={20} />
                 <div>

@@ -28,10 +28,15 @@
 .hb__ends { display: flex; justify-content: space-between; font: 500 11px/14px var(--font-mono); letter-spacing: .04em; color: var(--ink-muted); }
 .hb__read { margin: 0; min-height: 40px; font-size: 14px; line-height: 20px; color: var(--ink); }
 .hb__facts { display: flex; flex-direction: column; gap: var(--space-3); }
-.hb__table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.hb__table { width: 100%; min-width: 560px; table-layout: fixed; border-collapse: collapse; font-size: 14px; }
+.hb__table .hk-input { width: 100%; min-width: 0; box-sizing: border-box; }
+.hb__table th:nth-child(1), .hb__table th:nth-child(2) { width: 17%; }
+.hb__table th:nth-child(3) { width: 19%; }
+.hb__table th:nth-child(4) { width: 12%; }
+.hb__table th:nth-child(5) { width: 25%; }
+.hb__table th:nth-child(6) { width: 56px; }
 .hb__table th { padding: 0 var(--space-2) var(--space-2) 0; text-align: left; font: 500 11px/14px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
-.hb__table td { padding: 0 var(--space-2) var(--space-2) 0; vertical-align: middle; min-width: 96px; }
-.hb__table td:nth-child(4) { min-width: 72px; }
+.hb__table td { padding: 0 var(--space-2) var(--space-2) 0; vertical-align: middle; min-width: 0; }
 .hb__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .hb__cost { margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--paper-sunken); font-size: 13px; line-height: 20px; color: var(--ink-muted); }
 .hb__turns { display: flex; flex-direction: column; gap: var(--space-2); }

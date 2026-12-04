@@ -9,6 +9,8 @@ import { DEV_BYPASS } from "@/lib/auth/config";
 import { useQueryClient } from "@tanstack/react-query";
 import { MOCK_ROLES, getMockRole, setMockRole } from "@/lib/mocks/role";
 import { ROLE_LABEL } from "@/lib/auth/permissions";
+import { MOCK_PLANS, getMockPlan, setMockPlan } from "@/lib/mocks/plan";
+import { PLAN_LABEL } from "@/lib/billing/plans";
 
 export const initialOf = (name: string | undefined | null): string => (name ?? "?").trim().slice(0, 1).toUpperCase() || "?";
 
@@ -48,6 +50,37 @@ function RoleSwitcher() {
             }}
           >
             {ROLE_LABEL[r]}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Mock mode only: report each plan to test the free, pro and team gating. Never rendered with real Clerk keys. */
+function PlanSwitcher() {
+  const qc = useQueryClient();
+  const [plan, setPlan] = useState(getMockPlan);
+  return (
+    <div role="group" aria-label="Plan (dev only)" className="usermenu__group">
+      <span className="usermenu__grouplabel" aria-hidden="true">
+        Plan (dev only)
+      </span>
+      <div className="usermenu__roles">
+        {MOCK_PLANS.map((p) => (
+          <button
+            key={p}
+            type="button"
+            role="menuitemradio"
+            aria-checked={plan === p}
+            className="usermenu__opt"
+            onClick={() => {
+              setMockPlan(p);
+              setPlan(p);
+              void qc.invalidateQueries();
+            }}
+          >
+            {PLAN_LABEL[p]}
           </button>
         ))}
       </div>
@@ -170,6 +203,7 @@ export function UserMenu() {
               </div>
             </div>
             {DEV_BYPASS ? <RoleSwitcher /> : null}
+            {DEV_BYPASS ? <PlanSwitcher /> : null}
             <button type="button" role="menuitem" className="usermenu__item usermenu__item--out" onClick={() => void signOut()}>
               <Icon name="arrow" size={16} />
               Sign out
