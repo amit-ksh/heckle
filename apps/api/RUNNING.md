@@ -22,6 +22,16 @@ uv run python -m heckle.workers.worker analysis
 
 The API also serves the ConversationRelay gateway at `/relay/{call_token}`. You can run a second copy on port 8001 to host that WebSocket separately. The simulated provider invokes the gateway runtime in the dial worker's process, so simulated calls don't need a public WebSocket or phone connection.
 
+## Clerk Billing and credits
+
+Enable Billing for Organizations in the Clerk development instance and select the Clerk development gateway for Stripe test payments. In Plans for Organizations, use monthly plans with slugs `free` (default), `pro`, and `team`. Set Pro to $49 with one seat and Team to a $99 base plus $15 per member seat. Configure the Free organization membership limit for one seat and validate the Team checkout with three members. See [Clerk B2B Billing](https://clerk.com/docs/guides/billing/for-b2b) and [seat-based plans](https://clerk.com/docs/guides/billing/seat-based-plans).
+
+Create the features `custom_hecklers`, `security_pack`, `roles`, `ci_gate`, and `alerts`. Assign the first two to Pro and all five to Team. The API reads the signed session token's built-in `pla` (plan) and `fea` (features). An active organization uses the `o:` scope and a personal workspace uses `u:`. Comma-separated strings and arrays of scoped strings are accepted, along with the `org:` and `user:` aliases. Missing, unknown, or ambiguous plans fall back to Free. Unknown or wrong-scope feature values are ignored. Refresh the session after checkout and verify these claims with the organization active. See [Clerk session tokens](https://clerk.com/docs/guides/sessions/session-tokens).
+
+In Webhooks, add the billing events to the existing `POST /webhooks/clerk` endpoint. Subscribe to `subscription.created`, `subscription.active`, `subscription.updated`, `subscriptionItem.active`, and `subscriptionItem.updated`. Set `CLERK_WEBHOOK_SECRET` to that endpoint's signing secret. Apply the credit grant migration with `uv run alembic upgrade head`. See [Clerk Billing webhooks](https://clerk.com/docs/js-frontend/guides/development/webhooks/billing).
+
+Free, Pro, and Team receive 30, 300, and 1,000 credits per month. Paid monthly renewals use the billing period from the signed webhook. Free and plans awaiting a current billing period use UTC calendar months. `GET /workspace/usage` returns the current grant, rounded real-call debits, remaining credits, reset time, and recorded USD spend by UTC day. Simulated calls use zero credits. Live admission reserves each queued or in-flight call's maximum credits, so a request can be refused before those calls appear as debit entries. A Free workspace can authorize one real agent, and after a downgrade the oldest authorized agent keeps the slot.
+
 ## Run a simulated gauntlet
 
 These examples use Bash or Git Bash, `curl` and `jq`.
@@ -89,7 +99,7 @@ uv run ruff format --check .
 uv run mypy heckle
 ```
 
-Tests use local Postgres and Redis, in-process HTTP and relay transports, and mocked external services. Twilio coverage uses a mocked SDK. Simulated calls have relay-based receipts with no playable audio. Live recording ingestion, audio alignment and snippet upload are pending. The T1 simulator exercises the PoC-A booking and interruption behaviors. The gateway caps individual relay sessions at 180 seconds.
+Tests use local Postgres and Redis, in-process HTTP and relay transports, and mocked external services. Each test gets its own Redis key prefix, including its arq queues and job IDs. Keep `REDIS_KEY_PREFIX` consistent across the API, relay, and both workers when using a custom prefix. Twilio coverage uses a mocked SDK. Simulated calls have relay-based receipts with no playable audio. Live recording ingestion, audio alignment and snippet upload are pending. The T1 simulator exercises the PoC-A booking and interruption behaviors. The gateway caps individual relay sessions at 180 seconds.
 
 ## Judge evaluation, costs and logs
 

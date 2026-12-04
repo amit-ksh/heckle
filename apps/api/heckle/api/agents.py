@@ -3,15 +3,24 @@
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select, tuple_
 
 from heckle.api import schemas as s
 from heckle.api.auth import Context, permit
-from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require, safe_phone
+from heckle.api.common import (
+    Cursor,
+    Limit,
+    lock_workspace,
+    paginate,
+    require,
+    require_free_agent_slot,
+    safe_phone,
+)
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.api.runs import calls_by_run, pass_rate, verdict_counts
+from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
 
@@ -209,6 +218,7 @@ async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Con
 async def authorise_agent(
     id: s.Id,
     body: s.AuthorisationRequest,
+    request: Request,
     session: Session,
     ctx: Context,
 ) -> s.Agent:
@@ -216,6 +226,9 @@ async def authorise_agent(
     repo = AgentRepository(session, ctx.workspace_id)
     agent = await require(repo, id)
     safe_phone(agent.phone_number, "US")
+    settings: Settings = request.app.state.settings
+    if ctx.plan == "free" and settings.telephony_mode == "twilio":
+        await require_free_agent_slot(session, agent)
     evidence = {"note": body.evidence} if body.evidence else None
     updated = await repo.update(
         id,

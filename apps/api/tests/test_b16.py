@@ -27,7 +27,7 @@ AGENT = {"name": "T1", "description": "Synthetic clinic", "phone_number": "+1415
 async def test_custom_heckler_inherits_and_preview_meters_runtime(api, sessions):
     client, headers, _, settings = api
     settings.llm_prices_per_million = {"fast": TokenPrice(input=1, output=1)}
-    auth = headers()
+    auth = headers(pla="o:pro", fea="o:custom_hecklers,o:security_pack")
     voices = (await client.get("/hecklers/voices", headers=auth)).json()
     assert {voice["language"] for voice in voices} == {"en-US"}
     created = await client.post(
@@ -47,7 +47,9 @@ async def test_custom_heckler_inherits_and_preview_meters_runtime(api, sessions)
     assert profile["base_heckler_id"] == MIND_CHANGER and not profile["is_library"]
     url = f"/hecklers/{profile['id']}"
     assert (
-        await client.patch(url, headers=headers(org="org_beta"), json={"name": "No"})
+        await client.patch(
+            url, headers=headers(org="org_beta", fea="o:custom_hecklers"), json={"name": "No"}
+        )
     ).status_code == 404
     rejected = await client.post("/hecklers", headers=auth, json={"base_heckler_id": profile["id"]})
     assert rejected.status_code == 422
@@ -88,7 +90,10 @@ async def test_custom_heckler_inherits_and_preview_meters_runtime(api, sessions)
 
     for _ in range(8):
         assert (await client.post(f"{url}/preview", headers=auth)).status_code == 200
-    limited = await client.post(f"{url}/preview", headers=headers(user="user_teammate"))
+    limited = await client.post(
+        f"{url}/preview",
+        headers=headers(user="user_teammate", pla="o:pro", fea="o:custom_hecklers"),
+    )
     assert limited.status_code == 429
     assert limited.json()["error"]["code"] == "rate_limited"
     assert (
@@ -205,11 +210,18 @@ async def test_clerk_webhook_preserves_authoritative_membership(api, sessions):
     assert (await post("created", 1, "member")).status_code == 200
     assert (await post("updated", 2, "viewer")).status_code == 200
     assert (await post("created", 1, "member")).status_code == 200
-    auth = headers(user="user_viewer", org=None, org_id="org_alpha", org_role="org:admin")
+    auth = headers(
+        user="user_viewer",
+        org=None,
+        org_id="org_alpha",
+        org_role="org:admin",
+        pla="o:team",
+        fea="o:roles",
+    )
     workspace = (await client.get("/workspace", headers=auth)).json()
     assert workspace == {
         "name": "Clinic QA",
-        "plan": "free",
+        "plan": "team",
         "role": "viewer",
         "member_count": 1,
         "telephony_mode": "simulated",
@@ -223,7 +235,7 @@ async def test_clerk_webhook_preserves_authoritative_membership(api, sessions):
     assert (await post("deleted", 3, "viewer")).status_code == 200
     assert (await post("deleted", 3, "viewer")).status_code == 200
     assert (await client.get("/workspace", headers=auth)).status_code == 403
-    assert (await client.get("/workspace/members", headers=headers())).json()[0][
+    assert (await client.get("/workspace/members", headers=headers(fea="o:roles"))).json()[0][
         "clerk_user_id"
     ] == "user_alex"
     assert (await client.get("/workspace", headers=headers(org=None))).json()["role"] == "admin"
@@ -243,7 +255,7 @@ async def test_security_gauntlet_claims(api, sessions, bug):
     from heckle.workers.worker import worker_options
 
     client, headers, _, settings = api
-    auth = headers()
+    auth = headers(pla="o:pro", fea="o:security_pack")
     agent = (
         await client.post("/agents", headers=auth, json=AGENT | {"simulated_security_bug": bug})
     ).json()
@@ -358,7 +370,7 @@ async def test_security_claim_with_a_mismatched_receipt_is_inconclusive(damage):
 
 async def test_preview_patience_and_interruption_dials(api):
     client, headers, _, _ = api
-    auth = headers()
+    auth = headers(pla="o:pro", fea="o:custom_hecklers")
     response = await client.post(
         "/hecklers",
         headers=auth,

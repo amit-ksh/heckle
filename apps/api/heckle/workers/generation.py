@@ -148,6 +148,7 @@ async def generate(
     id: str,
     count: int,
     focus: s.GauntletFocus | None = None,
+    allow_custom: bool = True,
 ) -> None:
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
     llm: LLMClient = ctx["llm"]
@@ -165,9 +166,12 @@ async def generate(
             gauntlet.generation_status = "failed"
             return
         await seed_starter_hecklers(session)
+        owners = [m.LIBRARY_WORKSPACE_ID]
+        if allow_custom:
+            owners.append(workspace_id)
         personas = [
             s.Heckler.model_validate(row)
-            for owner in (m.LIBRARY_WORKSPACE_ID, workspace_id)
+            for owner in owners
             for row in await WorkspaceScopedRepository(session, owner, m.Heckler).list(
                 m.Heckler.deleted_at.is_(None)
             )

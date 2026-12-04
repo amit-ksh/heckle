@@ -25,7 +25,7 @@ from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.models import PUBLIC_WORKSPACE_ID
 from heckle.domain.repo import AgentRepository, CallRepository, WorkspaceScopedRepository
-from heckle.domain.seed import STARTER_HECKLER_IDS
+from heckle.domain.seed import SECURITY_HECKLER_IDS, STARTER_HECKLER_IDS
 
 router = APIRouter(tags=["public"], responses=errors(404, 422, 503))
 DEFAULT_HECKLER_ID = f"hkl_{3:026d}"
@@ -65,13 +65,13 @@ async def request_public_heckle(
 ) -> s.PublicHeckle:
     phone = safe_phone(body.phone_number, body.phone_region)
     heckler_id = body.heckler_id or DEFAULT_HECKLER_ID
-    if heckler_id not in STARTER_HECKLER_IDS:
+    if heckler_id not in STARTER_HECKLER_IDS or heckler_id in SECURITY_HECKLER_IDS:
         raise missing("Library heckler")
     redis: ArqRedis = request.app.state.redis
     settings = cast(Settings, request.app.state.settings)
     simulated = settings.telephony_mode == "simulated"
     proof_key = (
-        f"heckle:verified-phone:{public_digest(body.verification_token)}"
+        f"{settings.redis_key_prefix}heckle:verified-phone:{public_digest(body.verification_token)}"
         if body.verification_token
         else None
     )
@@ -89,7 +89,7 @@ async def request_public_heckle(
     await check_rate_limit(
         redis,
         {
-            f"heckle:public:{day}:{public_digest(value)}": limit
+            f"{settings.redis_key_prefix}heckle:public:{day}:{public_digest(value)}": limit
             for value, limit in ((phone, 1), (ip, 5))
         },
         reset,
@@ -191,7 +191,10 @@ async def get_public_heckle(
     ip = request.client.host if request.client else "unknown"
     await check_rate_limit(
         request.app.state.redis,
-        {f"heckle:public:poll:{int(minute.timestamp())}:{public_digest(ip)}": 120},
+        {
+            f"{request.app.state.settings.redis_key_prefix}heckle:public:poll:"
+            f"{int(minute.timestamp())}:{public_digest(ip)}": 120
+        },
         minute + timedelta(minutes=1),
         "Public status request limit reached",
     )

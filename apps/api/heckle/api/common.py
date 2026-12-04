@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api.auth import RequestContext
 from heckle.api.errors import ApiError, missing
+from heckle.api.permissions import UPGRADE_URL
 from heckle.api.schemas import Id
-from heckle.domain.models import Workspace, WorkspaceRecord
+from heckle.domain.models import Agent, AuthorisationKind, Workspace, WorkspaceRecord
 from heckle.domain.repo import WorkspaceScopedRepository
 from heckle.telephony.numbers import NumberError, normalise_number
 
@@ -41,6 +42,28 @@ async def lock_workspace(session: AsyncSession, ctx: RequestContext) -> Workspac
     if workspace is None:
         raise missing("Workspace")
     return workspace
+
+
+async def require_free_agent_slot(session: AsyncSession, agent: Agent) -> None:
+    first = await session.scalar(
+        select(Agent.id)
+        .where(
+            Agent.workspace_id == agent.workspace_id,
+            Agent.deleted_at.is_(None),
+            Agent.authorisation_kind.in_((AuthorisationKind.OWNED, AuthorisationKind.PERMISSION)),
+            Agent.authorisation_attested_by.is_not(None),
+        )
+        .order_by(Agent.created_at, Agent.id)
+        .limit(1)
+    )
+    if first is not None and first != agent.id:
+        raise ApiError(
+            403,
+            "real_agent_limit",
+            "The Free plan allows one authorized real agent",
+            limit=1,
+            upgrade_url=UPGRADE_URL,
+        )
 
 
 def safe_phone(number: str, region: str) -> str:

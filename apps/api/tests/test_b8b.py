@@ -1,7 +1,6 @@
 import asyncio
 import json
 import sys
-from datetime import UTC, datetime
 from secrets import randbelow, token_hex
 
 import pytest
@@ -46,11 +45,7 @@ async def public_api(api):
 
     # Simulated calls never contact these numbers.
     phone = f"+1415{randbelow(7000000) + 2000000:07d}"
-    yield client, headers, settings, phone
-
-    redis = client._transport.app.state.redis
-    day = datetime.now(UTC).date().isoformat()
-    await redis.delete(*(f"heckle:public:{day}:{public_digest(value)}" for value in (phone, ip)))
+    return client, headers, settings, phone
 
 
 async def test_lock_finding_sets_status_and_links_locked_test(demo_api, sessions):
@@ -307,7 +302,7 @@ async def test_live_public_intake_requires_phone_bound_single_use_proof(public_a
     settings.telephony_mode = "twilio"
     redis = client._transport.app.state.redis
     token = token_hex(16)
-    key = f"heckle:verified-phone:{public_digest(token)}"
+    key = f"{settings.redis_key_prefix}heckle:verified-phone:{public_digest(token)}"
     path = "/public/heckle-me"
     body = {"phone_number": phone, "heckler_id": fixture_id("hkl", 1)}
     assert (await client.post(path, json=body)).status_code == 403

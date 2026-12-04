@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 from typing import Annotated, Any, cast
 
@@ -16,8 +16,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError
-from heckle.api.permissions import PERMISSIONS, Action, Role, require_permission
+from heckle.api.permissions import (
+    FEATURE_PLANS,
+    PERMISSIONS,
+    Action,
+    Feature,
+    Role,
+    billing_claims,
+    require_feature,
+    require_permission,
+)
 from heckle.core.config import Settings
+from heckle.domain.credits import Plan
 from heckle.domain.models import AuditLog, Member, Project, Workspace
 
 bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
@@ -28,6 +38,8 @@ class RequestContext:
     workspace_id: str
     member_id: str
     role: Role
+    plan: Plan = "free"
+    features: frozenset[Feature] = frozenset()
 
 
 class ClerkVerifier:
@@ -196,7 +208,8 @@ async def _membership(session: AsyncSession, claims: dict[str, Any]) -> RequestC
     stored_role = clerk_role(member.role) if member.role != "tester" else "tester"
     precedence = PERMISSIONS["read"]
     effective_role = min(stored_role, role, key=precedence.index)
-    return RequestContext(workspace_id, member.id, effective_role)
+    plan, features = billing_claims(claims.get("pla"), claims.get("fea"), organization=bool(org_id))
+    return RequestContext(workspace_id, member.id, effective_role, plan, features)
 
 
 async def get_context(
@@ -210,20 +223,38 @@ async def get_context(
     if not verifier.settings.clerk_jwks_url:
         raise ApiError(503, "service_unavailable", "Clerk authentication is not configured")
     try:
-        ctx = await _membership(session, await verifier.verify(credentials.credentials))
+        claims = await verifier.verify(credentials.credentials)
+        ctx = await _membership(session, claims)
         require_permission(ctx.role, "read")
-        return ctx
+        return with_default_plan(ctx, claims, verifier.settings)
     except (jwt.PyJWTError, TypeError, ValueError) as exc:
         raise ApiError(401, "unauthenticated", "Invalid or expired Clerk token") from exc
     except httpx.HTTPError as exc:
         raise ApiError(503, "service_unavailable", "Clerk signing keys are unavailable") from exc
 
 
+PLAN_ORDER: tuple[Plan, ...] = ("free", "pro", "team")
+
+
+def with_default_plan(
+    ctx: RequestContext, claims: dict[str, Any], settings: Settings
+) -> RequestContext:
+    """Apply BILLING_DEFAULT_PLAN only when the token has no billing claim at all."""
+    default = settings.billing_default_plan
+    if claims.get("pla") is not None or default == "free":
+        return ctx
+    rank = PLAN_ORDER.index(default)
+    features = frozenset(f for f, p in FEATURE_PLANS.items() if PLAN_ORDER.index(p) <= rank)
+    return replace(ctx, plan=default, features=features)
+
+
 Context = Annotated[RequestContext, Depends(get_context)]
 
 
-def permit(action: Action) -> Callable[[Context], None]:
+def permit(action: Action, feature: Feature | None = None) -> Callable[[Context], None]:
     def check(ctx: Context) -> None:
         require_permission(ctx.role, action)
+        if feature:
+            require_feature(ctx.features, feature)
 
     return check

@@ -53,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.db_engine = engine
                 app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.redis = redis
-                app.state.queue_name = QUEUE
+                app.state.queue_name = config.redis_key_prefix + QUEUE
                 app.state.clerk = ClerkVerifier(config, http)
                 yield
         finally:

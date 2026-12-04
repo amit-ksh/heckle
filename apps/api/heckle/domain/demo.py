@@ -5,6 +5,7 @@ from decimal import Decimal
 from hashlib import sha256
 from secrets import token_urlsafe
 
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import fixtures as demo
@@ -27,7 +28,12 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
     await seed_starter_hecklers(session)
     agent = demo.AGENT
     agents = WorkspaceScopedRepository(session, workspace_id, m.Agent)
+    calls = WorkspaceScopedRepository(session, workspace_id, m.Call)
     if await agents.get(key(agent.id)) is not None:
+        for call in demo.CALLS.values():
+            row = await calls.get(key(call.id))
+            if row is not None:
+                await seed_demo_cost(session, row, key(f"cst_{call.id}"))
         await seed_custom_examples(
             session,
             workspace_id,
@@ -142,7 +148,7 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
             "gauntlet_id": key(demo.GAUNTLET.id),
             "heckler_name": call.heckler_name,
         }
-        await WorkspaceScopedRepository(session, workspace_id, m.Call).add(
+        row = await calls.add(
             id=key(call.id),
             run_id=key(call.run_id),
             scenario_id=key(call.scenario_id),
@@ -153,6 +159,7 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
             created_at=run_dates[call.run_id] + offset,
             actual_cost=Decimal(call.actual_cost_cents or 0) / 100,
         )
+        await seed_demo_cost(session, row, key(f"cst_{call.id}"))
         await WorkspaceScopedRepository(session, workspace_id, m.Timeline).add(
             call_id=key(call.id),
             turns=[turn.model_dump(mode="json") for turn in call.turns],
@@ -224,6 +231,24 @@ async def seed_demo(session: AsyncSession, workspace_id: str) -> None:
         key(agent.id),
         key(demo.CUSTOM_HECKLER_ID),
         key(demo.SECURITY_GAUNTLET_ID),
+    )
+
+
+async def seed_demo_cost(session: AsyncSession, call: m.Call, cost_id: str) -> None:
+    await session.execute(
+        insert(m.CostLedger)
+        .values(
+            id=cost_id,
+            workspace_id=call.workspace_id,
+            call_id=call.id,
+            created_at=call.ended_at or call.created_at,
+            twilio_minutes=0,
+            twilio_cost=0,
+            llm_tokens=0,
+            llm_cost=call.actual_cost,
+            breakdown={"source": "demo"},
+        )
+        .on_conflict_do_nothing(index_elements=[m.CostLedger.id])
     )
 
 

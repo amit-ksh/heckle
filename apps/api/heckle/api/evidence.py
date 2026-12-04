@@ -17,7 +17,8 @@ from heckle.api.call_data import call_view, call_views, signed_audio
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
-from heckle.api.gauntlets import get_heckler, scenario_view
+from heckle.api.gauntlets import get_heckler, require_heckler_features, scenario_view
+from heckle.api.permissions import require_feature
 from heckle.api.runs import admit, estimate_run, queue_run, run_view
 from heckle.core.config import Settings
 from heckle.domain import models as m
@@ -373,9 +374,15 @@ async def verify_locked_test(
         before.scenario_id,
     )
     frozen = locked_view(locked)
+    heckler = await get_heckler(
+        session, workspace.id, frozen.scenario.heckler_id, include_deleted=True
+    )
+    require_heckler_features(ctx, heckler)
+    if locked.frozen_heckler.get("category") == "security":
+        require_feature(ctx.features, "security_pack")
     duration = min(frozen.scenario.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
     estimate = estimate_run(settings, [duration], body.budget_cents)
-    await admit(session, workspace, agent, estimate, settings)
+    await admit(session, workspace, agent, estimate, settings, ctx.plan, [duration])
     snapshot = frozen.scenario.model_dump(mode="json")
     snapshot.update(heckler_name=frozen.heckler_name, heckler=locked.frozen_heckler)
     run = await queue_run(

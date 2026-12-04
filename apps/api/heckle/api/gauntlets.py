@@ -12,15 +12,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context, permit
+from heckle.api.auth import Context, RequestContext, permit
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
 from heckle.api.errors import RATE_LIMIT_RESPONSE, ApiError, RateLimited, errors, missing
+from heckle.api.permissions import require_feature
 from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
-from heckle.domain.seed import BOOKING_PROFILES, STARTER_HECKLER_IDS, seed_starter_hecklers
+from heckle.domain.seed import (
+    BOOKING_PROFILES,
+    SECURITY_HECKLER_IDS,
+    STARTER_HECKLER_IDS,
+    seed_starter_hecklers,
+)
 from heckle.gateway.events import CallLog, Event
 from heckle.gateway.heckler import PersonaId, configured_heckler
 from heckle.gateway.relay import RelayOptions, run_session
@@ -60,6 +66,13 @@ async def get_heckler(
     return row
 
 
+def require_heckler_features(ctx: RequestContext, heckler: m.Heckler) -> None:
+    if not heckler.is_library:
+        require_feature(ctx.features, "custom_hecklers")
+    if heckler.id in SECURITY_HECKLER_IDS or heckler.profile.get("category") == "security":
+        require_feature(ctx.features, "security_pack")
+
+
 @hecklers.get("/hecklers", operation_id="listHecklers")
 async def list_hecklers(
     session: Session,
@@ -93,6 +106,8 @@ async def heckler_fields(
     session: Session,
     workspace_id: str,
     overrides: dict[str, Any],
+    *,
+    ctx: RequestContext | None = None,
 ) -> dict[str, Any]:
     values: dict[str, Any] = {}
     base_id = overrides.get("base_heckler_id")
@@ -100,6 +115,8 @@ async def heckler_fields(
         base = await get_heckler(session, workspace_id, base_id)
         if not base.is_library:
             raise ApiError(422, "validation_error", "The base heckler must be a library heckler")
+        if ctx is not None:
+            require_heckler_features(ctx, base)
         values = s.Heckler.model_validate(base).model_dump(
             mode="json", exclude={"id", "created_at", "is_library"}
         )
@@ -115,6 +132,8 @@ async def heckler_fields(
             "Provide valid heckler fields or select a library base",
             fields=[str(issue["loc"][0]) for issue in exc.errors() if issue["loc"]],
         ) from exc
+    if ctx is not None and resolved["category"] == "security":
+        require_feature(ctx.features, "security_pack")
     return {key: resolved[key] for key in _LEGACY_FIELDS} | {
         "profile": {key: resolved[key] for key in s.HecklerProfile.model_fields}
         | {"overrides": overrides},
@@ -129,7 +148,7 @@ async def list_heckler_voices(ctx: Context) -> list[s.HecklerVoice]:
 @hecklers.post(
     "/hecklers",
     operation_id="createHeckler",
-    dependencies=[Depends(permit("test"))],
+    dependencies=[Depends(permit("test", "custom_hecklers"))],
     status_code=201,
 )
 async def create_heckler(
@@ -138,7 +157,7 @@ async def create_heckler(
     ctx: Context,
 ) -> s.Heckler:
     fields = await heckler_fields(
-        session, ctx.workspace_id, body.model_dump(mode="json", exclude_unset=True)
+        session, ctx.workspace_id, body.model_dump(mode="json", exclude_unset=True), ctx=ctx
     )
     row = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).add(**fields)
     return s.Heckler.model_validate(row)
@@ -148,6 +167,7 @@ async def mutable_heckler(id: str, session: Session, ctx: Context) -> m.Heckler:
     row = await get_heckler(session, ctx.workspace_id, id)
     if row.is_library:
         raise ApiError(403, "forbidden", "Library hecklers are immutable")
+    require_heckler_features(ctx, row)
     locked = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Heckler).get(
         id, lock=True
     )
@@ -169,7 +189,8 @@ async def update_heckler(
     changes = body.model_dump(mode="json", exclude_unset=True)
     if "dials" in changes:
         changes["dials"] = previous.get("dials", {}) | changes["dials"]
-    for key, value in (await heckler_fields(session, ctx.workspace_id, previous | changes)).items():
+    fields = await heckler_fields(session, ctx.workspace_id, previous | changes, ctx=ctx)
+    for key, value in fields.items():
         setattr(row, key, value)
     return s.Heckler.model_validate(row)
 
@@ -204,8 +225,11 @@ async def preview_heckler(
     ctx: Context,
     body: s.HecklerPreviewRequest | None = None,
 ) -> s.HecklerPreview:
-    profile = s.Heckler.model_validate(await get_heckler(session, ctx.workspace_id, id))
-    key = f"heckle:preview:{ctx.workspace_id}"
+    heckler = await get_heckler(session, ctx.workspace_id, id)
+    require_heckler_features(ctx, heckler)
+    profile = s.Heckler.model_validate(heckler)
+    settings: Settings = request.app.state.settings
+    key = f"{settings.redis_key_prefix}heckle:preview:{ctx.workspace_id}"
     async with request.app.state.redis.pipeline() as pipe:
         count, _, ttl = await pipe.incr(key).expire(key, 60, nx=True).ttl(key).execute()
     if count > 10:
@@ -216,7 +240,6 @@ async def preview_heckler(
     async def capture(call_id: str, event: Event) -> None:
         events.append(event)
 
-    settings: Settings = request.app.state.settings
     preview_id = new_id("prv")
     log = CallLog(Path("runs"), preview_id, (capture,), save_file=False)
     config = configured_heckler({"heckler": profile.model_dump(mode="json")})
@@ -306,6 +329,7 @@ async def save_scenario(
     workspace_id: str,
     body: s.ScenarioCreate,
     *,
+    ctx: RequestContext | None = None,
     id: str | None = None,
     gauntlet_id: str | None = None,
 ) -> m.Scenario:
@@ -317,6 +341,8 @@ async def save_scenario(
         body.heckler_id,
         include_deleted=bool(existing and existing.heckler_id == body.heckler_id),
     )
+    if ctx is not None:
+        require_heckler_features(ctx, heckler)
     fields = dict(
         heckler_id=heckler.id,
         heckler_workspace_id=heckler.workspace_id,
@@ -347,6 +373,8 @@ async def generate_gauntlet(
     session: Session,
     ctx: Context,
 ) -> s.Gauntlet:
+    if body.focus in ("security", "mixed"):
+        require_feature(ctx.features, "security_pack")
     await lock_workspace(session, ctx)
     await require(AgentRepository(session, ctx.workspace_id), id)
     gauntlet = await WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet).add(
@@ -363,6 +391,7 @@ async def generate_gauntlet(
         gauntlet.id,
         body.scenario_count,
         body.focus,
+        "custom_hecklers" in ctx.features,
         queue=request.app.state.queue_name,
     )
     return await gauntlet_view(session, gauntlet)
@@ -437,7 +466,7 @@ async def create_scenario(
     await lock_workspace(session, ctx)
     gauntlet = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Gauntlet), id)
     return scenario_view(
-        await save_scenario(session, ctx.workspace_id, body, gauntlet_id=gauntlet.id)
+        await save_scenario(session, ctx.workspace_id, body, ctx=ctx, gauntlet_id=gauntlet.id)
     )
 
 
@@ -456,7 +485,7 @@ async def update_scenario(
     fields.update(body.model_dump(exclude_none=True))
     return scenario_view(
         await save_scenario(
-            session, ctx.workspace_id, s.ScenarioCreate.model_validate(fields), id=id
+            session, ctx.workspace_id, s.ScenarioCreate.model_validate(fields), ctx=ctx, id=id
         )
     )
 
@@ -494,6 +523,9 @@ async def regenerate_scenario(
     id: s.Id, request: Request, session: Session, ctx: Context
 ) -> s.ScenarioRegeneration:
     scenario = await require(WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), id)
+    require_heckler_features(
+        ctx, await get_heckler(session, ctx.workspace_id, scenario.heckler_id, include_deleted=True)
+    )
     job_id = new_id("job")
     await enqueue(
         request.app.state.redis,
@@ -516,7 +548,7 @@ async def get_scenario_regeneration(
     id: s.Id, job_id: s.Id, request: Request, ctx: Context
 ) -> s.ScenarioRegeneration:
     job = Job(
-        job_key("regenerate", ctx.workspace_id, id, job_id),
+        job_key("regenerate", ctx.workspace_id, id, job_id, queue=request.app.state.queue_name),
         request.app.state.redis,
         _queue_name=f"{request.app.state.queue_name}:analysis",
     )

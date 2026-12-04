@@ -113,7 +113,8 @@ async def main() -> None:
     args = parser.parse_args()
     role: Literal["dial", "analysis"] = args.role
     queue = QUEUE if role == "dial" else ANALYSIS_QUEUE
-    worker = Worker(**worker_options(Settings(), queue_name=queue))
+    settings = Settings()
+    worker = Worker(**worker_options(settings, queue_name=settings.redis_key_prefix + queue))
     try:
         await worker.async_run()
     finally:

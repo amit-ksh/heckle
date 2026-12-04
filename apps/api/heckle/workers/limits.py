@@ -32,9 +32,12 @@ return 1
 """
 
 
-def lease_keys(workspace_id: str, phone: str) -> tuple[str, str]:
+def lease_keys(workspace_id: str, phone: str, prefix: str = "") -> tuple[str, str]:
     target = hashlib.sha256(phone.encode()).hexdigest()
-    return f"heckle:capacity:workspace:{workspace_id}", f"heckle:capacity:target:{target}"
+    return (
+        f"{prefix}heckle:capacity:workspace:{workspace_id}",
+        f"{prefix}heckle:capacity:target:{target}",
+    )
 
 
 async def reserve(
@@ -47,14 +50,15 @@ async def reserve(
     workspace_limit: int,
     target_limit: int,
     lease_seconds: int,
+    prefix: str = "",
 ) -> bool:
     return bool(
         await redis.execute_command(  # type: ignore[no-untyped-call]
             "EVAL",
             _ACQUIRE,
             3,
-            "heckle:capacity:cps",
-            *lease_keys(workspace_id, phone),
+            f"{prefix}heckle:capacity:cps",
+            *lease_keys(workspace_id, phone, prefix),
             cps,
             workspace_limit,
             target_limit,
@@ -64,8 +68,10 @@ async def reserve(
     )
 
 
-async def release(redis: ArqRedis, workspace_id: str, phone: str, call_id: str) -> None:
+async def release(
+    redis: ArqRedis, workspace_id: str, phone: str, call_id: str, *, prefix: str = ""
+) -> None:
     async with redis.pipeline() as pipe:
-        for key in lease_keys(workspace_id, phone):
+        for key in lease_keys(workspace_id, phone, prefix):
             pipe.zrem(key, call_id)
         await pipe.execute()
