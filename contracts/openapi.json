@@ -854,6 +854,20 @@
         "title": "BehaviourRule",
         "type": "object"
       },
+      "Body_receiveTwilioAnswer": {
+        "properties": {
+          "CallSid": {
+            "pattern": "^CA[0-9a-fA-F]{32}$",
+            "title": "Callsid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "CallSid"
+        ],
+        "title": "Body_receiveTwilioAnswer",
+        "type": "object"
+      },
       "Call": {
         "properties": {
           "actual_cost_cents": {
@@ -1089,6 +1103,17 @@
             ],
             "title": "Evidence Timing"
           },
+          "evidence_timing_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Timing Reason"
+          },
           "heckler_latency_p50_ms": {
             "anyOf": [
               {
@@ -1110,6 +1135,26 @@
               }
             ],
             "title": "Heckler Latency P95 Ms"
+          },
+          "interruptions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "agent",
+                    "heckler"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interruptions"
           },
           "latency_p50_ms": {
             "anyOf": [
@@ -1148,6 +1193,88 @@
             "default": 0,
             "title": "Overlap Count",
             "type": "integer"
+          },
+          "overlaps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpeechSpan"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlaps"
+          },
+          "silences": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpeechSpan"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Silences"
+          },
+          "speech_segments": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpeechSpan"
+                  },
+                  "type": "array"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "agent",
+                    "heckler"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Segments"
+          },
+          "talk_over_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Talk Over Ms"
+          },
+          "talk_ratio": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "agent",
+                    "heckler"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Talk Ratio"
           }
         },
         "required": [
@@ -1172,6 +1299,7 @@
           "judging",
           "done",
           "no_answer",
+          "voicemail",
           "couldnt_connect",
           "timed_out",
           "cancelled",
@@ -1795,6 +1923,16 @@
           "quote": {
             "title": "Quote",
             "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AudioSnippet"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "speaker": {
             "anyOf": [
@@ -4596,6 +4734,24 @@
         ],
         "title": "Severity",
         "type": "string"
+      },
+      "SpeechSpan": {
+        "properties": {
+          "end_ms": {
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "SpeechSpan",
+        "type": "object"
       },
       "TestCall": {
         "properties": {
@@ -9008,10 +9164,34 @@
             "oneOf": [
               {
                 "properties": {
+                  "accountSid": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Accountsid"
+                  },
                   "callSid": {
                     "pattern": "^CA[0-9a-fA-F]{32}$",
                     "title": "Callsid",
                     "type": "string"
+                  },
+                  "sessionId": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Sessionid"
                   },
                   "type": {
                     "const": "setup",
@@ -9028,6 +9208,18 @@
               },
               {
                 "properties": {
+                  "lang": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Lang"
+                  },
                   "last": {
                     "title": "Last",
                     "type": "boolean"
@@ -9207,6 +9399,44 @@
                   }
                 },
                 "title": "RelayEnd",
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "interruptible": {
+                    "default": true,
+                    "title": "Interruptible",
+                    "type": "boolean"
+                  },
+                  "loop": {
+                    "default": 1,
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "title": "Loop",
+                    "type": "integer"
+                  },
+                  "preemptible": {
+                    "default": false,
+                    "title": "Preemptible",
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "format": "uri",
+                    "minLength": 1,
+                    "title": "Source",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "play",
+                    "default": "play",
+                    "title": "Type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source"
+                ],
+                "title": "Play",
                 "type": "object"
               }
             ]
@@ -10423,6 +10653,126 @@
         ]
       }
     },
+    "/twilio/answer": {
+      "post": {
+        "operationId": "receiveTwilioAnswer",
+        "parameters": [
+          {
+            "description": "Workspace encoded in the signed callback URL.",
+            "in": "query",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "description": "Workspace encoded in the signed callback URL.",
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_receiveTwilioAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "TwilioSignature": []
+          }
+        ],
+        "summary": "Receive Answer",
+        "tags": [
+          "twilio"
+        ]
+      }
+    },
     "/twilio/recording": {
       "post": {
         "operationId": "receiveTwilioRecording",
@@ -10487,6 +10837,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -10604,6 +10964,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
