@@ -5,6 +5,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "@heckle/ui";
 import { THEME_OPTIONS, useTheme } from "@/components/theme-provider";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
+import { DEV_BYPASS } from "@/lib/auth/config";
+import { useQueryClient } from "@tanstack/react-query";
+import { MOCK_ROLES, getMockRole, setMockRole } from "@/lib/mocks/role";
+import { ROLE_LABEL } from "@/lib/auth/permissions";
 
 export const initialOf = (name: string | undefined | null): string => (name ?? "?").trim().slice(0, 1).toUpperCase() || "?";
 
@@ -17,6 +21,37 @@ export function Avatar({ name, imageUrl, size = 34 }: { name: string; imageUrl?:
     <span className="usermenu__avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: Math.round(size * 0.41) }}>
       {initialOf(name)}
     </span>
+  );
+}
+
+/** Mock mode only: act as each role to test the role-aware UI. Never rendered with real Clerk keys. */
+function RoleSwitcher() {
+  const qc = useQueryClient();
+  const [role, setRole] = useState(getMockRole);
+  return (
+    <div role="group" aria-label="Role (dev only)" className="usermenu__group">
+      <span className="usermenu__grouplabel" aria-hidden="true">
+        Role (dev only)
+      </span>
+      <div className="usermenu__roles">
+        {MOCK_ROLES.map((r) => (
+          <button
+            key={r}
+            type="button"
+            role="menuitemradio"
+            aria-checked={role === r}
+            className="usermenu__opt"
+            onClick={() => {
+              setMockRole(r);
+              setRole(r);
+              void qc.invalidateQueries();
+            }}
+          >
+            {ROLE_LABEL[r]}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -134,6 +169,7 @@ export function UserMenu() {
                 ))}
               </div>
             </div>
+            {DEV_BYPASS ? <RoleSwitcher /> : null}
             <button type="button" role="menuitem" className="usermenu__item usermenu__item--out" onClick={() => void signOut()}>
               <Icon name="arrow" size={16} />
               Sign out

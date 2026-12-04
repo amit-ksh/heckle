@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Frame, LiveStatus, RunTable, StatTile, Tabs, type CallState, type RunRow } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { CallDetail } from "@/components/calls/call-detail";
 import { QueryState } from "@/components/shell/query-state";
 import { type Schemas } from "@/lib/api/client";
@@ -28,6 +29,8 @@ function RunBody({ run }: { run: S["Run"] }) {
   const stream = useRunEvents(run.id, { enabled: live });
   const gauntlet = useGetGauntlet(run.gauntlet_id ?? undefined);
   const cancel = useCancelRun(run.id);
+  const { can } = usePermissions();
+  const mayRun = can("tester");
   const [filter, setFilter] = useState("all");
   const [picked, setPicked] = useState<string | undefined>();
 
@@ -95,15 +98,17 @@ function RunBody({ run }: { run: S["Run"] }) {
           </div>
         </div>
         <div className="rv__actions">
-          {live ? (
+          {live && mayRun ? (
             <Button variant="danger" onClick={() => cancel.mutate()} loading={cancel.isPending}>
               Cancel run
             </Button>
           ) : null}
           <ShareButton runId={run.id} />
-          <Button as={Link} href={run.gauntlet_id ? `/runs/new?gauntlet=${run.gauntlet_id}` : "/runs/new"} variant="primary" icon="play">
-            Rerun gauntlet
-          </Button>
+          {mayRun ? (
+            <Button as={Link} href={run.gauntlet_id ? `/runs/new?gauntlet=${run.gauntlet_id}` : "/runs/new"} variant="primary" icon="play">
+              Rerun gauntlet
+            </Button>
+          ) : null}
         </div>
       </header>
 

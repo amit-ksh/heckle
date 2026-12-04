@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Field, Icon } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { api, ApiError, unwrap, type Schemas } from "@/lib/api/client";
 import { qk, useCreateScenario, useDeleteScenario, useGetGauntlet, useListHecklers, useUpdateGauntlet } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/page-header";
@@ -64,6 +65,8 @@ export function GauntletEditor({ id }: { id: string }) {
 
 function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
   const hecklers = useListHecklers();
+  const { can, why } = usePermissions();
+  const mayEdit = can("tester");
   const createScenario = useCreateScenario(gauntlet.id);
   const deleteScenario = useDeleteScenario();
   const updateGauntlet = useUpdateGauntlet(gauntlet.id);
@@ -225,27 +228,29 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
         title={base.name}
         description={`${base.scenarios.length} scenario${base.scenarios.length === 1 ? "" : "s"}, each paired with a heckler. Edit anything, then save.`}
         actions={
-          <Button as={Link} href={`/runs/new?gauntlet=${gauntlet.id}`} variant="primary" arrow>
-            Start a run
-          </Button>
+          mayEdit ? (
+            <Button as={Link} href={`/runs/new?gauntlet=${gauntlet.id}`} variant="primary" arrow>
+              Start a run
+            </Button>
+          ) : undefined
         }
       />
 
       <div className="editor-bar" role="region" aria-label="Gauntlet editor controls">
         <div style={{ flex: "1 1 220px", minWidth: 0 }}>
-          <Field label="Gauntlet name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
+          <Field label="Gauntlet name" disabled={!mayEdit} value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} />
         </div>
         <div className="row">
           <span className="live-note" role="status" data-testid="dirty-status">
             {saving ? "Saving…" : dirty ? "Unsaved changes" : saved ? "All changes saved" : "No changes"}
           </span>
-          <Button variant="secondary" icon="plus" onClick={add} disabled={!hk.length || saving}>
+          <Button variant="secondary" icon="plus" onClick={add} disabled={!hk.length || saving || !mayEdit} title={mayEdit ? undefined : why("tester")}>
             Add scenario
           </Button>
-          <Button variant="ghost" onClick={discard} disabled={!dirty || saving}>
+          <Button variant="ghost" onClick={discard} disabled={!dirty || saving || !mayEdit}>
             Discard
           </Button>
-          <Button variant="primary" icon="check" onClick={() => void save()} loading={saving} disabled={!dirty}>
+          <Button variant="primary" icon="check" onClick={() => void save()} loading={saving} disabled={!dirty || !mayEdit}>
             Save changes
           </Button>
         </div>
@@ -285,6 +290,7 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
               onDelete={() => setConfirmDelete(s)}
               canRegenerate={!isNew(s) && !changed.has(s.id) && !saving}
               onRegenerated={regenerated}
+              readOnly={!mayEdit}
             />
           ))}
         </ul>

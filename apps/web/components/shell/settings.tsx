@@ -1,18 +1,104 @@
 "use client";
 
 import { Badge, Button, Frame, Skeleton } from "@heckle/ui";
-import { useGetWorkspaceStats } from "@/lib/api/hooks";
+import { useGetWorkspace, useGetWorkspaceStats, useListMembers } from "@/lib/api/hooks";
+import { ROLE_LABEL } from "@/lib/auth/permissions";
+import { useWorkspaces } from "@/lib/auth/use-workspaces";
+import { InviteDialog } from "./invite-dialog";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 import { PageHeader } from "./page-header";
 import { ThemeToggle } from "./theme-toggle";
 import { Avatar } from "./user-menu";
 import "./settings.css";
 
-/**
- * Workspace name, plan and telephony status have no API field yet (contract gaps), so they are
- * shown as read-only text with a note rather than invented values.
- */
-export const WORKSPACE_NAME = "Personal workspace";
+const ROLE_TONE = { admin: "lime", tester: "neutral", viewer: "neutral" } as const;
+const ROLE_NOTE = {
+  admin: "Can do everything, including authorising numbers and managing members.",
+  tester: "Can edit and run tests. Can't authorise numbers or manage members.",
+  viewer: "Read-only. Can share report cards.",
+} as const;
+
+function WorkspaceDetails() {
+  const q = useGetWorkspace();
+  if (q.isPending) return <Skeleton height={120} />;
+  if (q.isError) return <p className="set__note" role="alert">Couldn&apos;t load the workspace.</p>;
+  const w = q.data;
+  return (
+    <dl className="set__rows">
+      <Row label="Name">{w.name}</Row>
+      <Row label="Plan">
+        <Badge>{w.plan}</Badge>
+      </Row>
+      <Row label="Your role" note={ROLE_NOTE[w.role]}>
+        <span data-testid="my-role"><Badge tone={ROLE_TONE[w.role]}>{ROLE_LABEL[w.role]}</Badge></span>
+      </Row>
+      <Row label="Members">
+        <span className="hk-mono">{w.member_count}</span>
+      </Row>
+    </dl>
+  );
+}
+
+function Telephony() {
+  const q = useGetWorkspace();
+  if (q.isPending) return <Skeleton height={32} />;
+  if (q.isError) return <p className="set__note" role="alert">Couldn&apos;t load the telephony mode.</p>;
+  return q.data.telephony_mode === "twilio" ? (
+    <span data-testid="telephony-status">Twilio (live calls)</span>
+  ) : (
+    <span data-testid="telephony-status">Simulated calls (no Twilio connected)</span>
+  );
+}
+
+function Members() {
+  const q = useListMembers();
+  const me = useGetWorkspace();
+  const ws = useWorkspaces();
+  const admin = me.data?.role === "admin";
+  return (
+    <div className="set__body">
+      {q.isPending ? (
+        <Skeleton height={120} />
+      ) : q.isError ? (
+        <p className="set__note" role="alert">Couldn&apos;t load members.</p>
+      ) : (
+        <div className="set__tablewrap">
+          <table className="set__table" aria-label="Members">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Email</th>
+                <th scope="col">Role</th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.map((m) => (
+                <tr key={m.id}>
+                  <th scope="row">{m.name ?? "Unnamed"}</th>
+                  <td>{m.email ?? "-"}</td>
+                  <td>
+                    <Badge tone={ROLE_TONE[m.role]}>{ROLE_LABEL[m.role]}</Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {admin ? (
+        <div className="set__actions">
+          <Button variant="secondary" icon="users" onClick={ws.openOrganisationProfile}>
+            Invite and manage
+          </Button>
+          {!ws.isOrganisation ? <span className="set__note">You&apos;re in a personal workspace. Switch to an organisation to invite people.</span> : null}
+        </div>
+      ) : (
+        <p className="set__note">Only admins can invite people or change roles.</p>
+      )}
+      <InviteDialog />
+    </div>
+  );
+}
 
 function Row({ label, children, note }: { label: string; children: React.ReactNode; note?: string }) {
   return (
@@ -85,28 +171,27 @@ export function SettingsView() {
 
         <Frame label="Workspace" labelIndex="003">
           <div className="set__body">
-            <dl className="set__rows">
-              <Row label="Name">{WORKSPACE_NAME}</Row>
-              <Row label="Plan" note="Plan details aren't available from the API yet.">
-                <Badge>Not shown yet</Badge>
-              </Row>
-            </dl>
+            <WorkspaceDetails />
             <h3 className="set__sub">Usage this week</h3>
             <Usage />
           </div>
         </Frame>
 
-        <Frame label="Telephony" labelIndex="004">
+        <Frame label="Members" labelIndex="004">
+          <Members />
+        </Frame>
+
+        <Frame label="Telephony" labelIndex="005">
           <div className="set__body">
             <dl className="set__rows">
-              <Row label="Calls" note="The API doesn't report whether Twilio is connected, so this assumes simulated calls.">
-                <span data-testid="telephony-status">Simulated calls (no Twilio connected)</span>
+              <Row label="Calls">
+                <Telephony />
               </Row>
             </dl>
           </div>
         </Frame>
 
-        <Frame label="Danger zone" labelIndex="005">
+        <Frame label="Danger zone" labelIndex="006">
           <div className="set__body set__danger">
             <div>
               <p className="set__name">Delete workspace</p>

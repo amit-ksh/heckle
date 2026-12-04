@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, CallLoader, Eyebrow, Field, Frame, Icon, Verdict } from "@heckle/ui";
 import { ApiError } from "@/lib/api/client";
+import { ForbiddenNotice, requiredRole, usePermissions } from "@/lib/auth/permissions";
 import { useAuthoriseAgent, useCreateAgent, useGetAgentTestCall, useTestAgentCall, useUpdateAgent } from "@/lib/api/hooks";
 import { toE164 } from "@/lib/phone";
 import { SelectField, TextAreaField } from "./controls";
@@ -34,6 +35,8 @@ export function NewAgentFlow() {
   const update = useUpdateAgent(agentId);
   const authorise = useAuthoriseAgent(agentId);
   const testCall = useTestAgentCall(agentId);
+  const perms = usePermissions();
+  const mayAuthorise = perms.can("admin");
 
   // Step 1
   const [name, setName] = useState("");
@@ -190,9 +193,16 @@ export function NewAgentFlow() {
                   </span>
                 ) : null}
               </div>
-              {step2Error ? <Notice message={step2Error.message} code={step2Error.code} /> : null}
+              {!mayAuthorise ? (
+                <div className="notice" role="status" data-testid="ask-admin">
+                  <p>
+                    <b>Ask an admin.</b> Only admins can authorise a number for test calls.
+                  </p>
+                </div>
+              ) : null}
+              {requiredRole(authorise.error) ? <ForbiddenNotice error={authorise.error} /> : step2Error ? <Notice message={step2Error.message} code={step2Error.code} /> : null}
               <div className="row">
-                <Button type="submit" variant="primary" arrow loading={authorise.isPending}>
+                <Button type="submit" variant="primary" arrow loading={authorise.isPending} disabled={!mayAuthorise} title={mayAuthorise ? undefined : perms.why("admin")}>
                   {step >= 3 ? "Update authorisation" : "Authorise"}
                 </Button>
               </div>

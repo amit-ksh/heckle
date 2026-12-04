@@ -233,8 +233,9 @@ describe("gauntlet editor", () => {
 describe("hecklers library", () => {
   it("opens a detail drawer with traits, what it tests and sample behaviour", async () => {
     renderWithClient(<HecklersLibrary />);
-    const list = await screen.findByRole("list", { name: "Hecklers" });
-    expect(within(list).getAllByRole("listitem")).toHaveLength(7);
+    const behaviour = await screen.findByRole("list", { name: "Behaviour hecklers" });
+    expect(within(behaviour).getAllByRole("listitem")).toHaveLength(7);
+    expect(within(screen.getByRole("list", { name: "Security hecklers" })).getAllByRole("listitem")).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "Details for The Interrupter" }));
     const drawer = await screen.findByRole("dialog", { name: "The Interrupter details" });
     expect(within(drawer).getByText("Barge-in, overlapping speech, and impatience.")).toBeInTheDocument();

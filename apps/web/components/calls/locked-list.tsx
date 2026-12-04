@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { Badge, Button, Eyebrow, Frame, Verdict } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { SelectField } from "@/components/agents/controls";
 import { RESULT_LABEL, VerifyResult } from "@/components/locked/verify-result";
 import { useVersionOptions, versionName } from "@/components/locked/use-versions";
@@ -61,6 +62,7 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
 
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const { can } = usePermissions();
 
   return (
     <Frame className="lk" ticks={false}>
@@ -84,9 +86,11 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
         </div>
       </dl>
       <div className="lk__actions">
-        <Button variant={open ? "secondary" : "primary"} icon="check" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
-          Verify on version…
-        </Button>
+        {can("tester") ? (
+          <Button variant={open ? "secondary" : "primary"} icon="check" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
+            Verify on version…
+          </Button>
+        ) : null}
         <Button as={Link} href={`/findings`} variant="ghost" size="s">
           See the finding
         </Button>

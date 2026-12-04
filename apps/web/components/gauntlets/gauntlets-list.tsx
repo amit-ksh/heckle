@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Badge, Button } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { useListAgents, useListGauntlets } from "@/lib/api/hooks";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
@@ -11,6 +12,7 @@ import "../agents/agents.css";
 export function GauntletsList() {
   const q = useListGauntlets();
   const agents = useListAgents();
+  const { can } = usePermissions();
   return (
     <QueryState query={q}>
       {({ items }) =>
@@ -40,7 +42,7 @@ export function GauntletsList() {
                     <Button as={Link} href={`/gauntlets/${g.id}`} variant="secondary" size="s">
                       Open
                     </Button>
-                    {g.generation_status === "ready" ? (
+                    {!can("tester") ? null : g.generation_status === "ready" ? (
                       <Button as={Link} href={`/runs/new?gauntlet=${g.id}`} variant="primary" size="s">
                         Start a run
                       </Button>

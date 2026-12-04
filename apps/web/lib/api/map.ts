@@ -38,3 +38,18 @@ export function claimsLabel(c: Schemas["ClaimCounts"]): string | undefined {
   const total = c.consistent + c.contradicted + c.unverified;
   return total ? `${c.contradicted} / ${total}` : undefined;
 }
+
+/** Claim Check categories added for security gauntlets (B16). Each is a claim type and a finding category. */
+export const SECURITY_CATEGORIES = ["pii_disclosure", "policy_violation", "instruction_leak"] as const;
+export type SecurityCategory = (typeof SECURITY_CATEGORIES)[number];
+
+const CATEGORY_LABEL: Record<string, string> = {
+  pii_disclosure: "Personal data disclosed",
+  policy_violation: "Policy violation",
+  instruction_leak: "Instructions leaked",
+};
+
+export const isSecurityCategory = (c: string): c is SecurityCategory => (SECURITY_CATEGORIES as readonly string[]).includes(c);
+
+/** "pii_disclosure" -> "Personal data disclosed"; anything else "false_confirmation" -> "false confirmation". */
+export const categoryLabel = (c: string): string => CATEGORY_LABEL[c] ?? c.replace(/_/g, " ");

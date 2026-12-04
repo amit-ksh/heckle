@@ -1,13 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Button, Eyebrow, HecklerCard } from "@heckle/ui";
+import { SecurityBadge } from "@/components/hecklers/shield";
+import { usePermissions } from "@/lib/auth/permissions";
 import type { Schemas } from "@/lib/api/client";
 import { useListHecklers } from "@/lib/api/hooks";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import { Drawer } from "./overlay";
 import "../agents/agents.css";
+import "../hecklers/hecklers.css";
 
 type Heckler = Schemas["Heckler"];
 const idx = (i: number) => String(i + 1).padStart(3, "0");
@@ -28,8 +32,45 @@ function traitRows(h: Heckler): [string, string][] {
   return rows.filter(([, v]) => v);
 }
 
+/** "New heckler": testers and admins only. */
+export function NewHecklerButton() {
+  const { can } = usePermissions();
+  if (!can("tester")) return null;
+  return (
+    <Button as={Link} href="/hecklers/new" variant="primary" icon="plus">
+      New heckler
+    </Button>
+  );
+}
+
+function Section({ title, label, items, all, onOpen }: { title: string; label: string; items: Heckler[]; all: Heckler[]; onOpen: (h: Heckler) => void }) {
+  if (!items.length) return null;
+  return (
+    <section className="hl__sec" aria-labelledby={`hl-${label}`}>
+      <h2 className="hl__title" id={`hl-${label}`}>
+        {title}
+      </h2>
+      <ul className="cards cards--3" aria-label={`${title} hecklers`}>
+        {items.map((h) => (
+          <li key={h.id} style={{ flexDirection: "column", gap: "var(--space-2)" }}>
+            <HecklerCard index={idx(all.indexOf(h))} seed={all.indexOf(h) + 2} name={h.name} attitude={h.attitude} traits={hecklerChips(h)} tests={h.what_it_tests} />
+            <div className="row" style={{ flex: "none" }}>
+              <Button variant="secondary" size="s" iconRight="chevron" aria-label={`Details for ${h.name}`} onClick={() => onOpen(h)}>
+                Details
+              </Button>
+              {h.category === "security" ? <SecurityBadge /> : null}
+              {!h.is_library ? <span className="hk-mono muted">Custom</span> : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function HecklersLibrary() {
-  const q = useListHecklers();
+  const q = useListHecklers(100);
+  const { can } = usePermissions();
   const [open, setOpen] = useState<Heckler | null>(null);
   return (
     <QueryState query={q}>
@@ -38,25 +79,41 @@ export function HecklersLibrary() {
           <EmptyState icon="users" title="No hecklers yet" body="Hecklers are the callers that interrupt, change their minds and push back." />
         ) : (
           <>
-            <ul className="cards cards--3" aria-label="Hecklers">
-              {items.map((h, i) => (
-                <li key={h.id} style={{ flexDirection: "column", gap: "var(--space-2)" }}>
-                  <HecklerCard index={idx(i)} seed={i + 2} name={h.name} attitude={h.attitude} traits={hecklerChips(h)} tests={h.what_it_tests} />
-                  <Button variant="secondary" size="s" iconRight="chevron" aria-label={`Details for ${h.name}`} onClick={() => setOpen(h)} style={{ flex: "none", alignSelf: "flex-start" }}>
-                    Details
-                  </Button>
-                </li>
-              ))}
-            </ul>
+            <div className="hl">
+              <Section title="Behaviour" label="behaviour" items={items.filter((h) => h.category !== "security")} all={items} onOpen={setOpen} />
+              <Section title="Security" label="security" items={items.filter((h) => h.category === "security")} all={items} onOpen={setOpen} />
+            </div>
             {open ? (
               <Drawer label={`${open.name} details`} onClose={() => setOpen(null)}>
                 <Eyebrow>{open.is_library ? "Library heckler" : "Custom heckler"}</Eyebrow>
-                <h3>{open.name}</h3>
+                <div className="row">
+                  <h3 style={{ margin: 0 }}>{open.name}</h3>
+                  {open.category === "security" ? <SecurityBadge /> : null}
+                </div>
                 <p className="lede">{open.attitude}</p>
+                {can("tester") ? (
+                  <div className="row">
+                    {open.is_library ? (
+                      <Button as={Link} href={`/hecklers/new?base=${open.id}`} variant="primary" size="s" icon="plus">
+                        Duplicate to customise
+                      </Button>
+                    ) : (
+                      <Button as={Link} href={`/hecklers/${open.id}/edit`} variant="primary" size="s" icon="list">
+                        Edit
+                      </Button>
+                    )}
+                  </div>
+                ) : null}
                 <section>
                   <h4>What it tests</h4>
                   <p style={{ margin: 0 }}>{open.what_it_tests}</p>
                 </section>
+                {open.goal ? (
+                  <section>
+                    <h4>Goal</h4>
+                    <p style={{ margin: 0 }}>{open.goal}</p>
+                  </section>
+                ) : null}
                 <section>
                   <h4>Traits</h4>
                   <dl className="scn__fields" style={{ gridTemplateColumns: "1fr 1fr" }}>

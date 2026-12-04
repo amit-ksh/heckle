@@ -2,10 +2,13 @@
 
 import { runLabel } from "@/components/runs/format";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, Eyebrow, Field, Frame, LiveStatus } from "@heckle/ui";
+import { ForbiddenNotice, usePermissions } from "@/lib/auth/permissions";
+import { ConfirmDialog } from "@/components/gauntlets/overlay";
 import { ApiError, type Schemas } from "@/lib/api/client";
-import { useCreateAgentVersion, useGetAgent, useListAgentVersions, useListGauntlets, useListRuns } from "@/lib/api/hooks";
+import { useCreateAgentVersion, useDeleteAgent, useGetAgent, useListAgentVersions, useListGauntlets, useListRuns } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
@@ -60,6 +63,41 @@ function NewVersion({ agent }: { agent: Schemas["Agent"] }) {
   );
 }
 
+/** Admin only. Confirms first; a 403 or 409 from the server is shown in plain words. */
+function DeleteAgent({ agent, allowed, hint }: { agent: Schemas["Agent"]; allowed: boolean; hint: string }) {
+  const router = useRouter();
+  const del = useDeleteAgent();
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <>
+      <Button variant="danger" icon="cross" disabled={!allowed} title={allowed ? undefined : hint} onClick={() => setConfirm(true)}>
+        Delete agent
+      </Button>
+      {confirm ? (
+        <ConfirmDialog
+          danger
+          title={`Delete ${agent.name}?`}
+          body="This removes the agent, its versions and gauntlets. Past runs are kept in your history only if the server allows it."
+          confirmLabel="Delete agent"
+          onCancel={() => setConfirm(false)}
+          onConfirm={() =>
+            del.mutate(agent.id, {
+              onSuccess: () => router.push("/agents"),
+              onSettled: () => setConfirm(false),
+            })
+          }
+        />
+      ) : null}
+      {del.isError ? (
+        <div role="alert" style={{ flexBasis: "100%" }}>
+          <ForbiddenNotice error={del.error} />
+          {del.error instanceof ApiError && del.error.status !== 403 ? <p className="hk-field__error">{del.error.message}</p> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export function AgentDetail({ id }: { id: string }) {
   const agent = useGetAgent(id);
   const runs = useListRuns();
@@ -80,6 +118,8 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
   const gauntletList = [...(gauntlets.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
   const versionList = [...(versions.data?.items ?? [])].sort((x, y) => y.created_at.localeCompare(x.created_at));
   const latestGauntlet = gauntletList.find((g) => g.generation_status === "ready")?.id;
+  const { can, why } = usePermissions();
+  const mayEdit = can("tester");
   return (
           <>
             <PageHeader
@@ -91,9 +131,12 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                 <>
                   <span className="hk-mono">{a.phone_number}</span>
                   {a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : null}
-                  <Button as={Link} href={latestGauntlet ? `/runs/new?gauntlet=${latestGauntlet}` : `/runs/new?agent=${a.id}`} variant="primary" arrow>
-                    Start a run
-                  </Button>
+                  {mayEdit ? (
+                    <Button as={Link} href={latestGauntlet ? `/runs/new?gauntlet=${latestGauntlet}` : `/runs/new?agent=${a.id}`} variant="primary" arrow>
+                      Start a run
+                    </Button>
+                  ) : null}
+                  <DeleteAgent agent={a} allowed={can("admin")} hint={why("admin")} />
                 </>
               }
             />
@@ -126,7 +169,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                   ) : (
                     <p className="muted">No versions yet.</p>
                   )}
-                  <NewVersion agent={a} />
+                  {mayEdit ? <NewVersion agent={a} /> : null}
                 </div>
               </Frame>
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
@@ -152,7 +195,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                   ) : (
                     <p className="muted">No gauntlets for this agent yet.</p>
                   )}
-                  <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" />
+                  {mayEdit ? <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" /> : null}
                 </div>
               </Frame>
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
