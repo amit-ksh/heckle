@@ -1042,6 +1042,25 @@
         "title": "ClaimOutcome",
         "type": "string"
       },
+      "DailySpend": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "spend_cents": {
+            "title": "Spend Cents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "spend_cents"
+        ],
+        "title": "DailySpend",
+        "type": "object"
+      },
       "ErrorBody": {
         "properties": {
           "code": {
@@ -2533,6 +2552,14 @@
         ],
         "title": "Page[RunSummary]",
         "type": "object"
+      },
+      "Plan": {
+        "enum": [
+          "free",
+          "pro",
+          "team"
+        ],
+        "type": "string"
       },
       "PublicHeckle": {
         "properties": {
@@ -4432,6 +4459,47 @@
           "contradicted"
         ],
         "title": "WorkspaceStats",
+        "type": "object"
+      },
+      "WorkspaceUsage": {
+        "properties": {
+          "credits_granted": {
+            "title": "Credits Granted",
+            "type": "integer"
+          },
+          "credits_remaining": {
+            "title": "Credits Remaining",
+            "type": "integer"
+          },
+          "credits_used": {
+            "title": "Credits Used",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "reset_at": {
+            "format": "date-time",
+            "title": "Reset At",
+            "type": "string"
+          },
+          "spend_per_day": {
+            "items": {
+              "$ref": "#/components/schemas/DailySpend"
+            },
+            "title": "Spend Per Day",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan",
+          "credits_granted",
+          "credits_used",
+          "credits_remaining",
+          "reset_at",
+          "spend_per_day"
+        ],
+        "title": "WorkspaceUsage",
         "type": "object"
       },
       "WorkspaceView": {
@@ -10091,6 +10159,72 @@
           }
         ],
         "summary": "Get Workspace Stats",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspace/usage": {
+      "get": {
+        "operationId": "getWorkspaceUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "ClerkBearer": []
+          }
+        ],
+        "summary": "Get Workspace Usage",
         "tags": [
           "workspace"
         ]
