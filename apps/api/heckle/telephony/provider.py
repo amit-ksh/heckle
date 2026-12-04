@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 import httpx
+from twilio.base.exceptions import TwilioRestException  # type: ignore[import-untyped]
 from twilio.http.http_client import TwilioHttpClient  # type: ignore[import-untyped]
 from twilio.rest import Client  # type: ignore[import-untyped]
 
@@ -52,49 +53,21 @@ class TwilioTelephony:
         self.client = client or Client(*self.auth, http_client=TwilioHttpClient(timeout=10))
 
     async def place_call(self, call: DialCall) -> str:
-        token = issue_call_token(
-            self.settings,
-            call.id,
-            call.persona,
-            workspace_id=call.workspace_id,
-            max_seconds=call.max_seconds,
-            identity_name=call.identity_name,
-        )
-        url = self.settings.gateway_public_wss.rstrip("/") + "/relay/" + token
-        # Build TwiML as XML so callback and relay URLs are encoded safely.
-        document = Element("Response")
-        if not call.connection_check:
-            profile_attributes = {}
-            if call.heckler:
-                profile_attributes["speechTimeout"] = str(
-                    speech_timeout_ms(call.heckler.dials.patience)
-                )
-                if call.heckler.voice:
-                    profile_attributes.update(
-                        ttsProvider="Google", voice=call.heckler.voice, ttsLanguage="en-US"
-                    )
-            SubElement(
-                SubElement(document, "Connect"),
-                "ConversationRelay",
-                {
-                    "url": url,
-                    "partialPrompts": "true",
-                    "includeInPrompt": "turn-state",
-                    **profile_attributes,
-                },
-            )
-        else:
-            SubElement(document, "Hangup")
         query = urlencode({"workspace_id": call.workspace_id, "call_id": call.id})
         base = self.settings.public_base_url.rstrip("/")
         placed = await asyncio.to_thread(
             self.client.calls.create,
             to=normalise_number(call.phone),
             from_=self.settings.twilio_caller_id,
-            twiml=tostring(document, encoding="unicode"),
+            url=f"{base}/twilio/answer?{query}",
+            method="POST",
+            machine_detection=self.settings.twilio_machine_detection,
             record=not call.connection_check,
             recording_channels="dual",
+            recording_track="both",
+            trim="do-not-trim",
             recording_status_callback=f"{base}/twilio/recording?{query}",
+            recording_status_callback_event=["completed", "absent"],
             status_callback=f"{base}/twilio/status?{query}",
             status_callback_event=["initiated", "ringing", "answered", "completed"],
             time_limit=call.max_seconds,
@@ -103,7 +76,17 @@ class TwilioTelephony:
         return cast(str, placed.sid)
 
     async def hang_up(self, provider_call_id: str) -> None:
-        await asyncio.to_thread(self.client.calls(provider_call_id).update, status="completed")
+        call = self.client.calls(provider_call_id)
+        try:
+            await asyncio.to_thread(call.update, status="completed")
+        except TwilioRestException as exc:
+            if exc.code != 21220:
+                raise
+            status = (await asyncio.to_thread(call.fetch)).status
+            if status in ("queued", "ringing", "initiated"):
+                await asyncio.to_thread(call.update, status="canceled")
+            elif status == "in-progress":
+                await asyncio.to_thread(call.update, status="completed")
 
     async def fetch_recording(self, provider_call_id: str) -> bytes | None:
         recordings = await asyncio.to_thread(
@@ -118,10 +101,40 @@ class TwilioTelephony:
         if not re.fullmatch(r"RE[0-9a-fA-F]{32}", sid):
             raise ValueError("Invalid recording SID")
         url = f"https://api.twilio.com/2010-04-01/Accounts/{self.auth[0]}/Recordings/{sid}.wav"
-        async with httpx.AsyncClient(auth=self.auth, timeout=30) as http:
+        async with httpx.AsyncClient(auth=self.auth, timeout=30, follow_redirects=True) as http:
             response = await http.get(url, params={"RequestedChannels": 2})
             response.raise_for_status()
             return response.content
+
+
+def answer_twiml(settings: Settings, call: DialCall | None) -> str:
+    document = Element("Response")
+    if call is None or call.connection_check:
+        SubElement(document, "Hangup")
+    else:
+        token = issue_call_token(
+            settings,
+            call.id,
+            call.persona,
+            workspace_id=call.workspace_id,
+            max_seconds=call.max_seconds,
+            identity_name=call.identity_name,
+        )
+        attributes = {
+            "url": f"{settings.gateway_public_wss.rstrip('/')}/relay/{token}",
+            "partialPrompts": "true",
+            "includeInPrompt": "turn-state",
+            "dtmfDetection": "true",
+            "reportInputDuringAgentSpeech": "speech",
+        }
+        if call.heckler:
+            attributes["speechTimeout"] = str(speech_timeout_ms(call.heckler.dials.patience))
+            if call.heckler.voice:
+                attributes.update(
+                    ttsProvider="Google", voice=call.heckler.voice, ttsLanguage="en-US"
+                )
+        SubElement(SubElement(document, "Connect"), "ConversationRelay", attributes)
+    return tostring(document, encoding="unicode")
 
 
 def create_provider(

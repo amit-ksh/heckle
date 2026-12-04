@@ -1,5 +1,7 @@
 """Validate persisted call evidence and append its analysis."""
 
+import asyncio
+from datetime import UTC, datetime
 from statistics import median
 from typing import Any
 
@@ -11,13 +13,23 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from heckle.api import schemas as s
 from heckle.api.call_data import call_view
 from heckle.core.config import Settings
-from heckle.core.ids import new_id
 from heckle.core.logging import timing
 from heckle.domain import models as m
 from heckle.domain.repo import CallRepository, RunRepository, WorkspaceScopedRepository
-from heckle.judge.analysis import Citation, analyse_events, ordered_evidence
+from heckle.evidence.audio import SNIPPET_PAD_MS, Recording, align_turns, read_wav
+from heckle.gateway.events import Event
+from heckle.judge.analysis import (
+    AudioSpan,
+    Citation,
+    Result,
+    Turn,
+    analyse_events,
+    ordered_evidence,
+    transcript_turns,
+)
 from heckle.llm import FakeLLMClient, LLMClient
 from heckle.llm.usage import collect_usage
+from heckle.storage import get_audio, put_audio
 from heckle.tools.relay_simulator import ScriptedJudge
 from heckle.workers.costs import record_costs
 from heckle.workers.orchestrator import consume_events
@@ -26,17 +38,83 @@ from heckle.workers.status import set_status
 log = structlog.get_logger(__name__)
 
 
-def receipt(citations: list[Citation]) -> dict[str, Any]:
+def receipt(citations: list[Citation], snippets: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    ordered = ordered_evidence(citations)
+    selected = {c.turn_id: snippets[c.turn_id] for c in ordered if c.turn_id in snippets}
     return (
         {
             "evidence": [
-                {"turn_id": c.turn_id, "quote": c.quote, "offset_ms": c.at_ms}
-                for c in ordered_evidence(citations)
+                {"turn_id": c.turn_id, "quote": c.quote, "offset_ms": c.at_ms} for c in ordered
             ]
         }
+        | ({"snippets": selected} if selected else {})
         if citations
         else {}
     )
+
+
+def recording_alignment(
+    events: list[Event], turns: list[Turn], metrics: dict[str, Any]
+) -> dict[str, AudioSpan]:
+    segments = {
+        speaker: [AudioSpan.model_validate(span) for span in spans]
+        for speaker, spans in metrics["speech_segments"].items()
+    }
+    offset = 0
+    if (recording_start := metrics.get("recording_start")) and (
+        relay_start := events[0].data.get("started_at")
+    ):
+        offset = round(
+            (
+                datetime.fromisoformat(relay_start) - datetime.fromisoformat(recording_start)
+            ).total_seconds()
+            * 1000
+        )
+    return align_turns(turns, segments, offset)
+
+
+def align_truth(events: list[Event], turns: list[Turn], spans: dict[str, AudioSpan]) -> list[Event]:
+    aligned = []
+    for event in events:
+        if event.type == "truth_change":
+            turn = next(
+                (
+                    t
+                    for t in turns
+                    if t.speaker == "heckler" and t.start_ms <= event.offset_ms <= t.end_ms
+                ),
+                None,
+            )
+            if turn and (span := spans.get(turn.id)):
+                event = event.model_copy(
+                    update={"offset_ms": span.start_ms, "data": event.data | {"at": span.start_ms}}
+                )
+        aligned.append(event)
+    return aligned
+
+
+def save_snippets(
+    settings: Settings, workspace_id: str, id: str, recording: Recording, result: Result
+) -> dict[str, dict[str, Any]]:
+    cited = {
+        citation.turn_id
+        for checked in result.claims
+        if checked.receipt_valid and checked.outcome is not None
+        for citation in ordered_evidence([checked.source, *checked.evidence])
+    } | {
+        citation.turn_id
+        for verdict in result.dimension_verdicts
+        for citation in ordered_evidence(verdict.evidence)
+    }
+    snippets = {}
+    for turn in result.transcript:
+        if turn.id in cited:
+            start = max(0, turn.start_ms - SNIPPET_PAD_MS)
+            end = min(recording.duration_ms, turn.end_ms + SNIPPET_PAD_MS)
+            key = f"snippets/{workspace_id}/{id}/{turn.id}.wav"
+            put_audio(settings, key, recording.snippet(start, end))
+            snippets[turn.id] = {"key": key, "start_ms": start, "end_ms": end}
+    return snippets
 
 
 async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
@@ -51,6 +129,18 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
             return
         events = await consume_events(session, redis, call, settings)
         scenario = call.scenario_snapshot
+        ended_at = call.ended_at
+        recording_key = call.recording_key
+        timelines = WorkspaceScopedRepository(session, workspace_id, m.Timeline)
+        existing = await timelines.page(None, 1, m.Timeline.call_id == id)
+        metrics = dict(existing[0].metrics) if existing else {}
+        turn_ids = {
+            row.payload["relay_seq"]: f"trn_{row.id.split('_', 1)[1]}"
+            for row in await WorkspaceScopedRepository(session, workspace_id, m.CallEvent).list(
+                m.CallEvent.call_id == id, m.CallEvent.type == "turn"
+            )
+            if "relay_seq" in row.payload
+        }
         run = await RunRepository(session, workspace_id).get(call.run_id)
         assert run is not None
         version = await WorkspaceScopedRepository(session, workspace_id, m.AgentVersion).get(
@@ -73,9 +163,40 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 )
         return
     connection_check = scenario.get("connection_check")
+    expects_recording = settings.telephony_mode == "twilio" and not connection_check
+    waiting = (
+        ended_at is not None
+        and (datetime.now(UTC) - ended_at).total_seconds() < settings.recording_wait_seconds
+    )
+    if expects_recording and not metrics and waiting and ctx["job_try"] < 26:
+        ctx["retry_reason"] = "waiting_for_recording"
+        raise Retry(defer=5)
     if not connection_check and (not events or events[-1].type != "end") and ctx["job_try"] < 6:
         ctx["retry_reason"] = "missing_end_event"
         raise Retry(defer=1)
+    audio_timeline = None
+    recording = None
+    if expects_recording and events and metrics.get("evidence_timing") == "audio" and recording_key:
+        relay_turns = transcript_turns(events, turn_ids)
+        audio_timeline = recording_alignment(events, relay_turns, metrics) or None
+        if audio_timeline:
+            try:
+                recording = await asyncio.to_thread(
+                    lambda: read_wav(get_audio(settings, recording_key))
+                )
+            except Exception as exc:
+                if waiting and ctx["job_try"] < 26:
+                    raise Retry(defer=5) from exc
+                audio_timeline = None
+                metrics["evidence_timing_reason"] = "recording_unavailable"
+            else:
+                events = align_truth(events, relay_turns, audio_timeline)
+        else:
+            metrics["evidence_timing_reason"] = "recording_unaligned"
+    if expects_recording and audio_timeline is None:
+        reason = metrics.get("evidence_timing_reason", "recording_timeout")
+        metrics = {"evidence_timing": "relay_events", "evidence_timing_reason": reason}
+
     result = None
     if not connection_check and events and events[0].type == "setup":
         try:
@@ -84,12 +205,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     events,
                     ScriptedJudge("") if scripted else llm,
                     offline=scripted,
-                    audio_timeline=None
-                    if (
-                        events[0].data["simulated"]
-                        or scenario.get("heckler", {}).get("category") == "security"
-                    )
-                    else {},
+                    audio_timeline=audio_timeline,
                     scenario={
                         key: scenario[key]
                         for key in (
@@ -103,18 +219,28 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                         if key in scenario
                     }
                     | {"agent_description": version.description, "agent_prompt": version.prompt},
-                    turn_ids={event.seq: new_id("trn") for event in events if event.type == "turn"},
+                    turn_ids=turn_ids,
                 )
         except Exception as exc:
             log.warning("judge_analysis_failed", error_type=type(exc).__name__)
-            if ctx["job_try"] < 6:
-                raise Retry(defer=ctx["job_try"]) from exc
+            if ctx["job_try"] < 6 or (expects_recording and waiting and ctx["job_try"] < 29):
+                raise Retry(defer=min(5, ctx["job_try"])) from exc
         finally:
             if usage.input_tokens or usage.output_tokens:
                 async with sessions.begin() as session:
                     call = await CallRepository(session, workspace_id).get(id, lock=True)
                     if call is not None:
                         await record_costs(session, call, settings, smart_attempt=usage)
+    snippets: dict[str, dict[str, Any]] = {}
+    if result is not None and recording is not None:
+        try:
+            snippets = await asyncio.to_thread(
+                save_snippets, settings, workspace_id, id, recording, result
+            )
+        except Exception as exc:
+            if ctx["job_try"] < 6 or (waiting and ctx["job_try"] < 29):
+                raise Retry(defer=2) from exc
+            metrics["evidence_timing_reason"] = "snippet_storage_failed"
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)
         if call is None or call.status != m.CallStatus.JUDGING:
@@ -130,10 +256,11 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
         explanation = "Complete, aligned evidence was unavailable."
         citations: list[Citation] = []
         contradicted: dict[str, tuple[m.Claim, m.Finding]] = {}
+        turns = []
+        changes = []
         if result is not None:
             turns = result.transcript
             lags = result.relay_latency_ms["agent"]
-            changes = []
             for event in result.truth_ledger:
                 if event.type == "truth_change":
                     turn = next(
@@ -154,19 +281,14 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                                 "offset_ms": event.offset_ms,
                             }
                         )
-            await WorkspaceScopedRepository(session, workspace_id, m.Timeline).add(
-                call_id=id,
-                turns=[turn.model_dump(mode="json") for turn in turns],
-                truth_ledger=changes,
-                metrics={
-                    "summary": result.summary,
-                    "latency_p50_ms": round(median(lags)) if lags else None,
-                    "longest_silence_ms": max(lags, default=None),
-                    "overlap_count": 0,
-                    "interrupt_attempts": result.interrupt_attempts,
-                    "evidence_timing": result.evidence_timing,
-                },
-            )
+            metrics = {
+                "summary": result.summary,
+                "latency_p50_ms": round(median(lags)) if lags else None,
+                "longest_silence_ms": max(lags, default=None),
+                "overlap_count": 0,
+                "interrupt_attempts": result.interrupt_attempts,
+                "evidence_timing": result.evidence_timing,
+            } | metrics
             outcome = result.verdict
             for checked in result.claims:
                 if not checked.receipt_valid or checked.outcome is None:
@@ -180,7 +302,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     type=checked.category or "action_or_fact",
                     outcome=checked.outcome,
                     reasoning=checked.reasoning,
-                    receipt=receipt(evidence),
+                    receipt=receipt(evidence, snippets),
                 )
                 if checked.outcome == m.ClaimOutcome.CONTRADICTED:
                     finding = await findings.add(
@@ -200,6 +322,17 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     explanation = (
                         "The agent read back details consistent with the caller's request."
                     )
+        if metrics or turns:
+            timelines = WorkspaceScopedRepository(session, workspace_id, m.Timeline)
+            existing = await timelines.page(None, 1, m.Timeline.call_id == id)
+            timeline = (
+                existing[0]
+                if existing
+                else await timelines.add(call_id=id, turns=[], truth_ledger=[], metrics={})
+            )
+            timeline.turns = [turn.model_dump(mode="json") for turn in turns]
+            timeline.truth_ledger = changes
+            timeline.metrics = metrics
         verdicts = WorkspaceScopedRepository(session, workspace_id, m.Verdict)
         model = "fake" if scripted else settings.llm_smart_model
         for dimension in result.dimension_verdicts if result is not None else ():
@@ -213,7 +346,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 severity=severity,
                 confidence=dimension.confidence,
                 validated=bool(dimension.evidence),
-                receipt=receipt(dimension.evidence),
+                receipt=receipt(dimension.evidence, snippets),
                 judge_version=run.judge_version,
                 judge_model=model,
             )
@@ -254,7 +387,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
             explanation=explanation,
             severity=m.Severity.HIGH if outcome == m.VerdictOutcome.FAIL else None,
             confidence=None,
-            receipt=receipt(citations),
+            receipt=receipt(citations, snippets),
             validated=bool(citations),
             judge_version=run.judge_version,
             judge_model=model,

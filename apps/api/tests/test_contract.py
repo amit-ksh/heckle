@@ -56,6 +56,7 @@ OPERATIONS = {
     "/public/heckles/{id}": {"get": "getPublicHeckle"},
     "/public/heckles/{id}/claim": {"post": "claimPublicHeckle"},
     "/twilio/status": {"post": "receiveTwilioStatus"},
+    "/twilio/answer": {"post": "receiveTwilioAnswer"},
     "/twilio/recording": {"post": "receiveTwilioRecording"},
     "/relay/{call_token}": {"x-websocket": "relayConversation"},
 }

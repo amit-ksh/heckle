@@ -85,7 +85,10 @@ async def usage(session: AsyncSession, grant: m.CreditGrant) -> tuple[int, list[
             func.date(func.timezone("UTC", at)).label("day"),
             func.ceil(
                 func.greatest(
-                    func.sum(ledger.twilio_minutes).filter(m.Call.ended_at.is_not(None)), 0
+                    func.sum(ledger.twilio_minutes).filter(
+                        m.Call.ended_at.is_not(None), m.Call.status != m.CallStatus.VOICEMAIL
+                    ),
+                    0,
                 )
             ).label("credits"),
             func.sum(ledger.twilio_cost + ledger.llm_cost).label("cost"),

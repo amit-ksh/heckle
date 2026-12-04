@@ -254,6 +254,11 @@ def configured_heckler(snapshot: dict[str, Any]) -> HecklerConfig | None:
     return None
 
 
+def scenario_persona(snapshot: dict[str, Any]) -> PersonaId:
+    traits = snapshot.get("heckler", {}).get("traits", {})
+    return "interrupter" if traits.get("interruptions") else "mind_changer"
+
+
 def speech_timeout_ms(patience: int) -> int:
     return 600 + 100 * patience
 

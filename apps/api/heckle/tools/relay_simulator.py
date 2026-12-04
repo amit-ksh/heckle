@@ -164,7 +164,13 @@ def simulate(
 
         def send_prompt(text: str, state: str = "end") -> None:
             socket.send_json(
-                {"type": "prompt", "voicePrompt": text, "last": state == "end", "turnState": state}
+                {
+                    "type": "prompt",
+                    "voicePrompt": text,
+                    "last": state == "end",
+                    "turnState": state,
+                    "lang": "en-US",
+                }
             )
 
         def receive_turn() -> str | None:
@@ -178,7 +184,15 @@ def simulate(
                 if message["last"]:
                     return "".join(chunks)
 
-        socket.send_json({"type": "setup", "callSid": call_id})
+        socket.send_json(
+            {
+                "type": "setup",
+                "callSid": call_id,
+                "sessionId": "VX" + "0" * 32,
+                "accountSid": "AC" + "0" * 32,
+                "customParameters": {},
+            }
+        )
         if not silent:
             send_prompt(GREETING)
         attempted = False

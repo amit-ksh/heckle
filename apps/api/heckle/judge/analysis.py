@@ -229,6 +229,14 @@ async def analyse_call(
     return result
 
 
+def transcript_turns(events: list[Event], turn_ids: dict[int, str] | None) -> list[Turn]:
+    return [
+        Turn(id=turn_ids[event.seq] if turn_ids is not None else f"turn-{event.seq}", **event.data)
+        for event in events
+        if event.type == "turn"
+    ]
+
+
 async def analyse_events(
     events: list[Event],
     llm: LLMClient,
@@ -255,11 +263,7 @@ async def analyse_events(
         "invalid_message",
         "disconnected",
     }
-    turns = [
-        Turn(id=turn_ids[event.seq] if turn_ids is not None else f"turn-{event.seq}", **event.data)
-        for event in events
-        if event.type == "turn"
-    ]
+    turns = transcript_turns(events, turn_ids)
     receipt_turns = {
         turn.id: (
             turn
@@ -468,7 +472,7 @@ async def analyse_events(
         end_reason=end_reason,
         duration_ms=end.offset_ms,
         summary=summary,
-        transcript=turns,
+        transcript=[receipt_turns.get(turn.id, turn) for turn in turns],
         truth_ledger=truth,
         truth_change_correct=None
         if not changes

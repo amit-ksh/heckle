@@ -1,0 +1,39 @@
+# Heckle API
+
+See [RUNNING.md](RUNNING.md) for local Postgres, Redis, and worker setup.
+
+## Twilio Console
+
+1. Under **Account Dashboard**, copy the Account SID and Auth Token for the account that owns the caller ID. Use live credentials for the smoke call.
+2. Under **Phone Numbers > Manage > Active numbers**, select a voice-capable Twilio number. If needed, use **Phone Numbers > Manage > Buy a number** and select one with Voice capability. On a trial account, add and verify the destination under **Phone Numbers > Manage > Verified Caller IDs**. [Twilio Voice trial setup](https://www.twilio.com/docs/usage/trials/try-out-voice)
+3. Under **Communications > Voice > Settings > Privacy & Security**, accept the predictive and generative AI/ML features addendum and save to enable Conversation Relay. On the same page, enable **HTTP Basic authentication for media access** and save. [Conversation Relay onboarding](https://www.twilio.com/docs/voice/conversationrelay/onboarding) · [Authentication for voice recordings](https://help.twilio.com/articles/55716443330203)
+4. Under **Communications > Voice > Settings > Geo permissions**, enable the authorised destination country if it is disabled. [Voice geographic permissions](https://help.twilio.com/articles/55716436867739)
+
+Heckle supplies the answer, status, and recording callbacks through the outbound Calls API. The signed `/twilio/answer` endpoint serves the ConversationRelay TwiML. The API requests recording from answer with both tracks on separate channels and no silence trimming. A TwiML App and inbound number webhook are unnecessary for this outbound flow. [Twilio Calls API](https://www.twilio.com/docs/voice/api/call-resource)
+
+## Environment
+
+Set the API, gateway, and workers to use the same database, Redis namespace, and Twilio settings. Expose the API over HTTPS and the gateway over WSS with a publicly trusted certificate. Use the external hostnames even when a reverse proxy forwards traffic internally. `PUBLIC_BASE_URL` serves `/twilio/answer`, `/twilio/status`, and `/twilio/recording`. `GATEWAY_PUBLIC_WSS` serves `/relay/{call_token}`. Both hosts must serve `/health/ready` over HTTPS for the smoke preflight.
+
+| Key | Value |
+| --- | --- |
+| `TELEPHONY_MODE` | `twilio` for real calls. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Live account credentials. The token authenticates Twilio callbacks and recording downloads. |
+| `TWILIO_CALLER_ID` | Voice-capable Twilio caller ID in E.164. |
+| `TWILIO_MACHINE_DETECTION` | `Enable` by default. `DetectMessageEnd` waits for the machine greeting to finish. |
+| `PUBLIC_BASE_URL`, `GATEWAY_PUBLIC_WSS` | Public `https://` and `wss://` base URLs. |
+| `RELAY_TOKEN_SECRET` | Shared random secret of at least 32 bytes for relay tokens and signed local audio. |
+| `TELEPHONY_PRICE_PER_MINUTE_CENTS` | Price per started minute, default `25`. `CallDuration` takes precedence over `RecordingDuration`. Voicemail is excluded from workspace credit usage. |
+| `RECORDING_WAIT_SECONDS` | Seconds judging waits for audio evidence, default `45`. |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Private recording and snippet storage. Signed playback links expire after five minutes. |
+| `ENVIRONMENT`, `RECORDINGS_DIR` | With `ENVIRONMENT=dev` and no R2 configuration, write WAVs to `RECORDINGS_DIR` (default `recordings`). The API and analysis worker need access to the same directory. |
+| `LLM_PROVIDER`, `GEMINI_API_KEY`, `LLM_FAST_MODEL`, `LLM_SMART_MODEL` | Configure the live heckler and judge as described in [RUNNING.md](RUNNING.md). |
+| `TWILIO_SMOKE_WORKSPACE_ID`, `TWILIO_SMOKE_AGENT_VERSION_ID`, `TWILIO_SMOKE_SCENARIO_ID` | Workspace, agent version, and single scenario to use for a smoke call. The workspace must have attested ownership or permission for the destination. |
+
+Apply the database migration with `uv run alembic upgrade head`, then start the API, dial worker, and analysis worker. With credentials configured, run from `apps/api`:
+
+```sh
+uv run python -m heckle.tools.twilio_smoke --to <authorised-e164-number>
+```
+
+The tool checks configuration and public readiness, then submits one ordinary run for the configured scenario. It prints the call status, measured duration, agent latency percentiles, and snippet count. Offline tests mock Twilio HTTP and generate their own dual-channel audio. The evidence worker uses `ffmpeg` and `webrtcvad` when available and supports PCM WAV and energy-based speech detection with the Python standard library.

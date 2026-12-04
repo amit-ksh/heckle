@@ -9,6 +9,7 @@ from arq import Retry
 from arq.connections import ArqRedis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from twilio.base.exceptions import TwilioRestException  # type: ignore[import-untyped]
 
 from heckle.core.config import Settings
 from heckle.core.logging import timing
@@ -20,13 +21,13 @@ from heckle.domain.repo import (
     WorkspaceScopedRepository,
 )
 from heckle.gateway.events import Event
-from heckle.gateway.heckler import PersonaId, configured_heckler
+from heckle.gateway.heckler import configured_heckler, scenario_persona
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient
 from heckle.llm.usage import TokenUsage
 from heckle.telephony.numbers import NumberError, normalise_number
-from heckle.telephony.provider import DialCall, create_provider
+from heckle.telephony.provider import DialCall, TwilioTelephony, create_provider
 from heckle.workers.costs import record_costs, reserve_cost
 from heckle.workers.limits import release, reserve
 from heckle.workers.queue import enqueue
@@ -177,15 +178,11 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     ctx["retry_reason"] = "rate_or_concurrency_limit"
                     raise Retry(defer=0.25)
                 leased_phone = phone
-                traits = call.scenario_snapshot.get("heckler", {}).get("traits", {})
-                persona: PersonaId = (
-                    "interrupter" if traits.get("interruptions") else "mind_changer"
-                )
                 request = DialCall(
                     id=id,
                     workspace_id=workspace_id,
                     phone=phone,
-                    persona=persona,
+                    persona=scenario_persona(call.scenario_snapshot),
                     max_seconds=seconds,
                     simulated_agent_bug=call.scenario_snapshot.get(
                         "simulated_agent_bug",
@@ -228,6 +225,8 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     assert call is not None
                     call.twilio_call_sid = sid
                 deadline = monotonic() + request.max_seconds + 5
+                if settings.telephony_mode == "twilio":
+                    deadline += min(30, request.max_seconds)
                 while True:
                     async with sessions.begin() as session:
                         call = await CallRepository(session, workspace_id).get(id, lock=True)
@@ -245,10 +244,10 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
             m.CallStatus.TIMED_OUT,
             m.CallStatus.INTERRUPTED_BY_INFRA,
         }:
-            try:
+            if settings.telephony_mode == "twilio":
+                await enqueue(redis, "hang_up_call", workspace_id, id, queue=ctx["queue_name"])
+            else:
                 await provider.hang_up(sid)
-            except Exception:
-                log.warning("provider_hangup_failed", call_id=id)
     finally:
         if leased_phone is not None:
             await release(redis, workspace_id, leased_phone, id, prefix=settings.redis_key_prefix)
@@ -259,3 +258,26 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
         await consume_events(session, redis, call, settings)
         if call.status == m.CallStatus.JUDGING:
             await enqueue(redis, "judge", workspace_id, id, queue=ctx["queue_name"])
+
+
+async def hang_up_call(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
+    settings: Settings = ctx["settings"]
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    if settings.telephony_mode != "twilio":
+        return
+    async with sessions.begin() as session:
+        call = await CallRepository(session, workspace_id).get(id, lock=True)
+        if not call or call.status not in {
+            m.CallStatus.CANCELLED,
+            m.CallStatus.TIMED_OUT,
+            m.CallStatus.INTERRUPTED_BY_INFRA,
+        }:
+            return
+        sid = call.twilio_call_sid
+    if sid:
+        try:
+            await TwilioTelephony(settings).hang_up(sid)
+        except (OSError, TwilioRestException) as exc:
+            if ctx["job_try"] >= 3:
+                raise
+            raise Retry(defer=ctx["job_try"]) from exc

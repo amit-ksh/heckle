@@ -137,7 +137,7 @@ async def test_signed_twilio_duration_is_charged_once(api, sessions):
     client, headers, _, settings = api
     app = client._transport.app
     app.state.settings = settings.model_copy(
-        update={"telephony_mode": "twilio", "telephony_cents_per_minute": 40}
+        update={"telephony_mode": "twilio", "telephony_price_per_minute_cents": 40}
     )
     sid = "CA" + "9" * 32
     async with sessions.begin() as session:
@@ -161,11 +161,11 @@ async def test_signed_twilio_duration_is_charged_once(api, sessions):
         response = await client.post(path, data=data, headers={"X-Twilio-Signature": signature})
         assert response.status_code == 200, response.text
     view = (await client.get(f"/runs/{run.id}", headers=headers())).json()
-    assert view["actual_cost_cents"] == view["calls"][0]["actual_cost_cents"] == 60
+    assert view["actual_cost_cents"] == view["calls"][0]["actual_cost_cents"] == 80
     async with sessions() as session:
         (ledger,) = await WorkspaceScopedRepository(session, workspace.id, m.CostLedger).list(
             m.CostLedger.call_id == call.id
         )
         assert ledger.twilio_minutes == Decimal("1.5")
-        assert ledger.twilio_cost == Decimal("0.60")
+        assert ledger.twilio_cost == Decimal("0.80")
         assert ledger.llm_tokens == 0

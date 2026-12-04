@@ -18,7 +18,7 @@ from heckle.llm import FakeLLMClient, create_llm_client
 from heckle.workers.alerts import deliver_alert
 from heckle.workers.generation import generate, regenerate
 from heckle.workers.judging import judge
-from heckle.workers.orchestrator import dial
+from heckle.workers.orchestrator import dial, hang_up_call
 from heckle.workers.queue import ANALYSIS_QUEUE, QUEUE
 from heckle.workers.recordings import store_recording
 
@@ -97,7 +97,8 @@ def worker_options(
                 func(logged_job(generate), max_tries=3, timeout=120),
                 func(logged_job(regenerate), max_tries=3, timeout=120),
                 func(logged_job(store_recording), max_tries=3, timeout=120, keep_result=0),
-                func(logged_job(judge), max_tries=6, timeout=180),
+                func(logged_job(hang_up_call), max_tries=3, timeout=15),
+                func(logged_job(judge), max_tries=32, timeout=180),
                 func(logged_job(deliver_alert), max_tries=10, timeout=25, keep_result=0),
             ]
         ),

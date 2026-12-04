@@ -203,7 +203,7 @@ async def test_real_calls_reserve_then_debit_per_call(api, sessions):
     usage = (await client.get("/workspace/usage", headers=auth)).json()
     assert usage["credits_used"] == 30
     assert usage["credits_remaining"] == 0
-    assert sum(day["spend_cents"] for day in usage["spend_per_day"]) == 701
+    assert sum(day["spend_cents"] for day in usage["spend_per_day"]) == 750
     assert (await submit(60)).status_code == 429
     settings.telephony_mode = "simulated"
     assert (await submit(180)).status_code == 202

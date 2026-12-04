@@ -19,6 +19,7 @@ def test_relay_requires_twilio_signature_and_rejects_reused_call_token(tmp_path:
     settings = Settings(
         _env_file=None,
         twilio_auth_token="fake-twilio-secret",
+        twilio_account_sid="AC" + "8" * 32,
         relay_token_secret="test-relay-key-long-enough-for-hs256",
     )
     app = create_app(settings)
@@ -38,7 +39,7 @@ def test_relay_requires_twilio_signature_and_rejects_reused_call_token(tmp_path:
     )
     path = f"/relay/{token}"
     signature = RequestValidator(settings.twilio_auth_token.get_secret_value()).compute_signature(
-        f"{settings.gateway_public_wss}{path}",
+        f"{settings.gateway_public_wss}{path}/",
         {},
     )
     with TestClient(app) as client:
@@ -48,9 +49,37 @@ def test_relay_requires_twilio_signature_and_rejects_reused_call_token(tmp_path:
                 pytest.fail("Unsigned relay reached the WebSocket handshake")
         headers = {"X-Twilio-Signature": signature}
         with client.websocket_connect(path, headers=headers) as connection:
-            connection.send_json({"type": "setup", "callSid": call_sid})
-            connection.send_json({"type": "prompt", "voicePrompt": "Hello", "last": True})
-            assert connection.receive_json()["type"] == "text"
+            connection.send_json(
+                {
+                    "type": "setup",
+                    "callSid": call_sid,
+                    "accountSid": settings.twilio_account_sid,
+                    "sessionId": "VX" + "0" * 32,
+                    "parentCallSid": "",
+                    "customParameters": {},
+                }
+            )
+            connection.send_json(
+                {
+                    "type": "prompt",
+                    "voicePrompt": "",
+                    "lang": "en-US",
+                    "last": False,
+                    "turnState": "start",
+                }
+            )
+            connection.send_json(
+                {
+                    "type": "prompt",
+                    "voicePrompt": "Hello",
+                    "lang": "en-US",
+                    "last": True,
+                    "turnState": "end",
+                }
+            )
+            first = connection.receive_json()
+            assert first["type"] == "text" and isinstance(first["last"], bool)
+            assert first.keys() == {"type", "token", "last"}
             connection.send_json({"type": "dtmf", "digit": "1"})
             connection.send_json({"type": "error", "description": "Test relay error"})
             connection.send_json(
@@ -63,7 +92,8 @@ def test_relay_requires_twilio_signature_and_rejects_reused_call_token(tmp_path:
             for _ in range(3):
                 connection.send_json({"type": "prompt", "voicePrompt": "Okay", "last": True})
                 assert connection.receive_json()["type"] == "text"
-            assert connection.receive_json()["type"] == "end"
+            end = connection.receive_json()
+            assert end["type"] == "end" and '"reason"' in end["handoffData"]
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect(path, headers=headers):
                 pytest.fail("Reused call token reached the WebSocket handshake")
