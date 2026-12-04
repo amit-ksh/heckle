@@ -1,0 +1,26 @@
+name: Heckle CI gate
+description: Replay an agent's locked tests and fail the job on regressions or errors.
+inputs:
+  api-url:
+    description: Base URL of the Heckle API.
+    required: true
+  api-key:
+    description: Workspace API key with CI access.
+    required: true
+  agent-id:
+    description: Heckle agent ID.
+    required: true
+  timeout-minutes:
+    description: Maximum time to wait for the check.
+    default: '10'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        HECKLE_API_URL: ${{ inputs.api-url }}
+        HECKLE_API_KEY: ${{ inputs.api-key }}
+        HECKLE_AGENT_ID: ${{ inputs.agent-id }}
+        HECKLE_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        HECKLE_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: python3 "$GITHUB_ACTION_PATH/check.py"

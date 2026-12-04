@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     billing_default_plan: Literal["free", "pro", "team"] = "free"
     clerk_jwks_url: str = ""
     clerk_webhook_secret: SecretStr = SecretStr("")
+    api_key_pepper: SecretStr = SecretStr("")
+    environment: str = "production"
     telephony_mode: Literal["simulated", "twilio"] = "simulated"
     global_calls_per_second: PositiveInt = 1
     target_concurrent_calls: PositiveInt = 3
@@ -50,6 +52,7 @@ class Settings(BaseSettings):
     estimated_cents_per_minute: PositiveInt = 25
     telephony_cents_per_minute: NonNegativeInt = 25
     public_base_url: str = "http://localhost:8000"
+    public_web_url: str = "http://localhost:3000"
     gateway_public_wss: str = "wss://localhost:8001"
     r2_endpoint: str = ""
     r2_access_key_id: SecretStr = SecretStr("")

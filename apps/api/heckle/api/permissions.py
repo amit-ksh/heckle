@@ -58,6 +58,8 @@ def billing_claims(
     # Missing, unknown, and ambiguous plans receive the default allowance.
     selected = cast(Plan, next(iter(plans))) if len(plans) == 1 else "free"
     enabled = scoped_slugs(features, organization=organization).intersection(FEATURE_PLANS)
+    if selected != "team":
+        enabled.difference_update(("ci_gate", "alerts"))
     return selected, frozenset(cast(Feature, slug) for slug in enabled)
 
 

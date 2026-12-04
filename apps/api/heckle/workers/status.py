@@ -8,10 +8,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.call_data import CONNECTION_FAILURES
+from heckle.api.call_data import CONNECTION_FAILURES, call_views
 from heckle.core.config import Settings
 from heckle.domain import models as m
+from heckle.domain.ci import check_result, receipt_headline, run_url
 from heckle.domain.repo import CallRepository, RunRepository, WorkspaceScopedRepository
+from heckle.workers.alerts import matching_channels, notify_low_credits, queue_delivery
 from heckle.workers.costs import record_costs
 from heckle.workers.queue import QUEUE, enqueue
 
@@ -82,6 +84,7 @@ async def set_status(
     run = await RunRepository(session, call.workspace_id).get(call.run_id, lock=True)
     assert run is not None
     was_ended = call.ended_at is not None
+    billed = False
     call.status = status
     if answered and call.started_at is None:
         call.started_at = datetime.now(UTC)
@@ -95,6 +98,7 @@ async def set_status(
                 elif call.started_at:
                     seconds = Decimal(str((call.ended_at - call.started_at).total_seconds()))
             await record_costs(session, call, settings, twilio_seconds=max(Decimal(0), seconds))
+            billed = seconds > 0
     if status in CONNECTION_FAILURES and status != m.CallStatus.CANCELLED:
         await session.execute(
             update(m.Verification)
@@ -122,6 +126,114 @@ async def set_status(
     if status == m.CallStatus.JUDGING:
         await enqueue(redis, "judge", call.workspace_id, call.id, queue=queue)
     await publish(redis, call.workspace_id, run.id, events, prefix=settings.redis_key_prefix)
+    if billed:
+        await notify_low_credits(session, redis, settings, call.workspace_id)
+    if run.status == "done" or (verdict and verdict.verdict == m.VerdictOutcome.FAIL):
+        await notify_call_alerts(session, redis, settings, run, calls, call, verdict)
+
+
+async def notify_call_alerts(
+    session: AsyncSession,
+    redis: ArqRedis,
+    settings: Settings,
+    run: m.Run,
+    calls: list[m.Call],
+    call: m.Call,
+    verdict: s.CallVerdictEvent | None,
+) -> None:
+    workspace_id = run.workspace_id
+    run_channels = []
+    ci_channels = []
+    if run.status == "done":
+        run_channels = await matching_channels(session, settings, workspace_id, "run.failed")
+        ci_channels = await matching_channels(session, settings, workspace_id, "ci_check.failed")
+    regressions = []
+    if verdict and verdict.verdict == m.VerdictOutcome.FAIL:
+        regressions = await matching_channels(
+            session, settings, workspace_id, "locked_test.regressed"
+        )
+    if not (run_channels or ci_channels or regressions):
+        return
+
+    views = await call_views(
+        session, workspace_id, calls if run_channels or ci_channels else [call]
+    )
+    failures = {
+        view.id: receipt_headline(view) for view in views if view.verdict == m.VerdictOutcome.FAIL
+    }
+    if not failures:
+        return
+    version = await WorkspaceScopedRepository(session, workspace_id, m.AgentVersion).get(
+        run.agent_version_id
+    )
+    assert version is not None
+    agent = await WorkspaceScopedRepository(session, workspace_id, m.Agent).get(version.agent_id)
+    assert agent is not None
+    payload = {
+        "agent": agent.name,
+        "agent_id": agent.id,
+        "run_id": run.id,
+        "details_url": run_url(settings, run.id),
+    }
+    for channel in run_channels:
+        await queue_delivery(
+            session,
+            redis,
+            settings,
+            channel,
+            "run.failed",
+            run.id,
+            {
+                **payload,
+                "title": "Heckle run failed",
+                "receipt_headline": next(iter(failures.values())),
+            },
+        )
+    if regressions and call.id in failures:
+        replays = await WorkspaceScopedRepository(session, workspace_id, m.Verification).list(
+            m.Verification.after_call_id == call.id,
+        )
+        for replay in replays:
+            for channel in regressions:
+                await queue_delivery(
+                    session,
+                    redis,
+                    settings,
+                    channel,
+                    "locked_test.regressed",
+                    replay.id,
+                    {
+                        **payload,
+                        "title": "Locked test regressed",
+                        "locked_test_id": replay.locked_test_id,
+                        "receipt_headline": failures[call.id],
+                    },
+                )
+    if ci_channels:
+        checks = await WorkspaceScopedRepository(session, workspace_id, m.CiCheck).page(
+            None,
+            1,
+            m.CiCheck.run_id == run.id,
+        )
+        if checks:
+            status, results, _ = check_result(run, calls, views)
+            if status == "failed":
+                headline = next(r.receipt_headline for r in results if r.status == "regressed")
+                for channel in ci_channels:
+                    await queue_delivery(
+                        session,
+                        redis,
+                        settings,
+                        channel,
+                        "ci_check.failed",
+                        checks[0].id,
+                        {
+                            **payload,
+                            "title": "Heckle CI check failed",
+                            "ci_check_id": checks[0].id,
+                            "receipt_headline": headline,
+                        },
+                    )
 
 
 async def append_callback(
@@ -170,6 +282,8 @@ async def record_provider_status(
     ):
         if call.status in TERMINAL and duration_seconds is not None:
             await record_costs(session, call, settings, twilio_seconds=Decimal(duration_seconds))
+            if settings.telephony_mode == "twilio" and duration_seconds > 0:
+                await notify_low_credits(session, redis, settings, call.workspace_id)
         await set_status(
             session,
             redis,

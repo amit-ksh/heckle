@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from heckle.core.config import Settings
 from heckle.core.logging import configure_logging, timing
 from heckle.llm import FakeLLMClient, create_llm_client
+from heckle.workers.alerts import deliver_alert
 from heckle.workers.generation import generate, regenerate
 from heckle.workers.judging import judge
 from heckle.workers.orchestrator import dial
@@ -97,6 +98,7 @@ def worker_options(
                 func(logged_job(regenerate), max_tries=3, timeout=120),
                 func(logged_job(store_recording), max_tries=3, timeout=120, keep_result=0),
                 func(logged_job(judge), max_tries=6, timeout=180),
+                func(logged_job(deliver_alert), max_tries=10, timeout=25, keep_result=0),
             ]
         ),
         "redis_settings": RedisSettings.from_dsn(settings.redis_url),

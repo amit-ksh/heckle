@@ -8,11 +8,11 @@ from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
-from heckle.api.auth import Context, permit
+from heckle.api.auth import Context, RequestContext, permit
 from heckle.api.call_data import call_view, call_views, signed_audio
 from heckle.api.common import Cursor, Limit, lock_workspace, paginate, require
 from heckle.api.dependencies import Session
@@ -280,6 +280,41 @@ async def verification_view(session: AsyncSession, row: m.Verification) -> s.Ver
     )
 
 
+def locked_source_calls(workspace_id: str, agent_id: str) -> Select[str, str]:
+    return (
+        select(m.Finding.id.label("finding_id"), m.Call.id.label("call_id"))
+        .join(m.Call, m.Call.id == m.Finding.call_id)
+        .join(m.Run, m.Run.id == m.Call.run_id)
+        .join(m.AgentVersion, m.AgentVersion.id == m.Run.agent_version_id)
+        .where(
+            m.Finding.workspace_id == workspace_id,
+            m.Call.workspace_id == workspace_id,
+            m.Run.workspace_id == workspace_id,
+            m.AgentVersion.workspace_id == workspace_id,
+            m.AgentVersion.agent_id == agent_id,
+        )
+    )
+
+
+async def locked_replay(
+    session: AsyncSession, ctx: RequestContext, locked: m.LockedTest, before: m.Call
+) -> tuple[m.Scenario, dict[str, object], int]:
+    scenario = await require(
+        WorkspaceScopedRepository(session, ctx.workspace_id, m.Scenario), before.scenario_id
+    )
+    frozen = locked_view(locked)
+    heckler = await get_heckler(
+        session, ctx.workspace_id, frozen.scenario.heckler_id, include_deleted=True
+    )
+    require_heckler_features(ctx, heckler)
+    if locked.frozen_heckler.get("category") == "security":
+        require_feature(ctx.features, "security_pack")
+    snapshot = frozen.scenario.model_dump(mode="json")
+    snapshot.update(heckler_name=frozen.heckler_name, heckler=locked.frozen_heckler)
+    duration = min(frozen.scenario.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
+    return scenario, snapshot, duration
+
+
 @verification.get("/locked-tests", operation_id="listLockedTests")
 async def list_locked_tests(
     session: Session,
@@ -293,20 +328,11 @@ async def list_locked_tests(
     filters = []
     if agent_id is not None:
         await require(AgentRepository(session, workspace_id), agent_id)
-        source_findings = (
-            select(m.Finding.id)
-            .join(m.Call, m.Call.id == m.Finding.call_id)
-            .join(m.Run, m.Run.id == m.Call.run_id)
-            .join(m.AgentVersion, m.AgentVersion.id == m.Run.agent_version_id)
-            .where(
-                m.Finding.workspace_id == workspace_id,
-                m.Call.workspace_id == workspace_id,
-                m.Run.workspace_id == workspace_id,
-                m.AgentVersion.workspace_id == workspace_id,
-                m.AgentVersion.agent_id == agent_id,
+        filters.append(
+            m.LockedTest.source_finding_id.in_(
+                locked_source_calls(workspace_id, agent_id).with_only_columns(m.Finding.id)
             )
         )
-        filters.append(m.LockedTest.source_finding_id.in_(source_findings))
     rows, next_cursor = paginate(await repo.page(cursor, limit + 1, *filters), limit)
     rank = func.row_number().over(
         partition_by=m.Verification.locked_test_id,
@@ -369,22 +395,9 @@ async def verify_locked_test(
     if version.agent_id != old_version.agent_id or version.id == old_version.id:
         raise ApiError(422, "validation_error", "Choose a different version of the same agent")
     agent = await require(AgentRepository(session, workspace.id), version.agent_id)
-    scenario = await require(
-        WorkspaceScopedRepository(session, workspace.id, m.Scenario),
-        before.scenario_id,
-    )
-    frozen = locked_view(locked)
-    heckler = await get_heckler(
-        session, workspace.id, frozen.scenario.heckler_id, include_deleted=True
-    )
-    require_heckler_features(ctx, heckler)
-    if locked.frozen_heckler.get("category") == "security":
-        require_feature(ctx.features, "security_pack")
-    duration = min(frozen.scenario.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
+    scenario, snapshot, duration = await locked_replay(session, ctx, locked, before)
     estimate = estimate_run(settings, [duration], body.budget_cents)
     await admit(session, workspace, agent, estimate, settings, ctx.plan, [duration])
-    snapshot = frozen.scenario.model_dump(mode="json")
-    snapshot.update(heckler_name=frozen.heckler_name, heckler=locked.frozen_heckler)
     run = await queue_run(
         session,
         request,

@@ -135,3 +135,22 @@ normalized number. It will store the number under
 `heckle:verified-phone:<sha256(token)>` in Redis with a TTL. Intake checks that
 the token matches the requested number and consumes it once when accepting
 the call.
+
+## CI checks and alerts
+
+Apply migration `0008` with `uv run alembic upgrade head`. Set a stable,
+random `API_KEY_PEPPER` on every API instance before creating CI keys.
+Changing the pepper invalidates existing keys. Set `PUBLIC_WEB_URL` on the
+API and workers to the web app origin used for results and alerts.
+
+Team workspace admins can create CI keys and use the composite action in
+`examples/github-action`. Existing dial and analysis workers process CI
+runs. The analysis worker also delivers Slack and webhook alerts.
+`ENVIRONMENT=dev` allows private alert destinations for local testing.
+
+Webhook channels return their signing secret when created or changed from
+Slack to webhook. To verify `X-Heckle-Signature`, compute HMAC-SHA256 with
+that secret over the header timestamp, a dot, and the unmodified request body.
+Compare the hexadecimal digest to `v1` in constant time and check timestamp
+freshness. The webhook's `event`, `id`, and `workspace_id` identify the
+notification across delivery attempts.
