@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, SideNav, type SideNavProps } from "@heckle/ui";
 import { ThemeToggle } from "./theme-toggle";
+import { UsageMeter } from "@/components/billing/usage-meter";
 import { useListFindings, useListRuns } from "@/lib/api/hooks";
 import { NAV_GROUPS, TITLES, activeId } from "./nav";
 import { UserMenu } from "./user-menu";
@@ -31,7 +32,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="shell">
       <div className={`shell__nav${open ? " is-open" : ""}`}>
-        <SideNav groups={groups} active={active} workspace="Workspace" settingsHref="/settings" linkComponent={Link} footer={<WorkspaceSwitcher />} />
+        <SideNav groups={groups} active={active} workspace="Workspace" settingsHref="/settings" linkComponent={Link} footer={
+            <div className="nav-foot">
+              <UsageMeter compact />
+              <WorkspaceSwitcher />
+            </div>
+          }
+        />
       </div>
       {open ? <button type="button" className="shell__scrim" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <div className="shell__main">

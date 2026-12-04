@@ -3,6 +3,8 @@ import type { Schemas } from "@/lib/api/client";
 import { API_URL } from "@/lib/api/client";
 import * as fx from "./fixtures";
 import { getMockRole, resetMockRole, roleAtLeast } from "./role";
+import { getMockPlan, resetMockPlan } from "./plan";
+import { FEATURE_PLAN, planAllows, UPGRADE_PATH, type Feature } from "@/lib/billing/plans";
 
 /** Handlers only match the API origin, so Next.js' own /runs, /agents... requests are never intercepted. */
 const B = API_URL;
@@ -146,6 +148,25 @@ function publicHeckleStatus(id: string, st: { polls: number; fails: boolean }): 
 const forbidden = (need: S["Role"]) => json(fx.errorBody("forbidden", `This needs the ${need} role`, { required_role: need } as never), 403);
 const deny = (need: S["Role"]) => (roleAtLeast(getMockRole(), need) ? null : forbidden(need));
 
+/** Billing (B17): feature gates by plan, call credits (2 per mock call), and one real agent on Free. */
+const featureRequired = (feature: Feature) =>
+  json(
+    fx.errorBody("feature_required", "This feature is unavailable on your subscription", {
+      feature,
+      required_plan: FEATURE_PLAN[feature],
+      upgrade_url: UPGRADE_PATH,
+    } as never),
+    403,
+  );
+const needFeature = (feature: Feature) => (planAllows(getMockPlan(), feature) ? null : featureRequired(feature));
+const CREDITS_PER_CALL = 2;
+/** Credits spent by runs started in this session, on top of what the plan fixture has already used. */
+let runCredits = 0;
+const creditsRemaining = () => {
+  const u = fx.usageFor(getMockPlan());
+  return u.credits_remaining - runCredits;
+};
+
 /** Hecklers created in the app. Library hecklers are immutable. */
 let customHecklers: S["Heckler"][] = [];
 let heckleCount = 0;
@@ -184,6 +205,8 @@ export const resetMockState = () => {
   heckleCount = 0;
   deletedAgents = new Set();
   resetMockRole();
+  resetMockPlan();
+  runCredits = 0;
   verifications.clear();
   lockedIds = [];
   publicHeckles.clear();
@@ -251,6 +274,10 @@ export const handlers = [
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     const body = (await request.json()) as S["AuthorisationRequest"];
+    // Free allows one authorised real agent.
+    if (getMockPlan() === "free" && !a.authorisation && allAgents().some((x) => x.id !== a.id && x.authorisation)) {
+      return json(fx.errorBody("real_agent_limit", "The Free plan allows one authorized real agent", { limit: 1, upgrade_url: UPGRADE_PATH } as never), 403);
+    }
     const authorisation = { kind: body.kind, evidence: body.evidence ?? null, attested_by: "usr_mock", verified_at: null };
     return json(saveAgent({ ...a, authorisation } as S["Agent"]));
   }),
@@ -289,11 +316,14 @@ export const handlers = [
     return json({ id: String(params.call_id), agent_id: a.id, status: "done", answered: true } as S["TestCall"]);
   }),
   // The path contains a literal colon ("gauntlets:generate"); escape it so MSW doesn't read a param.
-  http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => {
+  http.post(`${B}/agents/:id/gauntlets\\:generate`, async ({ params, request }) => {
     const denied = deny("tester");
     if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
+    const gen = (await request.json().catch(() => ({}))) as S["GauntletGenerate"];
+    const gated = gen.focus === "security" || gen.focus === "mixed" ? needFeature("security_pack") : null;
+    if (gated) return gated;
     generatedFor.add(a.id);
     generationReads = 0;
     return json({ ...currentGauntlet(), agent_id: a.id }, 201);
@@ -365,6 +395,9 @@ export const handlers = [
     const denied = deny("tester");
     if (denied) return denied;
     const body = (await request.json()) as S["HecklerCreate"];
+    const base = body.base_heckler_id ? allHecklers().find((h) => h.id === body.base_heckler_id) : undefined;
+    const gated = needFeature("custom_hecklers") ?? (body.category === "security" || base?.category === "security" ? needFeature("security_pack") : null);
+    if (gated) return gated;
     const heckler = {
       base_heckler_id: null,
       dials: { patience: 5, interruption_rate: 0, mind_change_rate: 5, verbosity: 5, hostility: 0 },
@@ -384,6 +417,8 @@ export const handlers = [
   http.patch(`${B}/hecklers/:id`, async ({ params, request }) => {
     const denied = deny("tester");
     if (denied) return denied;
+    const gated = needFeature("custom_hecklers");
+    if (gated) return gated;
     const current = allHecklers().find((h) => h.id === params.id);
     if (!current) return notFound("Heckler");
     if (current.is_library) return json(fx.errorBody("forbidden", "Library hecklers can't be edited", { required_role: "admin" } as never), 403);
@@ -416,9 +451,14 @@ export const handlers = [
     const denied = deny("tester");
     if (denied) return denied;
     const body = (await request.json()) as S["RunCreate"];
+    const calls = (body.scenario_ids?.length ?? scenarioState.length) * (body.repeat ?? 1);
+    const needed = calls * CREDITS_PER_CALL;
+    const remaining = creditsRemaining();
+    if (needed > remaining) {
+      return json(fx.errorBody("insufficient_credits", "Not enough call credits for this run", { needed, remaining, upgrade_url: UPGRADE_PATH } as never), 429);
+    }
     if (!body.confirm) {
       // $1.00 and two minutes per call: the fixture run (5 calls) estimates $5.00 and ten minutes.
-      const calls = (body.scenario_ids?.length ?? scenarioState.length) * (body.repeat ?? 1);
       return json({
         kind: "estimate",
         call_count: calls,
@@ -427,6 +467,7 @@ export const handlers = [
         budget_cents: body.budget_cents,
       });
     }
+    runCredits += needed;
     return json({ ...fx.RUN, status: "queued" } as S["Run"]);
   }),
   http.get(`${B}/runs/:id`, ({ params }) => {
@@ -467,7 +508,7 @@ export const handlers = [
   }),
 
   // findings + locked tests
-  http.get(`${B}/findings`, () => json(page([currentFinding()]))),
+  http.get(`${B}/findings`, () => json(page([currentFinding(), fx.FINDING_SECURITY]))),
   http.patch(`${B}/findings/:id`, async ({ params, request }) => {
     const denied = deny("tester");
     if (denied) return denied;
@@ -499,7 +540,11 @@ export const handlers = [
   }),
 
   // workspace
-  http.get(`${B}/workspace`, () => json({ ...fx.WORKSPACE, role: getMockRole() })),
+  http.get(`${B}/workspace`, () => json({ ...fx.WORKSPACE, role: getMockRole(), plan: getMockPlan() })),
+  http.get(`${B}/workspace/usage`, () => {
+    const u = fx.usageFor(getMockPlan());
+    return json({ ...u, credits_used: u.credits_used + runCredits, credits_remaining: u.credits_remaining - runCredits });
+  }),
   http.get(`${B}/workspace/members`, () => json(fx.MEMBERS)),
   http.get(`${B}/workspace/stats`, () => json(workspaceStats())),
 

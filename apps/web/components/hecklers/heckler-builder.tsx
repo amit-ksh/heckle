@@ -15,6 +15,9 @@ import { QueryState } from "@/components/shell/query-state";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { useCreateHeckler, useDeleteHeckler, useListHecklerVoices, useListHecklers, usePreviewHeckler, useUpdateHeckler } from "@/lib/api/hooks";
 import { ForbiddenNotice, requiredRole, usePermissions } from "@/lib/auth/permissions";
+import { FeaturePrompt, RefusalPrompt } from "@/components/billing/upgrade-prompt";
+import { billingRefusal } from "@/lib/billing/refusal";
+import { usePlan } from "@/lib/billing/use-plan";
 import { DIAL_DEFS, dialReadout, type DialKey } from "./dials";
 import { BLANK_FACT, BLANK_FORM, formFrom, formFromBase, overrides, toBody, validate, type FormErrors, type HecklerForm, type OverrideKey } from "./form";
 import { SecurityBadge } from "./shield";
@@ -51,7 +54,10 @@ function Mark({ on }: { on: boolean }) {
 function Builder({ all, editing }: { all: Heckler[]; editing?: Heckler }) {
   const params = useSearchParams();
   const { can, why } = usePermissions();
-  const mayEdit = can("tester");
+  const { allows } = usePlan();
+  const roleOk = can("tester");
+  const planOk = allows("custom_hecklers");
+  const mayEdit = roleOk && planOk;
   const library = all.filter((h) => h.is_library);
 
   // A library heckler can't be edited: offer a copy instead.
@@ -75,10 +81,10 @@ function Builder({ all, editing }: { all: Heckler[]; editing?: Heckler }) {
   }
 
   const startBase = !editing ? library.find((h) => h.id === params.get("base")) : undefined;
-  return <Form key={editing?.id ?? startBase?.id ?? "new"} all={all} editing={editing} startBase={startBase} mayEdit={mayEdit} whyNot={why("tester")} />;
+  return <Form key={editing?.id ?? startBase?.id ?? "new"} all={all} editing={editing} startBase={startBase} mayEdit={mayEdit} roleOk={roleOk} planOk={planOk} whyNot={planOk ? why("tester") : "Custom hecklers need the Pro plan"} />;
 }
 
-function Form({ all, editing, startBase, mayEdit, whyNot }: { all: Heckler[]; editing?: Heckler; startBase?: Heckler; mayEdit: boolean; whyNot: string }) {
+function Form({ all, editing, startBase, mayEdit, roleOk, planOk, whyNot }: { all: Heckler[]; editing?: Heckler; startBase?: Heckler; mayEdit: boolean; roleOk: boolean; planOk: boolean; whyNot: string }) {
   const router = useRouter();
   const library = all.filter((h) => h.is_library);
   const voices = useListHecklerVoices();
@@ -143,6 +149,9 @@ function Form({ all, editing, startBase, mayEdit, whyNot }: { all: Heckler[]; ed
 
   const busy = create.isPending || update.isPending;
   const security = form.category === "security";
+  // The contract doesn't return a preview cost yet. When the API adds `cost_cents`, show it; until then keep the generic note.
+  const costCents = (preview.data as { cost_cents?: unknown } | undefined)?.cost_cents;
+  const previewCost = typeof costCents === "number" && Number.isFinite(costCents) ? `$${(costCents / 100).toFixed(costCents < 100 ? 3 : 2)}` : null;
   const turns = preview.data?.turns ?? [];
   const changes = preview.data?.truth_changes ?? [];
   const name = form.name.trim() || "Heckler";
@@ -171,7 +180,8 @@ function Form({ all, editing, startBase, mayEdit, whyNot }: { all: Heckler[]; ed
         }
       />
 
-      {!mayEdit ? (
+      {!planOk ? <FeaturePrompt feature="custom_hecklers" why="Build your own hecklers, with your own dials, truth facts and opening lines. Library hecklers stay free to use." /> : null}
+      {planOk && !roleOk ? (
         <div className="notice" role="status">
           <p>
             <b>Read-only.</b> Viewers can look but not change hecklers. Ask a tester or an admin.
@@ -179,7 +189,9 @@ function Form({ all, editing, startBase, mayEdit, whyNot }: { all: Heckler[]; ed
         </div>
       ) : null}
       {saveError ? (
-        requiredRole(saveError) ? (
+        billingRefusal(saveError) ? (
+          <RefusalPrompt error={saveError} />
+        ) : requiredRole(saveError) ? (
           <ForbiddenNotice error={saveError} />
         ) : (
           <div className="notice notice--error" role="alert">
@@ -317,10 +329,14 @@ function Form({ all, editing, startBase, mayEdit, whyNot }: { all: Heckler[]; ed
                 {dirty ? <span className="live-note">Saves your changes first.</span> : null}
               </div>
               <p className="hb__cost" data-testid="preview-cost">
-                Text only, up to 6 turns, using the fast model. No call is placed, but each preview counts toward your workspace usage.
+                {previewCost !== null
+                  ? `This preview cost ${previewCost}. Text only, up to 6 turns, and no call is placed.`
+                  : "Text only, up to 6 turns, using the fast model. No call is placed, but each preview counts toward your workspace usage."}
               </p>
               {preview.isError ? (
-                requiredRole(preview.error) ? (
+                billingRefusal(preview.error) ? (
+                  <RefusalPrompt error={preview.error} />
+                ) : requiredRole(preview.error) ? (
                   <ForbiddenNotice error={preview.error} />
                 ) : (
                   <div className="notice notice--error" role="alert">
@@ -461,7 +477,7 @@ function FactsTable({ form, onChange, error }: { form: HecklerForm; onChange: (r
                   </td>
                   <td>
                     <Button variant="ghost" size="s" icon="cross" aria-label={`Remove fact ${i + 1}`} onClick={() => onChange(rows.filter((_, n) => n !== i))}>
-                      Remove
+                      <span className="hb__sr">Remove</span>
                     </Button>
                   </td>
                 </tr>

@@ -7,6 +7,8 @@ import { ApiError } from "@/lib/api/client";
 import { ForbiddenNotice, requiredRole, usePermissions } from "@/lib/auth/permissions";
 import { useAuthoriseAgent, useCreateAgent, useGetAgentTestCall, useTestAgentCall, useUpdateAgent } from "@/lib/api/hooks";
 import { toE164 } from "@/lib/phone";
+import { RefusalPrompt } from "@/components/billing/upgrade-prompt";
+import { billingRefusal } from "@/lib/billing/refusal";
 import { SelectField, TextAreaField } from "./controls";
 import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
@@ -142,7 +144,7 @@ export function NewAgentFlow() {
             </SelectField>
           </div>
           <TextAreaField label="Agent prompt (optional)" value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={4} hint="Paste the system prompt if you have it. It sharpens the scenarios and the claim check." />
-          {step1Error && step1Error.code !== "validation_error" ? <Notice message={step1Error.message} code={step1Error.code} /> : null}
+          {billingRefusal(create.error ?? update.error) ? <RefusalPrompt error={create.error ?? update.error} /> : step1Error && step1Error.code !== "validation_error" ? <Notice message={step1Error.message} code={step1Error.code} /> : null}
           <div className="row">
             <Button type="submit" variant="primary" arrow loading={pending1}>
               {agentId ? "Save and continue" : "Continue"}
@@ -200,7 +202,7 @@ export function NewAgentFlow() {
                   </p>
                 </div>
               ) : null}
-              {requiredRole(authorise.error) ? <ForbiddenNotice error={authorise.error} /> : step2Error ? <Notice message={step2Error.message} code={step2Error.code} /> : null}
+              {billingRefusal(authorise.error) ? <RefusalPrompt error={authorise.error} /> : requiredRole(authorise.error) ? <ForbiddenNotice error={authorise.error} /> : step2Error ? <Notice message={step2Error.message} code={step2Error.code} /> : null}
               <div className="row">
                 <Button type="submit" variant="primary" arrow loading={authorise.isPending} disabled={!mayAuthorise} title={mayAuthorise ? undefined : perms.why("admin")}>
                   {step >= 3 ? "Update authorisation" : "Authorise"}

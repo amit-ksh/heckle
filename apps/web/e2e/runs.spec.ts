@@ -160,7 +160,7 @@ test.describe("findings and locked", () => {
     await page.getByRole("tab", { name: /Not a bug/ }).click();
     await expect(page.getByText("No findings with this status.")).toBeVisible();
     await page.getByRole("tab", { name: /^All/ }).click();
-    await page.getByRole("link", { name: /View receipt/ }).click();
+    await page.getByRole("link", { name: /View receipt/ }).first().click();
     await expect(page).toHaveURL(new RegExp(`/runs/${RUN_ID}/calls/${CALL_ID}\\?receipt=rcp_`));
     await expect(page.locator(".rc.is-open")).toBeVisible();
   });

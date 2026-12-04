@@ -107,7 +107,7 @@ describe("query hooks", () => {
     const { Wrap } = wrapper();
     const { result } = renderHook(() => hooks.useGetCall(fx.CALL_SUMMARIES[0].id), { wrapper: Wrap });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data?.claims.map((c) => c.outcome)).toEqual(["contradicted", "unverified", "consistent"]);
+    expect(result.current.data?.claims.map((c) => c.outcome)).toEqual(["contradicted", "unverified", "consistent", "contradicted"]);
     expect(result.current.data?.turns).toHaveLength(6);
   });
 

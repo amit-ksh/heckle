@@ -8,6 +8,7 @@ const LINKS = [
   { label: "Product", href: "#product" },
   { label: "Hecklers", href: "#hecklers" },
   { label: "Receipts", href: "#receipts" },
+  { label: "Pricing", href: "/pricing" },
 ];
 const INTRO_KEY = "heckle-logo-intro";
 

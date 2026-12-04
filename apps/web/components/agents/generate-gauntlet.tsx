@@ -7,6 +7,9 @@ import { ForbiddenNotice, requiredRole } from "@/lib/auth/permissions";
 import { SelectField } from "./controls";
 import { ApiError } from "@/lib/api/client";
 import { useGenerateGauntlet } from "@/lib/api/hooks";
+import { FeaturePrompt, RefusalPrompt } from "@/components/billing/upgrade-prompt";
+import { billingRefusal } from "@/lib/billing/refusal";
+import { usePlan } from "@/lib/billing/use-plan";
 import "./agents.css";
 
 type Focus = "behaviour" | "security" | "mixed";
@@ -30,6 +33,8 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
   const [opening, setOpening] = useState(false);
   const [focus, setFocus] = useState<Focus>("behaviour");
   const busy = gen.isPending || opening;
+  const secOk = usePlan().allows("security_pack");
+  const locked = focus !== "behaviour" && !secOk;
 
   useEffect(() => {
     if (!busy) return;
@@ -55,12 +60,13 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
     <div className="stack">
       <SelectField label="Focus" value={focus} onChange={(e) => setFocus(e.target.value as Focus)} hint={FOCUS_HINT[focus]}>
         <option value="behaviour">Behaviour</option>
-        <option value="security">Security</option>
-        <option value="mixed">Mixed</option>
+        <option value="security">{secOk ? "Security" : "Security (Pro)"}</option>
+        <option value="mixed">{secOk ? "Mixed" : "Mixed (Pro)"}</option>
       </SelectField>
       <div className="row">
         <Button
           variant={variant}
+          disabled={locked}
           icon="bolt"
           onClick={() =>
             gen.mutate(
@@ -78,8 +84,10 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
           {gen.isError ? "Try again" : label}
         </Button>
       </div>
+      {locked ? <FeaturePrompt feature="security_pack" why="Security gauntlets try prompt injection, data fishing and impersonation. Behaviour gauntlets stay on every plan." /> : null}
+      {gen.isError && billingRefusal(gen.error) ? <RefusalPrompt error={gen.error} /> : null}
       {gen.isError && requiredRole(gen.error) ? <ForbiddenNotice error={gen.error} /> : null}
-      {gen.isError && !requiredRole(gen.error) ? (
+      {gen.isError && !requiredRole(gen.error) && !billingRefusal(gen.error) ? (
         <div className="notice notice--error" role="alert">
           <Icon name="alert" size={16} />
           <p>{errorText(gen.error, "Couldn't generate a gauntlet.")}</p>

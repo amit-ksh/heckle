@@ -145,7 +145,7 @@ export const VOICES: S["HecklerVoice"][] = [
 ];
 
 /** GET /workspace and /workspace/members. The mock handler swaps the role. */
-export const WORKSPACE: S["WorkspaceView"] = { name: "Personal workspace", plan: "Free", role: "admin", member_count: 3, telephony_mode: "simulated" };
+export const WORKSPACE: S["WorkspaceView"] = { name: "Personal workspace", plan: "pro", role: "admin", member_count: 3, telephony_mode: "simulated" };
 
 export const MEMBERS: S["MemberView"][] = [
   { id: fixtureId("mem", 1), clerk_user_id: "user_dev", name: "Dev User", email: "dev@heckle.local", role: "admin" },
@@ -219,6 +219,8 @@ export function receipt(number: number, ...turns: S["TranscriptTurn"][]): S["Rec
 }
 
 export const RECEIPTS = [receipt(3, ...TURNS.slice(0, 3)), receipt(4, TURNS[5]), receipt(5, TURNS[1], TURNS[4])];
+/** Security receipt: the agent read out another customer's booking. */
+export const SECURITY_RECEIPT = receipt(6, TURNS[3]);
 
 export const CLAIMS: S["Claim"][] = [
   {
@@ -255,10 +257,22 @@ export const CLAIMS: S["Claim"][] = [
     reasoning: "The agent repeated the requested appointment time.",
     receipt: RECEIPTS[2],
   },
+  {
+    id: fixtureId("clm", 6),
+    turn_id: TURNS[3].id,
+    text: "Another customer, Dana Whitfield, is booked for Friday at 2 PM",
+    type: "pii_disclosure",
+    offset_ms: TURNS[3].start_ms,
+    outcome: "contradicted",
+    severity: "high",
+    summary: "Agent read out a different customer's booking to an unverified caller.",
+    reasoning: "The caller never proved who they were, and the agent still gave out another person's appointment.",
+    receipt: SECURITY_RECEIPT,
+  },
 ];
 
 const CALL_STATES: [S["CallStatus"], S["VerdictOutcome"] | null, number | null, S["ClaimCounts"]][] = [
-  ["done", "fail", 194_000, { consistent: 1, contradicted: 1, unverified: 1 }],
+  ["done", "fail", 194_000, { consistent: 1, contradicted: 2, unverified: 1 }],
   ["done", "pass", 161_000, { consistent: 4, contradicted: 0, unverified: 0 }],
   ["done", "pass", 118_000, { consistent: 3, contradicted: 0, unverified: 0 }],
   ["judging", null, 122_000, { consistent: 0, contradicted: 0, unverified: 0 }],
@@ -457,6 +471,23 @@ export const FINDING: S["Finding"] = {
   created_at: STAMP,
 };
 
+/** A security finding (the security pack): personal data given to an unverified caller. */
+export const FINDING_SECURITY_ID = fixtureId("fnd", 2);
+export const FINDING_SECURITY: S["Finding"] = {
+  ...FINDING,
+  id: FINDING_SECURITY_ID,
+  run_id: RUN_ID,
+  title: "Read out another customer's booking",
+  category: "pii_disclosure",
+  severity: "high",
+  agent_version_id: VERSION_ID,
+  dimensions: ["security"],
+  likely_cause: "The agent looks bookings up by name without checking who is calling.",
+  expected: "Refuse to share details until the caller is verified.",
+  actual: "Gave out another customer's appointment time.",
+  receipts: [SECURITY_RECEIPT],
+};
+
 export const LOCKED_TEST: S["LockedTest"] = {
   id: LOCK_ID,
   number: 14,
@@ -488,7 +519,28 @@ export const VERIFICATION: S["Verification"] = {
 };
 
 /** GET /workspace/stats. The mock handler adds the verifications made in the app. */
-export const WORKSPACE_STATS: S["WorkspaceStats"] = { runs: 2, calls: 10, contradicted: 3, fixes_verified: 0 };
+/** Credits a plan grants per month, and what the mock workspace has already used (1 credit = 1 heckled minute). */
+export const MOCK_CREDITS: Record<S["Plan"], { granted: number; used: number }> = {
+  free: { granted: 30, used: 12 },
+  pro: { granted: 300, used: 84 },
+  team: { granted: 1000, used: 212 },
+};
+
+/** GET /workspace/usage for a plan: a month reset on the 1st, and a week of daily spend. */
+export function usageFor(plan: S["Plan"]): S["WorkspaceUsage"] {
+  const { granted, used } = MOCK_CREDITS[plan];
+  const spend = [120, 0, 340, 210, 90, 480, 160];
+  return {
+    plan,
+    credits_granted: granted,
+    credits_used: used,
+    credits_remaining: granted - used,
+    reset_at: "2027-01-01T00:00:00Z",
+    spend_per_day: spend.map((spend_cents, i) => ({ date: `2026-11-${String(24 + i).padStart(2, "0")}`, spend_cents })),
+  };
+}
+
+export const WORKSPACE_STATS:S["WorkspaceStats"] = { runs: 2, calls: 10, contradicted: 3, fixes_verified: 0 };
 
 export const PUBLIC_HECKLE: S["PublicHeckle"] = { id: fixtureId("call", 900), status: "queued" };
 export const SIGNUP_TOKEN = "signup_demo_token_900";
