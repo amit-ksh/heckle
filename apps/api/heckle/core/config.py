@@ -1,12 +1,18 @@
 """Backend configuration from process environment and local dotenv files."""
 
+from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import PositiveInt, SecretStr
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+class TokenPrice(BaseModel):
+    input: Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
+    output: Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 
 
 class Settings(BaseSettings):
@@ -24,6 +30,7 @@ class Settings(BaseSettings):
     llm_fast_model: str = "gemini-flash-latest"
     llm_smart_model: str = "gemini-pro-latest"
     llm_timeout_seconds: PositiveInt = 30
+    llm_prices_per_million: dict[Literal["fast", "smart"], TokenPrice] = Field(default_factory=dict)
     clerk_issuer: str = ""
     clerk_audience: str = ""
     clerk_clock_skew_seconds: int = 5
@@ -38,6 +45,7 @@ class Settings(BaseSettings):
     free_concurrent_calls: PositiveInt = 5
     free_monthly_minutes: PositiveInt = 100
     estimated_cents_per_minute: PositiveInt = 25
+    telephony_cents_per_minute: NonNegativeInt = 25
     public_base_url: str = "http://localhost:8000"
     gateway_public_wss: str = "wss://localhost:8001"
     r2_endpoint: str = ""

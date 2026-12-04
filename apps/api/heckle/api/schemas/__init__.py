@@ -259,6 +259,7 @@ class CallSummary(Output):
     duration_ms: int | None
     started_at: datetime | None
     ended_at: datetime | None
+    actual_cost_cents: int | None = Field(default=None, exclude_if=lambda cost: cost is None)
 
 
 class RunSummary(Output):
@@ -353,6 +354,7 @@ class Claim(Output):
     id: Id
     turn_id: Id
     text: str
+    summary: str | None = Field(default=None, exclude_if=lambda text: text is None)
     type: str
     offset_ms: int
     outcome: ClaimOutcome
@@ -397,6 +399,9 @@ class Finding(Output):
     agent_version_id: Id
     title: str
     category: str
+    dimensions: list[str] = Field(
+        default_factory=list, exclude_if=lambda dimensions: not dimensions
+    )
     severity: Severity
     status: FindingStatus
     locked_test_id: Id | None = None

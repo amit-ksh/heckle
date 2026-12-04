@@ -127,16 +127,26 @@ async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
         },
     )
     assert queued.status_code == 200, queued.text
+    readiness = (await client.get("/health/ready")).json()
+    assert readiness["queue_depth"] == 3
     path = f"/runs/{queued.json()['id']}"
     sse = asyncio.create_task(client.get(f"{path}/events", headers=auth))
     try:
         await work()
         report = (await client.get(path, headers=auth)).json()
         assert report["status"] == "done"
+        assert report["number"] == 1
         observed = []
         for call in report["calls"]:
             evidence = (await client.get(f"/calls/{call['id']}", headers=auth)).json()
             observed.extend(c for c in evidence["claims"] if c["outcome"] == "contradicted")
+            for claim in evidence["claims"]:
+                quote = next(
+                    q for q in claim["receipt"]["evidence"] if q["turn_id"] == claim["turn_id"]
+                )
+                assert claim["text"] == quote["quote"]
+                assert claim["summary"]
+            assert evidence["actual_cost_cents"] == 0
         assert bool(observed) is contradicted
         assert all(c["receipt"]["validated"] for c in observed)
         findings = (await client.get("/findings", headers=auth)).json()["items"]
@@ -219,6 +229,7 @@ async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
             },
         )
         assert queued.status_code == 200 and len(queued.json()["calls"]) == 5
+        assert queued.json()["number"] == 2
         fast_dial = settings.model_copy(update={"global_calls_per_second": 100})
         processing = asyncio.create_task(work(fast_dial))
         try:

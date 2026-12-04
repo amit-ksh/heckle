@@ -53,7 +53,7 @@ class ScriptedJudge(FakeLLMClient):
         ]
         claims = [
             {
-                "statement": turn["text"].split(". ", 1)[0],
+                "statement": "The agent confirmed the appointment time.",
                 "source": {
                     "turn_id": turn["id"],
                     "quote": turn["text"].split(". ", 1)[0],

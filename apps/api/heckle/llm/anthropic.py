@@ -7,6 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
+from heckle.llm.usage import llm_request
 
 
 def anthropic_sdk(settings: Settings) -> AsyncAnthropic:
@@ -21,13 +22,17 @@ class AnthropicLLMClient:
         self.settings = settings
 
     async def complete(self, prompt: str, *, system: str = "") -> str:
-        async with anthropic_sdk(self.settings) as sdk:
-            response = await sdk.messages.create(
-                model=self.settings.llm_smart_model,
-                max_tokens=4096,
-                system=system,
-                messages=[{"role": "user", "content": prompt}],
-            )
+        model = self.settings.llm_smart_model
+        with llm_request("anthropic", model, "smart") as usage:
+            async with anthropic_sdk(self.settings) as sdk:
+                response = await sdk.messages.create(
+                    model=model,
+                    max_tokens=4096,
+                    system=system,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+            usage.input_tokens = response.usage.input_tokens
+            usage.output_tokens = response.usage.output_tokens
         if response.stop_reason == "refusal":
             raise LLMRefusal("safety_block")
         text = "".join(block.text for block in response.content if block.type == "text")
@@ -37,17 +42,24 @@ class AnthropicLLMClient:
 
     async def stream(self, prompt: str, *, system: str = "") -> AsyncIterator[str]:
         has_text = False
-        async with anthropic_sdk(self.settings) as sdk:
-            async with sdk.messages.stream(
-                model=self.settings.llm_fast_model,
-                max_tokens=4096,
-                system=system,
-                messages=[{"role": "user", "content": prompt}],
-            ) as response:
+        model = self.settings.llm_fast_model
+        with llm_request("anthropic", model, "fast") as usage:
+            async with (
+                anthropic_sdk(self.settings) as sdk,
+                sdk.messages.stream(
+                    model=model,
+                    max_tokens=4096,
+                    system=system,
+                    messages=[{"role": "user", "content": prompt}],
+                ) as response,
+            ):
                 async for text in response.text_stream:
                     has_text = has_text or bool(text.strip())
                     yield text
-                if (await response.get_final_message()).stop_reason == "refusal":
+                final = await response.get_final_message()
+                usage.input_tokens = final.usage.input_tokens
+                usage.output_tokens = final.usage.output_tokens
+                if final.stop_reason == "refusal":
                     raise LLMRefusal("safety_block")
         if not has_text:
             raise LLMRefusal("empty_response")
@@ -55,17 +67,21 @@ class AnthropicLLMClient:
     async def structured[T: BaseModel](
         self, prompt: str, schema: type[T], *, system: str = ""
     ) -> T:
-        async with anthropic_sdk(self.settings) as sdk:
+        model = self.settings.llm_smart_model
+        with llm_request("anthropic", model, "smart") as usage:
             try:
-                response = await sdk.messages.parse(
-                    model=self.settings.llm_smart_model,
-                    max_tokens=4096,
-                    system=system,
-                    messages=[{"role": "user", "content": prompt}],
-                    output_format=schema,
-                )
+                async with anthropic_sdk(self.settings) as sdk:
+                    response = await sdk.messages.parse(
+                        model=model,
+                        max_tokens=4096,
+                        system=system,
+                        messages=[{"role": "user", "content": prompt}],
+                        output_format=schema,
+                    )
             except ValidationError as exc:
                 raise LLMRefusal("invalid_output") from exc
+            usage.input_tokens = response.usage.input_tokens
+            usage.output_tokens = response.usage.output_tokens
         if response.stop_reason == "refusal":
             raise LLMRefusal("safety_block")
         if response.parsed_output is None:

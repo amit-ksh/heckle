@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
+from heckle.llm.usage import llm_request
 
 _BLOCKED = {
     types.FinishReason.SAFETY,
@@ -62,33 +63,49 @@ class GeminiLLMClient:
         )
 
     async def _complete(self, prompt: str, config: types.GenerateContentConfig) -> str:
-        with gemini_sdk(self.settings) as client:
+        model = self.settings.llm_smart_model
+        with llm_request("gemini", model, "smart") as usage, gemini_sdk(self.settings) as client:
             async with client.aio as sdk:
                 response = await sdk.models.generate_content(
-                    model=self.settings.llm_smart_model,
+                    model=model,
                     contents=prompt,
                     config=config,
                 )
-        text = _response_text(response)
-        if not text.strip():
-            raise LLMRefusal("empty_response")
-        return text
+            if metadata := response.usage_metadata:
+                usage.input_tokens = metadata.prompt_token_count or 0
+                usage.output_tokens = (metadata.candidates_token_count or 0) + (
+                    metadata.thoughts_token_count or 0
+                )
+            text = _response_text(response)
+            if not text.strip():
+                raise LLMRefusal("empty_response")
+            return text
 
     async def stream(self, prompt: str, *, system: str = "") -> AsyncIterator[str]:
         has_text = False
-        with gemini_sdk(self.settings) as client:
+        model = self.settings.llm_fast_model
+        candidates = thoughts = 0
+        with llm_request("gemini", model, "fast") as usage, gemini_sdk(self.settings) as client:
             async with client.aio as sdk:
                 chunks = await sdk.models.generate_content_stream(
-                    model=self.settings.llm_fast_model,
+                    model=model,
                     contents=prompt,
                     config=types.GenerateContentConfig(system_instruction=system or None),
                 )
                 async for chunk in chunks:
+                    if metadata := chunk.usage_metadata:
+                        if metadata.prompt_token_count is not None:
+                            usage.input_tokens = metadata.prompt_token_count
+                        if metadata.candidates_token_count is not None:
+                            candidates = metadata.candidates_token_count
+                        if metadata.thoughts_token_count is not None:
+                            thoughts = metadata.thoughts_token_count
+                        usage.output_tokens = candidates + thoughts
                     if text := _response_text(chunk):
                         has_text = has_text or bool(text.strip())
                         yield text
-        if not has_text:
-            raise LLMRefusal("empty_response")
+            if not has_text:
+                raise LLMRefusal("empty_response")
 
     async def structured[T: BaseModel](
         self, prompt: str, schema: type[T], *, system: str = ""

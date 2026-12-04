@@ -17,7 +17,10 @@ def test_health_and_readiness():
         assert response.status_code == 200
         assert response.json() == {"status": "ok", "version": client.app.version}
         assert response.headers["x-request-id"]
-        assert client.get("/health/ready").status_code == 200
+        readiness = client.get("/health/ready")
+        assert readiness.status_code == 200
+        assert readiness.json()["llm_provider"] == client.app.state.settings.llm_provider
+        assert isinstance(readiness.json()["queue_depth"], int)
 
 
 @pytest.mark.parametrize(

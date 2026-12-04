@@ -12,7 +12,13 @@ from heckle.api import schemas as s
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import WorkspaceScopedRepository
-from heckle.judge.analysis import Citation, Turn, response_latencies, validate_receipt
+from heckle.judge.analysis import (
+    Citation,
+    Turn,
+    response_latencies,
+    validate_receipt,
+    verbatim_quote,
+)
 from heckle.judge.metrics import percentile
 from heckle.storage import recording_client
 
@@ -149,14 +155,32 @@ def project_call(
             receipt = receipt_view(row.id, row.receipt, by_id, validated=True, settings=settings)
             source = by_id.get(row.turn_id)
             outcome = row.outcome if receipt.validated else m.ClaimOutcome.UNVERIFIED
+            citation = next((q for q in receipt.evidence if q.turn_id == row.turn_id), None)
+            quote = (
+                verbatim_quote(
+                    Citation(
+                        turn_id=citation.turn_id, at_ms=citation.offset_ms, quote=citation.quote
+                    ),
+                    source,
+                )
+                if source and source.speaker == "agent" and citation
+                else None
+            )
+            if quote is None:
+                receipt.validated = False
+                receipt.snippet = None
+                outcome = m.ClaimOutcome.UNVERIFIED
             claims.append(
                 s.Claim(
                     id=row.id,
                     turn_id=row.turn_id,
-                    text=row.text,
+                    text=quote or "",
+                    summary=row.summary
+                    if row.summary is not None
+                    else (row.text if row.text != quote else None),
                     type=row.type,
                     outcome=outcome,
-                    offset_ms=source.start_ms if source else 0,
+                    offset_ms=citation.offset_ms if citation and quote else 0,
                     reasoning=row.reasoning,
                     severity=m.Severity.HIGH if outcome == m.ClaimOutcome.CONTRADICTED else None,
                     receipt=receipt,
@@ -216,6 +240,7 @@ def project_call(
         duration_ms=duration,
         started_at=call.started_at,
         ended_at=call.ended_at,
+        actual_cost_cents=round(call.actual_cost * 100),
         summary=metrics.get("summary", ""),
         turns=turns,
         metrics=s.CallMetrics.model_validate(metrics),
