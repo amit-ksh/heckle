@@ -57,10 +57,12 @@ interface Props {
   onDelete: () => void;
   /** Regenerating replaces the saved scenario, so it is offered only for saved, unedited scenarios. */
   canRegenerate?: boolean;
+  /** Viewers see the scenario but can't change it. */
+  readOnly?: boolean;
   onRegenerated?: (next: Scenario) => void;
 }
 
-export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete, canRegenerate = false, onRegenerated }: Props) {
+export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete, canRegenerate = false, onRegenerated, readOnly = false }: Props) {
   const heckler = hecklers.find((h) => h.id === s.heckler_id);
   const set = <K extends keyof Scenario>(k: K, v: Scenario[K]) => onChange({ ...s, [k]: v });
   const n = String(index + 1).padStart(3, "0");
@@ -87,6 +89,8 @@ export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, err
           </div>
           <div className="scn__actions">
             {dirty ? <Badge tone="warn">Unsaved</Badge> : null}
+            {readOnly ? null : (
+              <>
             <Button variant="secondary" size="s" icon={editing ? "check" : "list"} onClick={onToggleEdit} aria-label={`${editing ? "Done editing" : "Edit"} scenario ${index + 1}`}>
               {editing ? "Done" : "Edit"}
             </Button>
@@ -105,6 +109,8 @@ export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, err
             <Button variant="danger" size="s" icon="cross" onClick={onDelete} aria-label={`Delete scenario ${index + 1}`}>
               Delete
             </Button>
+              </>
+            )}
           </div>
         </div>
 

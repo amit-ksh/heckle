@@ -8,6 +8,8 @@ import { QueryState } from "@/components/shell/query-state";
 import { useGetCall, useListFindings } from "@/lib/api/hooks";
 import type { Schemas } from "@/lib/api/client";
 import { clock, idx, severityRank } from "@/components/runs/format";
+import { SECURITY_CATEGORIES, categoryLabel } from "@/lib/api/map";
+import { SelectField } from "@/components/agents/controls";
 
 type S = Schemas;
 
@@ -30,12 +32,15 @@ export function FindingsList() {
 
 function List({ items }: { items: S["Finding"][] }) {
   const [filter, setFilter] = useState<"all" | S["FindingStatus"]>("all");
+  const [category, setCategory] = useState("all");
+  // Every category in the data, plus the three security ones so they can always be chosen.
+  const categories = useMemo(() => [...new Set([...items.map((f) => f.category), ...SECURITY_CATEGORIES])].sort(), [items]);
   const sorted = useMemo(
     () => [...items].sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || b.created_at.localeCompare(a.created_at)),
     [items],
   );
   const count = (s: S["FindingStatus"]) => items.filter((f) => f.status === s).length;
-  const shown = sorted.filter((f) => filter === "all" || f.status === filter);
+  const shown = sorted.filter((f) => (filter === "all" || f.status === filter) && (category === "all" || f.category === category));
   return (
     <div className="fl">
       <Tabs
@@ -50,6 +55,16 @@ function List({ items }: { items: S["Finding"][] }) {
           { id: "locked", label: "Locked", count: count("locked") },
         ]}
       />
+      <div className="fl__cat">
+        <SelectField label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="all">All categories</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {categoryLabel(c)}
+            </option>
+          ))}
+        </SelectField>
+      </div>
       {shown.length === 0 ? (
         <p className="rv__none" role="status">
           No findings with this status.
@@ -78,7 +93,7 @@ function FindingRow({ finding: f, index }: { finding: S["Finding"]; index: numbe
         <div className="fl__tags">
           <Severity level={f.severity} />
           <Badge tone={f.status === "open" ? "warn" : f.status === "confirmed" ? "fail" : "neutral"}>{STATUS_LABEL[f.status]}</Badge>
-          <span className="hk-mono">{f.category.replace(/_/g, " ")}</span>
+          <span className="hk-mono" data-testid="finding-category">{categoryLabel(f.category)}</span>
           {(f.dimensions ?? []).map((d) => (
             <Badge key={d}>{d.replace(/_/g, " ")}</Badge>
           ))}

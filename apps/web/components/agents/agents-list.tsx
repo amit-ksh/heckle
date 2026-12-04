@@ -2,14 +2,27 @@
 
 import Link from "next/link";
 import { Badge, Button, LiveStatus } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { useListAgents } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import "./agents.css";
 
+/** Hidden from viewers, who can't create agents. */
+export function AddAgentButton() {
+  const { can } = usePermissions();
+  if (!can("tester")) return null;
+  return (
+    <Button as={Link} href="/agents/new" variant="primary" icon="plus">
+      Add an agent
+    </Button>
+  );
+}
+
 export function AgentsList() {
   const agents = useListAgents();
+  const { can } = usePermissions();
   return (
     <QueryState query={agents}>
       {({ items }) =>
@@ -40,9 +53,11 @@ export function AgentsList() {
                     <Button as={Link} href={`/agents/${a.id}`} variant="secondary" size="s">
                       Open
                     </Button>
-                    <Button as={Link} href={`/runs/new?agent=${a.id}`} variant="primary" size="s">
-                      Start a run
-                    </Button>
+                    {can("tester") ? (
+                      <Button as={Link} href={`/runs/new?agent=${a.id}`} variant="primary" size="s">
+                        Start a run
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               );

@@ -14,6 +14,9 @@ export const qk = {
   gauntlets: ["gauntlets"] as const,
   gauntlet: (id: string) => ["gauntlets", id] as const,
   hecklers: ["hecklers"] as const,
+  hecklerVoices: ["hecklers", "voices"] as const,
+  workspace: ["workspace", "view"] as const,
+  members: ["workspace", "members"] as const,
   runs: ["runs"] as const,
   run: (id: string) => ["runs", id] as const,
   call: (id: string) => ["calls", id] as const,
@@ -86,6 +89,13 @@ export const useGetGauntlet = (id: string | undefined, opts?: { fresh?: boolean 
 
 export const useListHecklers = (limit?: number) =>
   useQuery({ queryKey: [...qk.hecklers, { limit }], queryFn: () => unwrap(api.GET("/hecklers", { params: { query: { limit } } })) });
+
+export const useListHecklerVoices = () =>
+  useQuery({ queryKey: qk.hecklerVoices, staleTime: 5 * 60_000, queryFn: () => unwrap(api.GET("/hecklers/voices")) });
+
+/** Name, plan, your role, member count and telephony mode of the current workspace. */
+export const useGetWorkspace = () => useQuery({ queryKey: qk.workspace, queryFn: () => unwrap(api.GET("/workspace")) });
+export const useListMembers = () => useQuery({ queryKey: qk.members, queryFn: () => unwrap(api.GET("/workspace/members")) });
 
 export const useListRuns = (limit?: number) =>
   useQuery({ queryKey: [...qk.runs, "list", { limit }], queryFn: () => unwrap(api.GET("/runs", { params: { query: { limit } } })) });
@@ -248,6 +258,38 @@ export function useCreateHeckler() {
   return useMutation({
     mutationFn: (body: S["HecklerCreate"]) => unwrap(api.POST("/hecklers", { body })),
     onSuccess: () => invalidate(qc, qk.hecklers),
+  });
+}
+
+export function useUpdateHeckler(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["HecklerUpdate"]) => unwrap(api.PATCH("/hecklers/{id}", { ...idParam(id), body })),
+    onSuccess: () => invalidate(qc, qk.hecklers),
+  });
+}
+
+export function useDeleteHeckler() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/hecklers/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.hecklers),
+  });
+}
+
+/** A text-only exchange between a saved heckler and the fake agent. Nothing is dialled. */
+export function usePreviewHeckler() {
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: S["HecklerPreviewRequest"] }) =>
+      unwrap(api.POST("/hecklers/{id}/preview", { ...idParam(id), body })),
+  });
+}
+
+export function useDeleteAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/agents/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.agents, qk.gauntlets, qk.runs),
   });
 }
 

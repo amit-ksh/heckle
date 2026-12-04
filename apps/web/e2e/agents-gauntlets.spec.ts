@@ -171,7 +171,7 @@ for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as 
     await shot("gauntlet-editor-editing");
 
     await page.goto("/hecklers");
-    await expect(page.getByRole("list", { name: "Hecklers" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Behaviour hecklers" })).toBeVisible();
     await shot("hecklers");
     await page.getByRole("button", { name: "Details for The Interrupter" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();

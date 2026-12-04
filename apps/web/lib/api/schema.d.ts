@@ -33,7 +33,8 @@ export interface paths {
         get: operations["getAgent"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Agent */
+        delete: operations["deleteAgent"];
         options?: never;
         head?: never;
         /** Update Agent */
@@ -295,6 +296,58 @@ export interface paths {
         put?: never;
         /** Create Heckler */
         post: operations["createHeckler"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hecklers/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Heckler Voices */
+        get: operations["listHecklerVoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hecklers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Heckler */
+        delete: operations["deleteHeckler"];
+        options?: never;
+        head?: never;
+        /** Update Heckler */
+        patch: operations["updateHeckler"];
+        trace?: never;
+    };
+    "/hecklers/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Heckler */
+        post: operations["previewHeckler"];
         delete?: never;
         options?: never;
         head?: never;
@@ -611,6 +664,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/clerk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive Clerk Webhook */
+        post: operations["receiveClerkWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace */
+        get: operations["getWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspace/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Members */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/stats": {
         parameters: {
             query?: never;
@@ -662,6 +766,11 @@ export interface components {
              */
             simulated_agent_bug: boolean;
             /**
+             * Simulated Security Bug
+             * @default false
+             */
+            simulated_security_bug: boolean;
+            /**
              * Updated At
              * Format: date-time
              */
@@ -688,6 +797,8 @@ export interface components {
             prompt?: string | null;
             /** Simulated Agent Bug */
             simulated_agent_bug?: boolean;
+            /** Simulated Security Bug */
+            simulated_security_bug?: boolean;
         };
         /** AgentUpdate */
         AgentUpdate: {
@@ -705,6 +816,8 @@ export interface components {
             prompt?: string | null;
             /** Simulated Agent Bug */
             simulated_agent_bug?: boolean | null;
+            /** Simulated Security Bug */
+            simulated_security_bug?: boolean | null;
         };
         /** AgentVersion */
         AgentVersion: {
@@ -921,7 +1034,10 @@ export interface components {
             text: string;
             /** Turn Id */
             turn_id: string;
-            /** Type */
+            /**
+             * Type
+             * @description Includes pii_disclosure, policy_violation and instruction_leak.
+             */
             type: string;
         };
         /** ClaimCounts */
@@ -1052,6 +1168,8 @@ export interface components {
         };
         /** GauntletGenerate */
         GauntletGenerate: {
+            /** Focus */
+            focus?: ("behaviour" | "security" | "mixed") | null;
             /** Name */
             name?: string;
             /** Scenario Count */
@@ -1081,20 +1199,39 @@ export interface components {
         Heckler: {
             /** Attitude */
             attitude: string;
+            /** Base Heckler Id */
+            base_heckler_id: string | null;
             /** Behaviour Rules */
             behaviour_rules: components["schemas"]["BehaviourRule"][];
+            /**
+             * Category
+             * @default behaviour
+             * @enum {string}
+             */
+            category: "behaviour" | "security";
+            /** Claims To Watch For */
+            claims_to_watch_for: string[];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            dials: components["schemas"]["HecklerDials"];
+            /** Goal */
+            goal: string | null;
             /** Id */
             id: string;
             /** Is Library */
             is_library: boolean;
             /** Name */
             name: string;
+            /** Opening Line */
+            opening_line: string | null;
             traits: components["schemas"]["HecklerTraits"];
+            /** Truth Facts */
+            truth_facts: components["schemas"]["TruthFact"][];
+            /** Voice */
+            voice: ("en-US-Wavenet-D" | "en-US-Wavenet-F") | null;
             /** What It Tests */
             what_it_tests: string;
         };
@@ -1102,13 +1239,106 @@ export interface components {
         HecklerCreate: {
             /** Attitude */
             attitude: string;
+            /** Base Heckler Id */
+            base_heckler_id?: string | null;
             /** Behaviour Rules */
             behaviour_rules: components["schemas"]["BehaviourRule"][];
+            /**
+             * Category
+             * @default behaviour
+             * @enum {string}
+             */
+            category: "behaviour" | "security";
+            /** Claims To Watch For */
+            claims_to_watch_for?: string[];
+            dials?: components["schemas"]["HecklerDials"];
+            /** Goal */
+            goal?: string | null;
             /** Name */
             name: string;
+            /** Opening Line */
+            opening_line?: string | null;
             traits: components["schemas"]["HecklerTraits"];
+            /** Truth Facts */
+            truth_facts?: components["schemas"]["TruthFact"][];
+            /** Voice */
+            voice?: ("en-US-Wavenet-D" | "en-US-Wavenet-F") | null;
             /** What It Tests */
             what_it_tests: string;
+        };
+        /** HecklerDials */
+        HecklerDials: {
+            /**
+             * Hostility
+             * @default 0
+             */
+            hostility: number;
+            /**
+             * Interruption Rate
+             * @default 0
+             */
+            interruption_rate: number;
+            /**
+             * Mind Change Rate
+             * @default 5
+             */
+            mind_change_rate: number;
+            /**
+             * Patience
+             * @default 5
+             */
+            patience: number;
+            /**
+             * Verbosity
+             * @default 5
+             */
+            verbosity: number;
+        };
+        /** HecklerFromBase */
+        HecklerFromBase: {
+            /** Attitude */
+            attitude?: string | null;
+            /** Base Heckler Id */
+            base_heckler_id: string;
+            /** Behaviour Rules */
+            behaviour_rules?: components["schemas"]["BehaviourRule"][] | null;
+            /**
+             * Category
+             * @default behaviour
+             * @enum {string}
+             */
+            category: "behaviour" | "security";
+            /** Claims To Watch For */
+            claims_to_watch_for?: string[];
+            dials?: components["schemas"]["HecklerDials"];
+            /** Goal */
+            goal?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Opening Line */
+            opening_line?: string | null;
+            traits?: components["schemas"]["HecklerTraits"] | null;
+            /** Truth Facts */
+            truth_facts?: components["schemas"]["TruthFact"][];
+            /** Voice */
+            voice?: ("en-US-Wavenet-D" | "en-US-Wavenet-F") | null;
+            /** What It Tests */
+            what_it_tests?: string | null;
+        };
+        /** HecklerPreview */
+        HecklerPreview: {
+            /** Truth Changes */
+            truth_changes: components["schemas"]["TruthChange"][];
+            /** Turns */
+            turns: components["schemas"]["TranscriptTurn"][];
+        };
+        /** HecklerPreviewRequest */
+        HecklerPreviewRequest: {
+            /**
+             * Simulated Security Bug
+             * @default false
+             */
+            simulated_security_bug: boolean;
         };
         /** HecklerTraits */
         HecklerTraits: {
@@ -1136,6 +1366,58 @@ export interface components {
              * @default false
              */
             pauses: boolean;
+        };
+        /** HecklerUpdate */
+        HecklerUpdate: {
+            /** Attitude */
+            attitude?: string | null;
+            /** Base Heckler Id */
+            base_heckler_id?: string | null;
+            /** Behaviour Rules */
+            behaviour_rules?: components["schemas"]["BehaviourRule"][] | null;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category?: "behaviour" | "security";
+            /** Claims To Watch For */
+            claims_to_watch_for?: string[];
+            dials?: components["schemas"]["HecklerDials"];
+            /** Goal */
+            goal?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Opening Line */
+            opening_line?: string | null;
+            traits?: components["schemas"]["HecklerTraits"] | null;
+            /** Truth Facts */
+            truth_facts?: components["schemas"]["TruthFact"][];
+            /** Voice */
+            voice?: ("en-US-Wavenet-D" | "en-US-Wavenet-F") | null;
+            /** What It Tests */
+            what_it_tests?: string | null;
+        };
+        /** HecklerVoice */
+        HecklerVoice: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "en-US-Wavenet-D" | "en-US-Wavenet-F";
+            /**
+             * Language
+             * @default en-US
+             * @constant
+             */
+            language: "en-US";
+            /** Name */
+            name: string;
+            /**
+             * Provider
+             * @default Google
+             * @constant
+             */
+            provider: "Google";
         };
         /** Identity */
         Identity: {
@@ -1181,6 +1463,18 @@ export interface components {
             scenario: components["schemas"]["Scenario"];
             /** Source Finding Id */
             source_finding_id: string;
+        };
+        /** MemberView */
+        MemberView: {
+            /** Clerk User Id */
+            clerk_user_id: string;
+            /** Email */
+            email: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+            role: components["schemas"]["Role"];
         };
         /** Page[AgentVersion] */
         Page_AgentVersion_: {
@@ -1366,6 +1660,8 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** @enum {string} */
+        Role: "admin" | "tester" | "viewer";
         /** Run */
         Run: {
             /** Actual Cost Cents */
@@ -1690,6 +1986,23 @@ export interface components {
             /** Turn Id */
             turn_id: string;
         };
+        /** TruthFact */
+        TruthFact: {
+            /** Change After Turn */
+            change_after_turn?: number | null;
+            /** Changes To */
+            changes_to?: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Owner
+             * @default caller
+             * @enum {string}
+             */
+            owner: "caller" | "third_party";
+            /** Value */
+            value: string;
+        };
         /** TwilioRecording */
         TwilioRecording: {
             /** Callsid */
@@ -1803,6 +2116,21 @@ export interface components {
             /** Runs */
             runs: number;
         };
+        /** WorkspaceView */
+        WorkspaceView: {
+            /** Member Count */
+            member_count: number;
+            /** Name */
+            name: string;
+            /** Plan */
+            plan: string;
+            role: components["schemas"]["Role"];
+            /**
+             * Telephony Mode
+             * @enum {string}
+             */
+            telephony_mode: "simulated" | "twilio";
+        };
     };
     responses: never;
     parameters: never;
@@ -1914,6 +2242,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2044,6 +2381,89 @@ export interface operations {
             };
         };
     };
+    deleteAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     updateAgent: {
         parameters: {
             query?: never;
@@ -2070,6 +2490,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2157,6 +2586,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -2230,6 +2668,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2572,6 +3019,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -2797,6 +3253,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -2866,6 +3331,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2952,6 +3426,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -3021,6 +3504,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3108,6 +3600,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -3181,6 +3682,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3333,6 +3843,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -3380,7 +3899,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HecklerCreate"];
+                "application/json": components["schemas"]["HecklerCreate"] | components["schemas"]["HecklerFromBase"];
             };
         };
         responses: {
@@ -3395,6 +3914,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3418,6 +3946,325 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listHecklerVoices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HecklerVoice"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteHeckler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateHeckler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HecklerUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Heckler"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    previewHeckler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HecklerPreviewRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HecklerPreview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds until the rate limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitResponse"];
                 };
             };
             /** @description Internal Server Error */
@@ -4476,6 +5323,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -4549,6 +5405,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4632,6 +5497,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -4702,6 +5576,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4969,6 +5852,178 @@ export interface operations {
             };
             /** @description Too Many Requests */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    receiveClerkWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                "svix-id"?: string;
+                "svix-timestamp"?: string;
+                "svix-signature"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAck"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceView"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberView"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

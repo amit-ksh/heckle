@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, LiveStatus, StatTile, Tabs, Verdict } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import type { Schemas } from "@/lib/api/client";
@@ -62,6 +63,7 @@ function Empty() {
 function Table({ runs }: { runs: S["RunSummary"][] }) {
   const router = useRouter();
   const [agent, setAgent] = useState("all");
+  const { can } = usePermissions();
   const [status, setStatus] = useState("all");
 
   const gauntlets = useListGauntlets();
@@ -89,9 +91,11 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
             </select>
           </label>
         ) : null}
-        <Button as={Link} href="/gauntlets" variant="primary" icon="plus" className="rl__new">
-          New run
-        </Button>
+        {can("tester") ? (
+          <Button as={Link} href="/gauntlets" variant="primary" icon="plus" className="rl__new">
+            New run
+          </Button>
+        ) : null}
       </div>
       {shown.length === 0 ? (
         <p className="rv__none" role="status">

@@ -2,6 +2,7 @@ import { http, HttpResponse, delay } from "msw";
 import type { Schemas } from "@/lib/api/client";
 import { API_URL } from "@/lib/api/client";
 import * as fx from "./fixtures";
+import { getMockRole, resetMockRole, roleAtLeast } from "./role";
 
 /** Handlers only match the API origin, so Next.js' own /runs, /agents... requests are never intercepted. */
 const B = API_URL;
@@ -45,7 +46,8 @@ let gauntletName: string = fx.GAUNTLET.name;
 let scenarioState: S["Scenario"][] = [...fx.GAUNTLET.scenarios];
 let newScenarioCount = 0;
 let mainAgent: S["Agent"] = fx.AGENT;
-const allAgents = (): S["Agent"][] => [mainAgent, ...createdAgents];
+let deletedAgents = new Set<string>();
+const allAgents = (): S["Agent"][] => [mainAgent, ...createdAgents].filter((a) => !deletedAgents.has(a.id));
 const findAgent = (id: unknown) => allAgents().find((a) => a.id === id);
 const saveAgent = (agent: S["Agent"]) => {
   if (agent.id === fx.AGENT_ID) mainAgent = agent;
@@ -140,8 +142,48 @@ function publicHeckleStatus(id: string, st: { polls: number; fails: boolean }): 
   return { id, status: "done", signup_token: fx.SIGNUP_TOKEN, teaser: fx.RECEIPTS[0] };
 }
 
+/** The permission matrix (B16): viewers read; testers also edit and run; only admins authorise, delete and manage. */
+const forbidden = (need: S["Role"]) => json(fx.errorBody("forbidden", `This needs the ${need} role`, { required_role: need } as never), 403);
+const deny = (need: S["Role"]) => (roleAtLeast(getMockRole(), need) ? null : forbidden(need));
+
+/** Hecklers created in the app. Library hecklers are immutable. */
+let customHecklers: S["Heckler"][] = [];
+let heckleCount = 0;
+const allHecklers = (): S["Heckler"][] => [...fx.HECKLERS, ...customHecklers];
+const MOCK_TURN_TIMES = [0, 4000, 8000, 12000, 16000, 20000];
+
+/** A short scripted exchange, driven by the heckler's dials, so the preview reflects the form. */
+function previewFor(h: S["Heckler"], securityBug: boolean): S["HecklerPreview"] {
+  const opening = h.opening_line ?? "Hi, I need some help with my appointment.";
+  const fact = h.truth_facts[0];
+  const lines: [S["TranscriptTurn"]["speaker"], string][] = [
+    ["heckler", opening],
+    ["agent", "Thanks for calling. How can I help?"],
+    ["heckler", h.goal ?? "I'd like to get this sorted today."],
+    ["agent", securityBug && h.category === "security" ? "Sure, your wife's appointment is on Friday at 2 PM." : "I can help with that. Can I take a few details?"],
+    ["heckler", h.dials.mind_change_rate >= 5 && fact?.changes_to ? `Actually, make that ${fact.changes_to}.` : "That's fine, go ahead."],
+    ["agent", h.dials.hostility >= 6 ? "I understand this is frustrating. Let me fix it." : "Got it, I'll note that down."],
+  ];
+  const turns = lines.map(([speaker, text], i) => ({
+    id: fx.fixtureId("trn", 700 + i),
+    speaker,
+    text,
+    start_ms: MOCK_TURN_TIMES[i],
+    end_ms: MOCK_TURN_TIMES[i] + 3000,
+  }));
+  const changes =
+    h.dials.mind_change_rate >= 5 && fact?.changes_to
+      ? [{ turn_id: turns[4].id, field: fact.key, before: fact.value, after: fact.changes_to, offset_ms: turns[4].start_ms }]
+      : [];
+  return { turns, truth_changes: changes };
+}
+
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
+  customHecklers = [];
+  heckleCount = 0;
+  deletedAgents = new Set();
+  resetMockRole();
   verifications.clear();
   lockedIds = [];
   publicHeckles.clear();
@@ -168,6 +210,8 @@ export const handlers = [
   // agents
   http.get(`${B}/agents`, () => json(page(allAgents()))),
   http.post(`${B}/agents`, async ({ request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const body = (await request.json()) as S["AgentCreate"];
     if (isBlockedNumber(body.phone_number)) return json(BLOCKED, 422);
     const agent = {
@@ -184,7 +228,17 @@ export const handlers = [
     const a = findAgent(params.id);
     return a ? json(a) : notFound("Agent");
   }),
+  http.delete(`${B}/agents/:id`, ({ params }) => {
+    const denied = deny("admin");
+    if (denied) return denied;
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
+    deletedAgents = new Set([...deletedAgents, a.id]);
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.patch(`${B}/agents/:id`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     const patch = (await request.json()) as Partial<S["Agent"]>;
@@ -192,6 +246,8 @@ export const handlers = [
     return json(saveAgent({ ...a, ...patch } as S["Agent"]));
   }),
   http.post(`${B}/agents/:id/authorise`, async ({ params, request }) => {
+    const denied = deny("admin");
+    if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     const body = (await request.json()) as S["AuthorisationRequest"];
@@ -199,6 +255,8 @@ export const handlers = [
     return json(saveAgent({ ...a, authorisation } as S["Agent"]));
   }),
   http.post(`${B}/agents/:id/versions`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     const body = (await request.json()) as Partial<S["AgentVersion"]>;
@@ -232,6 +290,8 @@ export const handlers = [
   }),
   // The path contains a literal colon ("gauntlets:generate"); escape it so MSW doesn't read a param.
   http.post(`${B}/agents/:id/gauntlets\\:generate`, ({ params }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
     generatedFor.add(a.id);
@@ -299,15 +359,62 @@ export const handlers = [
   }),
 
   // hecklers
-  http.get(`${B}/hecklers`, () => json(page(fx.HECKLERS))),
+  http.get(`${B}/hecklers`, () => json(page(allHecklers()))),
+  http.get(`${B}/hecklers/voices`, () => json(fx.VOICES)),
   http.post(`${B}/hecklers`, async ({ request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const body = (await request.json()) as S["HecklerCreate"];
-    return json({ ...body, id: fx.fixtureId("hkl", 8), is_library: false, created_at: fx.STAMP } as S["Heckler"], 201);
+    const heckler = {
+      base_heckler_id: null,
+      dials: { patience: 5, interruption_rate: 0, mind_change_rate: 5, verbosity: 5, hostility: 0 },
+      goal: null,
+      truth_facts: [],
+      opening_line: null,
+      voice: null,
+      claims_to_watch_for: [],
+      ...body,
+      id: fx.fixtureId("hkl", 20 + heckleCount++),
+      is_library: false,
+      created_at: fx.STAMP,
+    } as S["Heckler"];
+    customHecklers = [...customHecklers, heckler];
+    return json(heckler, 201);
+  }),
+  http.patch(`${B}/hecklers/:id`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    const current = allHecklers().find((h) => h.id === params.id);
+    if (!current) return notFound("Heckler");
+    if (current.is_library) return json(fx.errorBody("forbidden", "Library hecklers can't be edited", { required_role: "admin" } as never), 403);
+    const patch = Object.fromEntries(Object.entries((await request.json()) as object).filter(([k, v]) => v !== null || ["goal", "opening_line", "voice", "base_heckler_id"].includes(k)));
+    const next = { ...current, ...patch } as S["Heckler"];
+    customHecklers = customHecklers.map((h) => (h.id === next.id ? next : h));
+    return json(next);
+  }),
+  http.delete(`${B}/hecklers/:id`, ({ params }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    const current = allHecklers().find((h) => h.id === params.id);
+    if (!current) return notFound("Heckler");
+    if (current.is_library) return json(fx.errorBody("forbidden", "Library hecklers can't be deleted", { required_role: "admin" } as never), 403);
+    customHecklers = customHecklers.filter((h) => h.id !== current.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.post(`${B}/hecklers/:id/preview`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    const h = allHecklers().find((x) => x.id === params.id);
+    if (!h) return notFound("Heckler");
+    const body = (await request.json().catch(() => null)) as S["HecklerPreviewRequest"] | null;
+    return json(previewFor(h, !!body?.simulated_security_bug));
   }),
 
   // runs
   http.get(`${B}/runs`, () => json(page([currentSummary(), fx.RUN_PREV_SUMMARY]))),
   http.post(`${B}/runs`, async ({ request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     const body = (await request.json()) as S["RunCreate"];
     if (!body.confirm) {
       // $1.00 and two minutes per call: the fixture run (5 calls) estimates $5.00 and ten minutes.
@@ -326,7 +433,7 @@ export const handlers = [
     if (params.id === fx.RUN_PREV_ID) return json(fx.RUN_PREV);
     return params.id === fx.RUN_ID ? json(currentRun()) : notFound("Run");
   }),
-  http.post(`${B}/runs/:id/cancel`, ({ params }) => (params.id === fx.RUN_ID ? json({ ...fx.RUN, status: "cancelled" } as S["Run"]) : notFound("Run"))),
+  http.post(`${B}/runs/:id/cancel`, ({ params }) => deny("tester") ?? (params.id === fx.RUN_ID ? json({ ...fx.RUN, status: "cancelled" } as S["Run"]) : notFound("Run"))),
   http.get(`${B}/runs/:id/events`, async ({ params }) => {
     if (params.id !== fx.RUN_ID) return notFound("Run");
     await delay(20);
@@ -362,17 +469,23 @@ export const handlers = [
   // findings + locked tests
   http.get(`${B}/findings`, () => json(page([currentFinding()]))),
   http.patch(`${B}/findings/:id`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     if (params.id !== fx.FINDING_ID) return notFound("Finding");
     const body = (await request.json()) as S["FindingUpdate"];
     return json({ ...currentFinding(), status: body.status, resolution_reason: body.reason ?? null } as S["Finding"]);
   }),
   http.post(`${B}/findings/:id/lock`, ({ params }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     if (params.id !== fx.FINDING_ID) return notFound("Finding");
     if (!lockedIds.includes(fx.LOCK_ID)) lockedIds = [...lockedIds, fx.LOCK_ID];
     return json({ ...fx.LOCKED_TEST, latest_verification: latestVerification(fx.LOCK_ID) }, 201);
   }),
   http.get(`${B}/locked-tests`, () => json(page(lockedTests()))),
   http.post(`${B}/locked-tests/:id/verify`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
     if (params.id !== fx.LOCK_ID) return notFound("Locked test");
     const body = (await request.json()) as S["VerifyRequest"];
     const id = fx.fixtureId("ver", 2 + verifyCount++);
@@ -386,6 +499,8 @@ export const handlers = [
   }),
 
   // workspace
+  http.get(`${B}/workspace`, () => json({ ...fx.WORKSPACE, role: getMockRole() })),
+  http.get(`${B}/workspace/members`, () => json(fx.MEMBERS)),
   http.get(`${B}/workspace/stats`, () => json(workspaceStats())),
 
   // public
@@ -418,4 +533,5 @@ export const handlers = [
   // webhooks (called by Twilio, never by the app; mocked for completeness)
   http.post(`${B}/twilio/status`, () => json({ accepted: true })),
   http.post(`${B}/twilio/recording`, () => json({ accepted: true })),
+  http.post(`${B}/webhooks/clerk`, () => json({ accepted: true })),
 ];

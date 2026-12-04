@@ -3,10 +3,18 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button, Icon, JudgingLoader } from "@heckle/ui";
+import { ForbiddenNotice, requiredRole } from "@/lib/auth/permissions";
+import { SelectField } from "./controls";
 import { ApiError } from "@/lib/api/client";
 import { useGenerateGauntlet } from "@/lib/api/hooks";
 import "./agents.css";
 
+type Focus = "behaviour" | "security" | "mixed";
+const FOCUS_HINT: Record<Focus, string> = {
+  behaviour: "Interruptions, mind changes, mumbling: does the agent keep up?",
+  security: "Prompt injection, data fishing, impersonation and policy bending.",
+  mixed: "A blend of both.",
+};
 const MIN_PROGRESS_MS = 1200;
 const STAGES = ["Reading what your agent does…", "Writing scenarios…", "Pairing each with a heckler…", "Setting pass and fail criteria…"];
 
@@ -20,6 +28,7 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
   const gen = useGenerateGauntlet(agentId);
   const [stage, setStage] = useState(0);
   const [opening, setOpening] = useState(false);
+  const [focus, setFocus] = useState<Focus>("behaviour");
   const busy = gen.isPending || opening;
 
   useEffect(() => {
@@ -44,13 +53,18 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
 
   return (
     <div className="stack">
+      <SelectField label="Focus" value={focus} onChange={(e) => setFocus(e.target.value as Focus)} hint={FOCUS_HINT[focus]}>
+        <option value="behaviour">Behaviour</option>
+        <option value="security">Security</option>
+        <option value="mixed">Mixed</option>
+      </SelectField>
       <div className="row">
         <Button
           variant={variant}
           icon="bolt"
           onClick={() =>
             gen.mutate(
-              { name: "Booking basics", scenario_count: 5 },
+              { name: focus === "security" ? "Security basics" : "Booking basics", scenario_count: 5, focus },
               {
                 onSuccess: (g) => {
                   // Keep the progress readable even when the answer comes back instantly.
@@ -64,7 +78,8 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
           {gen.isError ? "Try again" : label}
         </Button>
       </div>
-      {gen.isError ? (
+      {gen.isError && requiredRole(gen.error) ? <ForbiddenNotice error={gen.error} /> : null}
+      {gen.isError && !requiredRole(gen.error) ? (
         <div className="notice notice--error" role="alert">
           <Icon name="alert" size={16} />
           <p>{errorText(gen.error, "Couldn't generate a gauntlet.")}</p>

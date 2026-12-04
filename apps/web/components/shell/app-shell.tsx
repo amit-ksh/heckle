@@ -8,6 +8,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { useListFindings, useListRuns } from "@/lib/api/hooks";
 import { NAV_GROUPS, TITLES, activeId } from "./nav";
 import { UserMenu } from "./user-menu";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 
 /** SideNav + top bar (breadcrumb, theme toggle, user menu) + content. Below 768px the nav is a drawer. */
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -30,7 +31,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="shell">
       <div className={`shell__nav${open ? " is-open" : ""}`}>
-        <SideNav groups={groups} active={active} workspace="Personal workspace" settingsHref="/settings" linkComponent={Link} />
+        <SideNav groups={groups} active={active} workspace="Workspace" settingsHref="/settings" linkComponent={Link} footer={<WorkspaceSwitcher />} />
       </div>
       {open ? <button type="button" className="shell__scrim" aria-label="Close menu" onClick={() => setOpen(false)} /> : null}
       <div className="shell__main">

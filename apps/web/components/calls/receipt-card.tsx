@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Badge, Button, Field, Receipt } from "@heckle/ui";
+import { usePermissions } from "@/lib/auth/permissions";
 import { useLockFinding, useUpdateFinding } from "@/lib/api/hooks";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { clock, idx, speakerLabel } from "@/components/runs/format";
+import { categoryLabel, isSecurityCategory } from "@/lib/api/map";
 
 type S = Schemas;
 
@@ -25,12 +27,14 @@ interface Props {
 export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }: Props) {
   const turn = turns.find((t) => t.id === claim.turn_id);
   const contradicted = claim.outcome === "contradicted";
+  const security = isSecurityCategory(claim.type);
   // Decided once per mount so the reveal is never cut short by a re-render.
   const [animate] = useState(() => contradicted && !revealed.has(claim.receipt.id));
   useState(() => {
     if (contradicted) revealed.add(claim.receipt.id);
   });
 
+  const { can } = usePermissions();
   const update = useUpdateFinding(finding?.id ?? "");
   const lock = useLockFinding();
   const [reasoning, setReasoning] = useState(false);
@@ -60,7 +64,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
   const actions = (
     <>
       <span className="hk-mono">{claim.receipt.validated ? "Validated" : "Not validated"}</span>
-      {contradicted && finding ? (
+      {contradicted && finding && can("tester") ? (
         <div className="hk-row rc-actions">
           {notABug ? (
             <Badge>Not a bug</Badge>
@@ -84,10 +88,11 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
   );
 
   return (
-    <div id={`receipt-${claim.receipt.id}`} className={`rc${open ? " is-open" : ""}`} data-testid="receipt">
+    <div id={`receipt-${claim.receipt.id}`} className={`rc${open ? " is-open" : ""}`} data-testid="receipt" data-category={claim.type}>
       <Receipt
         index={claim.receipt.number != null ? idx(claim.receipt.number) : undefined}
         outcome={claim.outcome}
+        eyebrow={security ? `Receipt · ${categoryLabel(claim.type)}` : undefined}
         severity={claim.severity ?? undefined}
         animate={animate}
         claim={claim.text}

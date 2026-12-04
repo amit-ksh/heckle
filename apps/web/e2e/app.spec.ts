@@ -244,7 +244,8 @@ test.describe("MSW-backed lists", () => {
     await expect(page.getByText("+14155550142")).toBeVisible();
     await page.goto("/hecklers");
     await expect(page.getByRole("heading", { name: "The Mind-Changer" })).toBeVisible();
-    await expect(page.getByRole("list", { name: "Hecklers" }).getByRole("listitem")).toHaveCount(7);
+    await expect(page.getByRole("list", { name: "Behaviour hecklers" }).getByRole("listitem")).toHaveCount(7);
+    await expect(page.getByRole("list", { name: "Security hecklers" }).getByRole("listitem")).toHaveCount(4);
     await page.goto("/findings");
     await expect(page.getByText("Confirmed the old time")).toBeVisible();
   });
