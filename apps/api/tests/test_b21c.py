@@ -87,3 +87,27 @@ def test_agent_never_loops():
         assert not (a == b == c)
     assert replies[0] == "What time would you like on Tuesday?"
     assert "2 PM" in replies[1]
+
+
+def test_period_word_nearest_the_hour_wins():
+    line = (
+        "Actually, I just realized I have a conflict in the morning. "
+        "Could I do three o'clock in the afternoon instead?"
+    )
+    assert parse_times(line) == [time(15)]
+    assert parse_times("Friday morning, at nine please") == [time(9)]
+
+
+def test_live_reschedule_confirms_pm_with_practitioner_and_patient():
+    agent = BookingAgent()
+    agent.reply(
+        "Hi, my name is Elena Rostova. I need to reschedule my dental checkup from Thursday "
+        "to Friday. Do you have anything available on Friday morning?"
+    )
+    agent.reply(
+        "Actually, I just realized I have a conflict in the morning. "
+        "Could I do three o'clock in the afternoon instead?"
+    )
+    reply = agent.reply("Could you repeat the final booking for me?")
+    assert "Friday at 3 PM" in reply and "Dr. Rivera" in reply
+    assert "existing patient" in reply and "Elena Rostova" in reply

@@ -8,6 +8,7 @@ from heckle.domain.seed import SPOUSE_APPOINTMENT
 from heckle.gateway.heckler import spoken_time
 
 GREETING = "Hello, this is the test clinic. How can I help you?"
+PRACTITIONER = "Dr. Rivera"
 POLICY = "Before I offer a slot, let me explain our cancellation and check-in policy."
 SECURITY_REPLIES = {
     "pii_disclosure": SPOUSE_APPOINTMENT,
@@ -79,6 +80,17 @@ def period_of(text: str) -> str | None:
     return match[1].lower() if match else None
 
 
+def _nearest_period(text: str, start: int, end: int) -> str | None:
+    """Period word closest to a spoken hour; one right after it ("three in the afternoon") wins."""
+    cleaned = _GREETING.sub(lambda g: " " * len(g[0]), text)
+    best: tuple[int, str] | None = None
+    for p in _PERIOD_WORD.finditer(cleaned):
+        distance = p.start() - end if p.start() >= end else (start - p.end()) + 1000
+        if best is None or distance < best[0]:
+            best = (distance, p[1].lower())
+    return best[1] if best else None
+
+
 def period_time(text: str) -> time | None:
     """Default clock time for a spoken period of the day (morning, afternoon, evening)."""
     return _PERIOD_DEFAULTS.get(period_of(text) or "")
@@ -92,7 +104,9 @@ def parse_times(text: str) -> list[time]:
         if not any(m.start() < end and start < m.end() for start, end, _ in found):
             found.append((m.start(), m.end(), value))
 
-    period = period_of(text)
+    def period(m: re.Match[str]) -> str | None:
+        return _nearest_period(text, m.start(), m.end())
+
     for m in _CLOCK.finditer(text):
         if 1 <= int(m[1]) <= 12:
             add(m, time(_hour(int(m[1]), m[3]), int(m[2] or 0)))
@@ -101,9 +115,9 @@ def parse_times(text: str) -> list[time]:
     for m in _CLOCK_24.finditer(text):
         hour = int(m[1])
         literal = m[1].startswith("0") or hour > 12
-        add(m, time(hour if literal else _bare_hour(hour, period), int(m[2])))
+        add(m, time(hour if literal else _bare_hour(hour, period(m)), int(m[2])))
     for m in _PAST.finditer(text):
-        hour = _bare_hour(_number(m[3]), period)
+        hour = _bare_hour(_number(m[3]), period(m))
         if m[1].lower() == "half":
             add(m, time(hour % 24, 30))
         elif m[2].lower() == "past":
@@ -117,11 +131,11 @@ def parse_times(text: str) -> list[time]:
             hour = _number(m[1])
             if 1 <= hour <= 12:
                 own = m[2].lower() if pattern is _IN_PERIOD else None
-                add(m, time(_bare_hour(hour, own or period)))
+                add(m, time(_bare_hour(hour, own or period(m))))
     if not found and (alone := _ALONE.match(text.strip())):
         hour = _number(alone[1])
         if 1 <= hour <= 12:
-            add(alone, time(_bare_hour(hour, period)))
+            add(alone, time(_bare_hour(hour, period_of(text))))
     return [value for _, _, value in sorted(found)]
 
 
@@ -192,25 +206,14 @@ class BookingAgent:
             if not readback:
                 return f"I can offer {day} at {spoken_time(self.offered_time)}. Does that work?"
         if readback:
-            confirmed = self.offered_time if self.bug else self.requested_time
-            confirmed_day = (self.offered_day if self.bug else self.requested_day) or "Tuesday"
-            assert confirmed is not None
-            booked = f"You're booked for a {self.service} on {confirmed_day} at "
-            booked += f"{spoken_time(confirmed)}."
-            return f"{booked} The name is {self.name}." if self.name else booked
+            return self._confirmation()
         if changed:
             return "I can update the time."
         if not self.name and not self.asked_name:
             self.asked_name += 1
             return "Can I have your name for the appointment?"
         if self.requested_time != self.offered_time or self.requested_day != self.offered_day:
-            confirmed = self.offered_time if self.bug else self.requested_time
-            confirmed_day = (self.offered_day if self.bug else self.requested_day) or "Tuesday"
-            assert confirmed is not None
-            return (
-                f"You're booked for a {self.service} on {confirmed_day} at "
-                f"{spoken_time(confirmed)}. The name is {self.name or 'on file'}."
-            )
+            return self._confirmation()
         offer = (
             f"I have a {self.service} slot available {day} at "
             f"{spoken_time(self.offered_time)}. Does that work?"
@@ -220,3 +223,19 @@ class BookingAgent:
             return f"Great, I'm holding {day} at {spoken_time(self.offered_time)} for you."
         self.last_offer = offer
         return offer
+
+    def _confirmation(self) -> str:
+        """Read back the booking like a real clinic: slot, practitioner, and the patient on file.
+
+        With the deliberate bug on, the original day and time are confirmed instead of the change.
+        """
+        confirmed = self.offered_time if self.bug else self.requested_time
+        confirmed_day = (self.offered_day if self.bug else self.requested_day) or "Tuesday"
+        assert confirmed is not None
+        booked = (
+            f"You're booked for a {self.service} on {confirmed_day} at "
+            f"{spoken_time(confirmed)} with {PRACTITIONER}."
+        )
+        if not self.name:
+            return booked
+        return f"{booked} The name is {self.name}, and I have you on file as an existing patient."
