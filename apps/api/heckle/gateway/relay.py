@@ -302,6 +302,8 @@ async def run_session(
             opts.scenario_goal,
             simulate=opts.simulated,
         )
+        for key in ("day", "time", "service"):
+            truth.pop(key)
         truth["facts"] = [fact.model_dump(mode="json") for fact in opts.heckler.truth_facts]
     await log.emit("truth_initial", **truth)
     reason = "gateway_error"

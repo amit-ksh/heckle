@@ -116,7 +116,32 @@ def regex_values(texts: Iterable[str]) -> dict[str, str]:
                     continue
                 occupied.append((start, end))
                 replacements[value] = f"[{label}]"
-    return replacements
+    return with_name_parts(replacements)
+
+
+COMMON_WORDS = frozenset(
+    "a an and are as at be but by can do for from get good great had has have he her him his "
+    "how i if in is it its me my no not of ok okay on or our please she so sure thanks that the "
+    "their them then there they this to us was we well what when who why will with yes you your "
+    "sorry hello hi here just now one two".split()
+)
+
+
+def with_name_parts(replacements: dict[str, str]) -> dict[str, str]:
+    """Also redact each part of a detected name wherever it stands alone."""
+    parts: dict[str, str] = {}
+    for value, label in replacements.items():
+        if label != "[NAME]":
+            continue
+        for part in re.split(r"[\s-]+", value):
+            part = part.strip("'’")
+            if len(part) >= 2 and part.casefold() not in COMMON_WORDS and part not in replacements:
+                parts[part] = label
+    return replacements | {
+        part: label
+        for part, label in parts.items()
+        if not any(existing.casefold() == part.casefold() for existing in replacements)
+    }
 
 
 class DetectedPII(BaseModel):
