@@ -23,6 +23,9 @@ export const FEATURE_LABEL: Record<Feature, string> = {
   alerts: "Alerts",
 };
 
+/** Days of recordings and transcripts each plan keeps (mirrors the B19 retention settings). A workspace can only go lower. */
+export const PLAN_RETENTION_DAYS: Record<Plan, number> = { free: 7, pro: 30, team: 90 };
+
 export const UPGRADE_PATH = "/pricing";
 
 export interface PlanInfo {

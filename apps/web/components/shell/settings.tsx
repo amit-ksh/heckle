@@ -4,6 +4,9 @@ import { Badge, Button, Frame, Skeleton } from "@heckle/ui";
 import { useGetWorkspace, useGetWorkspaceStats, useListMembers } from "@/lib/api/hooks";
 import { ROLE_LABEL } from "@/lib/auth/permissions";
 import { useWorkspaces } from "@/lib/auth/use-workspaces";
+import { AlertsSection } from "@/components/settings/alerts";
+import { ApiKeysSection } from "@/components/settings/api-keys";
+import { RetentionSection } from "@/components/settings/retention";
 import { BillingSection } from "@/components/billing/billing-section";
 import { PLAN_LABEL, normalisePlan } from "@/lib/billing/plans";
 import { InviteDialog } from "./invite-dialog";
@@ -199,7 +202,31 @@ export function SettingsView() {
           </div>
         </Frame>
 
-        <Frame label="Danger zone" labelIndex="007">
+        <div id="ci" className="set__wide">
+          <Frame label="API keys and CI" labelIndex="007">
+            <div className="set__body">
+              <ApiKeysSection />
+            </div>
+          </Frame>
+        </div>
+
+        <div id="alerts" className="set__wide">
+          <Frame label="Alerts" labelIndex="008">
+            <div className="set__body">
+              <AlertsSection />
+            </div>
+          </Frame>
+        </div>
+
+        <div id="retention" className="set__wide">
+          <Frame label="Data and retention" labelIndex="009">
+            <div className="set__body">
+              <RetentionSection />
+            </div>
+          </Frame>
+        </div>
+
+        <Frame label="Danger zone" labelIndex="010">
           <div className="set__body set__danger">
             <div>
               <p className="set__name">Delete workspace</p>

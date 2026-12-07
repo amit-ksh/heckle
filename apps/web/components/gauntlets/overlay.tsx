@@ -72,6 +72,21 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel = "Cancel
   );
 }
 
+/** A modal that holds a form or a result. Focus stays inside; Escape dismisses it. */
+export function FormDialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
+  const ref = useModal(onClose);
+  return (
+    <div className="overlay">
+      <div ref={ref} className="dialog" style={wide ? { width: "min(600px, 100%)" } : undefined} role="dialog" aria-modal="true" aria-labelledby="fdlg-title">
+        <h2 className="h3" id="fdlg-title">
+          {title}
+        </h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useModal(onClose);
   return (

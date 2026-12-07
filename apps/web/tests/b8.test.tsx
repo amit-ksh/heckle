@@ -212,16 +212,31 @@ describe("agents and gauntlets", () => {
     expect(screen.getByRole("link", { name: "Start a run" })).toHaveAttribute("href", `/runs/new?gauntlet=${fx.GAUNTLET_ID}`);
   });
 
-  it("Regenerate on a scenario card shows a loader, then the new scenario", async () => {
+  it("Regenerate on a scenario card shows a loader while the job is held, then the new scenario", async () => {
+    // Hold the job poll on a gate we control, so the loader's lifetime doesn't depend on timers or machine speed.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const regenerated = { ...fx.SCENARIOS[0], title: `${fx.SCENARIOS[0].title} (regenerated)` };
+    server.use(
+      http.get(`${API_URL}/scenarios/:id/regenerate/:job_id`, async ({ params }) => {
+        await gate;
+        return HttpResponse.json({ job_id: params.job_id, status: "ready", scenario: regenerated });
+      }),
+    );
     wrap(<GauntletEditor id={fx.GAUNTLET_ID} />);
     await screen.findAllByTestId("scenario-card");
     fireEvent.click(screen.getByRole("button", { name: "Regenerate scenario 1" }));
+    // The request is held, so the loader must still be there: no race with the response.
     expect(await screen.findByText("Writing a fresh version of this scenario…")).toBeInTheDocument();
-    expect(await screen.findByText(`${fx.SCENARIOS[0].title} (regenerated)`, {}, { timeout: 6000 })).toBeInTheDocument();
-    expect(screen.queryByText("Writing a fresh version of this scenario…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Regenerate scenario 1" })).toBeDisabled();
+    release();
+    expect(await screen.findByText(regenerated.title)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Writing a fresh version of this scenario…")).toBeNull());
     // The regenerated scenario is saved server-side, so the editor is not dirty.
     expect(screen.getByTestId("dirty-status")).toHaveTextContent("No changes");
-  }, 10_000);
+  });
 
   it("shows an error when regeneration fails", async () => {
     server.use(http.post(`${API_URL}/scenarios/:id/regenerate`, () => HttpResponse.json(fx.errorBody("internal_error", "Generation is unavailable"), { status: 500 })));

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { Badge, Button, Eyebrow, Frame, Verdict } from "@heckle/ui";
+import { ConfirmDialog } from "@/components/gauntlets/overlay";
 import { usePermissions } from "@/lib/auth/permissions";
 import { SelectField } from "@/components/agents/controls";
 import { RESULT_LABEL, VerifyResult } from "@/components/locked/verify-result";
@@ -12,7 +13,7 @@ import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/client";
-import { useListFindings, useListLockedTests, useVerifyLockedTest } from "@/lib/api/hooks";
+import { useDeleteLockedTest, useListFindings, useListLockedTests, useVerifyLockedTest } from "@/lib/api/hooks";
 import "@/components/locked/locked.css";
 
 type S = Schemas;
@@ -62,7 +63,9 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
 
   const [open, setOpen] = useState(false);
   const panelId = useId();
-  const { can } = usePermissions();
+  const { can, why } = usePermissions();
+  const del = useDeleteLockedTest();
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
     <Frame className="lk" ticks={false}>
@@ -94,7 +97,25 @@ function LockedRow({ test }: { test: S["LockedTest"] }) {
         <Button as={Link} href={`/findings`} variant="ghost" size="s">
           See the finding
         </Button>
+        <Button variant="danger" size="s" icon="cross" disabled={!can("tester")} title={can("tester") ? undefined : why("tester")} aria-label={`Delete locked test: ${test.scenario.title}`} onClick={() => setConfirmDelete(true)}>
+          Delete
+        </Button>
       </div>
+      {del.isError ? (
+        <p className="hk-field__error" role="alert">
+          {del.error instanceof ApiError ? del.error.message : "Couldn't delete the locked test."}
+        </p>
+      ) : null}
+      {confirmDelete ? (
+        <ConfirmDialog
+          danger
+          title="Delete this locked test?"
+          body="The heckler, the failing moment and the evidence it kept are removed. CI checks and verifications no longer replay it. This can't be undone."
+          confirmLabel="Delete locked test"
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => del.mutate(test.id, { onSettled: () => setConfirmDelete(false) })}
+        />
+      ) : null}
       {open ? (
         <div id={panelId} className="lk__panel">
           <VerifyForm test={test} agentId={options.find((o) => o.id === failedOn)?.agentId} />

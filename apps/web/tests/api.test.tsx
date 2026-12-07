@@ -49,7 +49,7 @@ describe("contract coverage", () => {
   });
 
   it("has a query or mutation hook for every app-facing operation", () => {
-    const skipped = new Set(["streamRunEvents", "receiveTwilioRecording", "receiveTwilioStatus", "relayConversation", "receiveClerkWebhook"]);
+    const skipped = new Set(["streamRunEvents", "receiveTwilioRecording", "receiveTwilioStatus", "relayConversation", "receiveClerkWebhook", "createCiCheck", "getCiCheck", "receiveTwilioAnswer"]);
     const exported = new Set(Object.keys(hooks));
     const missing = operations.filter((o) => !skipped.has(o.id)).filter((o) => !exported.has(`use${o.id[0].toUpperCase()}${o.id.slice(1)}`));
     expect(missing.map((o) => o.id)).toEqual([]);

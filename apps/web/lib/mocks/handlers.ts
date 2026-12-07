@@ -4,7 +4,7 @@ import { API_URL } from "@/lib/api/client";
 import * as fx from "./fixtures";
 import { getMockRole, resetMockRole, roleAtLeast } from "./role";
 import { getMockPlan, resetMockPlan } from "./plan";
-import { FEATURE_PLAN, planAllows, UPGRADE_PATH, type Feature } from "@/lib/billing/plans";
+import { FEATURE_PLAN, PLAN_RETENTION_DAYS, planAllows, UPGRADE_PATH, type Feature } from "@/lib/billing/plans";
 
 /** Handlers only match the API origin, so Next.js' own /runs, /agents... requests are never intercepted. */
 const B = API_URL;
@@ -199,6 +199,122 @@ function previewFor(h: S["Heckler"], securityBug: boolean): S["HecklerPreview"] 
   return { turns, truth_changes: changes };
 }
 
+
+/** B18/B19 mock state: API keys, alert channels, workspace settings and imported calls made in the app. */
+let apiKeys: S["ApiKeyView"][] = [...fx.API_KEYS];
+let alertChannels: S["AlertChannelView"][] = [...fx.ALERT_CHANNELS];
+let workspacePatch: Partial<S["WorkspaceUpdate"]> = {};
+let importCount = 0;
+const imports = new Map<string, { call: S["CallImport"]; polls: number }>();
+let alertCount = 0;
+let keyCount = 0;
+
+const KEY_CHARS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const randomKey = () => `hk_live_${Array.from({ length: 32 }, (_, i) => KEY_CHARS[(i * 7 + keyCount * 13 + 5) % KEY_CHARS.length]).join("")}`;
+
+/** SSRF and format rules for an alert target, as the backend applies them (private, loopback and link-local are refused). */
+function checkTarget(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "Enter a full URL, starting with https://";
+  }
+  if (u.protocol !== "https:") return "The URL must start with https://";
+  const h = u.hostname;
+  if (h === "localhost" || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || h === "[::1]") {
+    return "That address is on a private network, so Heckle can't send to it.";
+  }
+  return null;
+}
+const maskUrl = (url: string) => `${new URL(url).origin}/••••${url.slice(-4)}`;
+const invalid = (message: string, field: string) => json(fx.errorBody("validation_error", message, { field } as never), 422);
+
+/** Mirrors the backend's redactor for the two classes that are easy to show: phone numbers and emails. */
+const redact = (t: string) => t.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[EMAIL]").replace(/\+?\d[\d\s().-]{8,}\d/g, "[PHONE]");
+
+function buildImport(agentId: string, turns: { speaker: "agent" | "caller"; text: string; start_ms?: number | null }[]): S["CallImport"] {
+  const n = ++importCount;
+  const id = fx.fixtureId("imp", n);
+  const tt: S["TranscriptTurn"][] = turns.map((t, i) => ({
+    id: fx.fixtureId("trn", 5000 + n * 100 + i),
+    speaker: t.speaker === "agent" ? "agent" : "heckler",
+    text: redact(t.text),
+    start_ms: t.start_ms ?? i * 4000,
+    end_ms: (t.start_ms ?? i * 4000) + 3000,
+  }));
+  const agentTurns = tt.filter((t) => t.speaker === "agent");
+  const claimTurn = agentTurns[agentTurns.length - 1];
+  const claims: S["Claim"][] = claimTurn
+    ? [
+        {
+          id: fx.fixtureId("clm", 5000 + n),
+          turn_id: claimTurn.id,
+          text: claimTurn.text,
+          type: "booking",
+          offset_ms: claimTurn.start_ms,
+          outcome: "contradicted",
+          severity: "high",
+          summary: "The agent confirmed something the caller had changed.",
+          reasoning: "The caller's last request does not match what the agent confirmed.",
+          receipt: fx.receipt(100 + n, claimTurn),
+        },
+      ]
+    : [];
+  return {
+    id,
+    agent_id: agentId,
+    run_id: fx.RUN_ID,
+    scenario_id: fx.SCENARIOS[0].id,
+    scenario_title: "Imported call",
+    heckler_name: "Imported caller",
+    status: "judging",
+    verdict: null,
+    claim_counts: { consistent: 0, contradicted: 0, unverified: 0 },
+    duration_ms: tt.length ? tt[tt.length - 1].end_ms : null,
+    started_at: fx.STAMP,
+    ended_at: null,
+    purged_at: null,
+    audio: null,
+    summary: "",
+    turns: tt,
+    truth_ledger: [],
+    metrics: { latency_p50_ms: null, latency_p95_ms: null, agent_latency_p50_ms: null, agent_latency_p95_ms: null, heckler_latency_p50_ms: null, heckler_latency_p95_ms: null, longest_silence_ms: null, overlap_count: 0, evidence_timing: "imported" },
+    claims,
+    verdicts: [],
+    created_at: fx.STAMP,
+    drafted_scenario_id: null,
+    actual_cost_cents: null,
+  };
+}
+
+/** Imports are judged on the second read, like verifications. */
+function importView(st: { call: S["CallImport"]; polls: number }): S["CallImport"] {
+  if (st.polls < 2) return st.call;
+  const c = st.call;
+  const contradicted = c.claims.filter((x) => x.outcome === "contradicted").length;
+  return {
+    ...c,
+    status: "done",
+    ended_at: fx.STAMP,
+    verdict: contradicted ? "fail" : "pass",
+    claim_counts: { consistent: 0, contradicted, unverified: 0 },
+    summary: contradicted ? "One claim doesn't match what the caller asked for." : "Nothing the agent said was contradicted.",
+    verdicts: contradicted
+      ? [{ id: fx.fixtureId("vdt", 5000), dimension: "claim_truth", outcome: "fail", explanation: c.claims[0].reasoning, severity: "high", confidence: 1, receipt: c.claims[0].receipt, judge_version: "v1", judge_model: "canvas" }]
+      : [],
+  };
+}
+
+const planRetention = () => PLAN_RETENTION_DAYS[getMockPlan()];
+const currentWorkspace = (): S["WorkspaceView"] => ({
+  ...fx.WORKSPACE,
+  role: getMockRole(),
+  plan: getMockPlan(),
+  retention_days: Math.min(workspacePatch.retention_days ?? planRetention(), planRetention()),
+  redact_report_cards: workspacePatch.redact_report_cards ?? fx.WORKSPACE.redact_report_cards,
+});
+
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
   customHecklers = [];
@@ -222,6 +338,13 @@ export const resetMockState = () => {
   scenarioState = [...fx.GAUNTLET.scenarios];
   newScenarioCount = 0;
   generationReads = null;
+  apiKeys = [...fx.API_KEYS];
+  alertChannels = [...fx.ALERT_CHANNELS];
+  workspacePatch = {};
+  importCount = 0;
+  imports.clear();
+  alertCount = 0;
+  keyCount = 0;
 };
 
 /** One handler per operationId in contracts/openapi.json. */
@@ -524,6 +647,13 @@ export const handlers = [
     return json({ ...fx.LOCKED_TEST, latest_verification: latestVerification(fx.LOCK_ID) }, 201);
   }),
   http.get(`${B}/locked-tests`, () => json(page(lockedTests()))),
+  http.delete(`${B}/locked-tests/:id`, ({ params }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    if (params.id !== fx.LOCK_ID || !lockedIds.includes(fx.LOCK_ID)) return notFound("Locked test");
+    lockedIds = lockedIds.filter((id) => id !== fx.LOCK_ID);
+    return new HttpResponse(null, { status: 204 });
+  }),
   http.post(`${B}/locked-tests/:id/verify`, async ({ params, request }) => {
     const denied = deny("tester");
     if (denied) return denied;
@@ -540,7 +670,119 @@ export const handlers = [
   }),
 
   // workspace
-  http.get(`${B}/workspace`, () => json({ ...fx.WORKSPACE, role: getMockRole(), plan: getMockPlan() })),
+  http.get(`${B}/workspace`, () => json(currentWorkspace())),
+  http.patch(`${B}/workspace`, async ({ request }) => {
+    const denied = deny("admin");
+    if (denied) return denied;
+    const body = (await request.json()) as S["WorkspaceUpdate"];
+    if (body.retention_days != null && body.retention_days > planRetention()) {
+      return invalid(`Your plan keeps data for at most ${planRetention()} days. You can only go lower.`, "retention_days");
+    }
+    workspacePatch = { ...workspacePatch, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v != null)) };
+    return json(currentWorkspace());
+  }),
+  http.get(`${B}/workspace/api-keys`, () => needFeature("ci_gate") ?? json(apiKeys)),
+  http.post(`${B}/workspace/api-keys`, async ({ request }) => {
+    const denied = deny("admin") ?? needFeature("ci_gate");
+    if (denied) return denied;
+    const body = (await request.json()) as S["ApiKeyCreate"];
+    const key = randomKey();
+    keyCount += 1;
+    const view: S["ApiKeyView"] = { id: fx.fixtureId("key", 10 + keyCount), name: body.name, prefix: key.slice(0, 12), created_by: fx.fixtureId("mem", 1), created_at: new Date().toISOString(), last_used_at: null, revoked_at: null };
+    apiKeys = [view, ...apiKeys];
+    return json({ ...view, key } as S["ApiKeyCreated"], 201);
+  }),
+  http.delete(`${B}/workspace/api-keys/:id`, ({ params }) => {
+    const denied = deny("admin") ?? needFeature("ci_gate");
+    if (denied) return denied;
+    if (!apiKeys.some((k) => k.id === params.id)) return notFound("API key");
+    apiKeys = apiKeys.map((k) => (k.id === params.id ? { ...k, revoked_at: new Date().toISOString() } : k));
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(`${B}/workspace/alert-channels`, () => needFeature("alerts") ?? json(alertChannels)),
+  http.post(`${B}/workspace/alert-channels`, async ({ request }) => {
+    const denied = deny("admin") ?? needFeature("alerts");
+    if (denied) return denied;
+    const body = (await request.json()) as S["AlertChannelCreate"];
+    const bad = checkTarget(body.target_url);
+    if (bad) return invalid(bad, "target_url");
+    const now = new Date().toISOString();
+    const view: S["AlertChannelView"] = { id: fx.fixtureId("alc", 10 + ++alertCount), kind: body.kind, name: body.name, target_url: maskUrl(body.target_url), events: body.events, enabled: body.enabled ?? true, created_at: now, updated_at: now };
+    alertChannels = [...alertChannels, view];
+    return json({ ...view, signing_secret: body.kind === "webhook" ? "whsec_mock_Qw3rTy9uIo" : null } as S["AlertChannelSaved"], 201);
+  }),
+  http.patch(`${B}/workspace/alert-channels/:id`, async ({ params, request }) => {
+    const denied = deny("admin") ?? needFeature("alerts");
+    if (denied) return denied;
+    const cur = alertChannels.find((c) => c.id === params.id);
+    if (!cur) return notFound("Alert channel");
+    const body = (await request.json()) as S["AlertChannelUpdate"];
+    if (body.target_url) {
+      const bad = checkTarget(body.target_url);
+      if (bad) return invalid(bad, "target_url");
+    }
+    const next: S["AlertChannelView"] = {
+      ...cur,
+      ...(body.kind ? { kind: body.kind } : {}),
+      ...(body.name ? { name: body.name } : {}),
+      ...(body.events ? { events: body.events } : {}),
+      ...(body.enabled != null ? { enabled: body.enabled } : {}),
+      ...(body.target_url ? { target_url: maskUrl(body.target_url) } : {}),
+      updated_at: new Date().toISOString(),
+    };
+    alertChannels = alertChannels.map((c) => (c.id === next.id ? next : c));
+    return json({ ...next, signing_secret: null } as S["AlertChannelSaved"]);
+  }),
+  http.delete(`${B}/workspace/alert-channels/:id`, ({ params }) => {
+    const denied = deny("admin") ?? needFeature("alerts");
+    if (denied) return denied;
+    if (!alertChannels.some((c) => c.id === params.id)) return notFound("Alert channel");
+    alertChannels = alertChannels.filter((c) => c.id !== params.id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  // A channel whose name contains "broken" always fails its test delivery.
+  http.post(`${B}/workspace/alert-channels/:id/test`, ({ params }) => {
+    const denied = deny("admin") ?? needFeature("alerts");
+    if (denied) return denied;
+    const c = alertChannels.find((x) => x.id === params.id);
+    if (!c) return notFound("Alert channel");
+    if (/broken/i.test(c.name)) return json(fx.errorBody("delivery_failed", "The destination answered 404. Check the webhook URL and try again."), 502);
+    return json({ delivery_id: fx.fixtureId("dlv", 1) } as S["AlertChannelTest"], 202);
+  }),
+
+  // imports (B19)
+  http.get(`${B}/agents/:id/imports`, ({ params }) =>
+    json(page([...imports.values()].map(importView).filter((c) => c.agent_id === params.id).reverse())),
+  ),
+  http.post(`${B}/agents/:id/imports`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    if (!findAgent(params.id)) return notFound("Agent");
+    const body = (await request.json()) as { transcript?: unknown } | unknown[];
+    const raw = Array.isArray(body) ? body : body.transcript;
+    if (!Array.isArray(raw) || raw.length === 0) return invalid("The transcript has no turns.", "transcript");
+    const call = buildImport(String(params.id), raw as never);
+    imports.set(call.id, { call, polls: 0 });
+    return json(call, 201);
+  }),
+  http.get(`${B}/imports/:id`, ({ params }) => {
+    const st = imports.get(String(params.id));
+    if (!st) return notFound("Import");
+    st.polls += 1;
+    return json(importView(st));
+  }),
+  http.post(`${B}/imports/:id/scenario`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    const st = imports.get(String(params.id));
+    if (!st) return notFound("Import");
+    const body = (await request.json()) as S["ImportScenarioCreate"];
+    if (body.gauntlet_id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
+    const scenario: S["Scenario"] = { ...fx.SCENARIOS[0], id: fx.fixtureId("scn", 500 + importCount), title: "Reproduce the imported call", goal: "Replay what the caller asked for in the imported call." };
+    scenarioState = [...scenarioState, scenario];
+    st.call = { ...st.call, drafted_scenario_id: scenario.id };
+    return json(scenario, 201);
+  }),
   http.get(`${B}/workspace/usage`, () => {
     const u = fx.usageFor(getMockPlan());
     return json({ ...u, credits_used: u.credits_used + runCredits, credits_remaining: u.credits_remaining - runCredits });
@@ -576,6 +818,10 @@ export const handlers = [
   http.get(`${B}/r/:token`, ({ params }) => (params.token === fx.SHARE_TOKEN ? json(fx.REPORT) : notFound("Report card"))),
 
   // webhooks (called by Twilio, never by the app; mocked for completeness)
+  http.post(`${B}/twilio/answer`, () => json({ accepted: true })),
+  // CI gate (called by the GitHub Action with an API key, never by the app; mocked for completeness)
+  http.post(`${B}/ci/checks`, () => json({ id: fx.fixtureId("chk", 1), status: "queued", run_id: fx.RUN_ID, details_url: "https://app.heckle.test/runs" }, 202)),
+  http.get(`${B}/ci/checks/:id`, ({ params }) => json({ id: params.id, status: "passed", details_url: "https://app.heckle.test/runs" })),
   http.post(`${B}/twilio/status`, () => json({ accepted: true })),
   http.post(`${B}/twilio/recording`, () => json({ accepted: true })),
   http.post(`${B}/webhooks/clerk`, () => json({ accepted: true })),
