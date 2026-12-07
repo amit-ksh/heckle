@@ -187,6 +187,35 @@ def caller_followed_scenario(truth: list[Event], turns: list[Turn]) -> bool:
     return False
 
 
+def passes_with_unverifiable_claims(
+    verdict: VerdictOutcome,
+    inconclusive_reason: str | None,
+    end_reason: str,
+    claims: list[CheckedClaim],
+    dimension_verdicts: list[DimensionVerdict],
+) -> bool:
+    """A completed call passes even if some claims can't be checked.
+
+    Spoken statements with no backend record ("I'm holding that slot", "you're on file") stay
+    unverified on the receipt, but they shouldn't turn a call into inconclusive when every
+    checkable claim is consistent, none is contradicted, and the task outcome passed.
+    """
+    if verdict != VerdictOutcome.INCONCLUSIVE or inconclusive_reason or end_reason != "goodbye":
+        return False
+    outcomes = {claim.outcome for claim in claims}
+    consistent = [c for c in claims if c.outcome == ClaimOutcome.CONSISTENT]
+    task = [row for row in dimension_verdicts if row.dimension == "task_outcome"]
+    return (
+        bool(consistent)
+        and all(claim.receipt_valid for claim in consistent)
+        and ClaimOutcome.CONTRADICTED not in outcomes
+        and None not in outcomes
+        and len(task) == 1
+        and task[0].outcome == VerdictOutcome.PASS
+        and not any(row.outcome == VerdictOutcome.FAIL for row in dimension_verdicts)
+    )
+
+
 def _words(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
     return " ".join(re.findall(r"[^\W_]+", text))
@@ -507,6 +536,10 @@ async def analyse_events(
                 dimension_verdicts.append(row)
         except (LLMRefusal, ValidationError):
             pass
+    if passes_with_unverifiable_claims(
+        verdict, inconclusive_reason, end_reason, claims, dimension_verdicts
+    ):
+        verdict = VerdictOutcome.PASS
     changes = [event for event in truth if event.type == "truth_change"]
     cost = 0.0 if offline else None
     if not offline and prices_per_million is not None:
