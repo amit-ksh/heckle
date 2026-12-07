@@ -75,3 +75,13 @@ def test_architecture_operations_are_exported(path, methods):
         operation = paths[path][method]
         assert operation["operationId"] == operation_id
         assert operation["tags"]
+
+
+@pytest.mark.parametrize("name", ["Gauntlet", "ScenarioRegeneration"])
+def test_generation_error_is_an_optional_response_field(name):
+    schema = create_app().openapi()["components"]["schemas"][name]
+    assert schema["properties"]["generation_error"]["anyOf"] == [
+        {"type": "string"},
+        {"type": "null"},
+    ]
+    assert "generation_error" not in schema["required"]

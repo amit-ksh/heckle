@@ -17,6 +17,7 @@ from heckle.core.database import database_engine
 from heckle.core.logging import configure_logging, timing
 from heckle.llm import FakeLLMClient, create_llm_client
 from heckle.workers.alerts import deliver_alert
+from heckle.workers.errors import JobError
 from heckle.workers.generation import generate, regenerate
 from heckle.workers.judging import judge
 from heckle.workers.orchestrator import dial, hang_up_call
@@ -51,7 +52,15 @@ def logged_job[T](
                     fields["status"] = "retry"
                     log.info("worker_job_retry", reason=reason, defer_ms=exc.defer_score)
                     raise
-                except BaseException:
+                except Exception as exc:
+                    fields["status"] = "error"
+                    log.exception("worker_job_failed")
+                    if isinstance(exc, JobError):
+                        raise
+                    raise JobError.from_exception(
+                        exc, "The background job could not finish."
+                    ) from None
+                except asyncio.CancelledError:
                     fields["status"] = "error"
                     raise
                 else:

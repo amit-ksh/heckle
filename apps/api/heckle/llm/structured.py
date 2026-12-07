@@ -1,0 +1,83 @@
+"""Keep Gemini's serving constraints small and validate replies locally."""
+
+from math import ceil, floor, isfinite
+from typing import Any
+
+from heckle.domain.models import ClaimOutcome, Severity, VerdictOutcome
+
+_ENUM_DEFAULTS = {
+    ClaimOutcome.__name__: ClaimOutcome.UNVERIFIED.value,
+    Severity.__name__: Severity.MEDIUM.value,
+    VerdictOutcome.__name__: VerdictOutcome.INCONCLUSIVE.value,
+}
+_SCHEMA_DEPTH = 6
+
+
+def serving_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    defs = schema.get("$defs", {})
+
+    def project(node: dict[str, Any], depth: int) -> dict[str, Any]:
+        if ref := node.get("$ref"):
+            node = defs[ref.removeprefix("#/$defs/")]
+        result: dict[str, Any] = {key: node[key] for key in ("type", "description") if key in node}
+        if options := node.get("enum", [node["const"]] if "const" in node else []):
+            hint = "Allowed values: " + ", ".join(map(str, options)) + "."
+            result["description"] = " ".join(filter(None, (node.get("description"), hint)))
+        if depth == 0:
+            return result
+        if "properties" in node:
+            result["properties"] = {
+                key: project(value, depth - 1) for key, value in node["properties"].items()
+            }
+            if "required" in node:
+                result["required"] = node["required"]
+        if "items" in node:
+            result["items"] = project(node["items"], depth - 1)
+        if branches := (node.get("anyOf") or node.get("oneOf")):
+            result["anyOf"] = [project(branch, depth - 1) for branch in branches]
+        return result
+
+    return project(schema, _SCHEMA_DEPTH)
+
+
+def repair_output(value: object, schema: dict[str, Any]) -> object:
+    defs = schema.get("$defs", {})
+
+    def repair(value: object, node: dict[str, Any]) -> object:
+        if ref := node.get("$ref"):
+            node = defs[ref.removeprefix("#/$defs/")] | node
+        if options := node.get("anyOf"):
+            non_null = [option for option in options if option.get("type") != "null"]
+            if value is not None and len(non_null) == 1 and len(options) != 1:
+                return repair(value, non_null[0] | {"default": node.get("default")})
+        if options := node.get("enum", [node["const"]] if "const" in node else []):
+            if isinstance(value, str) and value not in options:
+                return node.get("default", _ENUM_DEFAULTS.get(node.get("title", ""), value))
+        if isinstance(value, dict) and "properties" in node:
+            properties = node["properties"]
+            return {
+                key: repair(item, properties.get(key, {}))
+                for key, item in value.items()
+                if key in properties or node.get("additionalProperties") is not False
+            }
+        if isinstance(value, list) and "items" in node:
+            return [repair(item, node["items"]) for item in value[: node.get("maxItems")]]
+        # Preserve one-sided bounds, including receipt timestamps, for evidence validation.
+        if (
+            "minimum" in node
+            and "maximum" in node
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and (isinstance(value, int) or isfinite(value))
+        ):
+            bounded = max(node["minimum"], min(value, node["maximum"]))
+            if node.get("type") == "integer":
+                if step := node.get("multipleOf"):
+                    lower = ceil(node["minimum"] / step)
+                    upper = floor(node["maximum"] / step)
+                    return min(upper, max(lower, round(bounded / step))) * step
+                return round(bounded)
+            return bounded
+        return value
+
+    return repair(value, schema)

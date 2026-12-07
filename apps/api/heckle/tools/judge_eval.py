@@ -13,7 +13,8 @@ from heckle.core.config import Settings
 from heckle.domain.models import ClaimOutcome, VerdictOutcome
 from heckle.gateway.events import Event
 from heckle.judge.analysis import analyse_events, validate_receipt
-from heckle.llm import FakeLLMClient, LLMClient, create_llm_client
+from heckle.llm import FakeLLMClient, LLMClient
+from heckle.tools import live_client
 
 FIXTURES = Path(__file__).resolve().parents[2] / "tests" / "judge_fixtures" / "t1.json"
 
@@ -110,15 +111,14 @@ async def evaluate(fixtures: list[Fixture], llm: LLMClient | None = None) -> Eva
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--live", action="store_true", help="Run Gemini instead of replaying responses."
+        "--live", action="store_true", help="Run the configured provider instead of replaying."
     )
     args = parser.parse_args()
     llm = None
     if args.live:
-        settings = Settings(llm_provider="gemini")
-        if not settings.gemini_api_key.get_secret_value():
-            parser.error("--live requires GEMINI_API_KEY")
-        llm = create_llm_client(settings)
+        llm = live_client(Settings())
+        if llm is None:
+            return
     fixtures = load_fixtures()
     report = asyncio.run(evaluate(fixtures, llm))
     print(

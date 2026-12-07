@@ -157,7 +157,8 @@ async def queue_delivery(
             )
     except (ApiError, TimeoutError):
         row.status = "queue_failed"
-        log.warning("alert_enqueue_failed", delivery_id=row.id, workspace_id=row.workspace_id)
+        row.error = "The alert could not be queued."
+        log.exception("alert_enqueue_failed", delivery_id=row.id, workspace_id=row.workspace_id)
     return row
 
 
@@ -276,13 +277,27 @@ async def deliver_alert(ctx: dict[str, Any], workspace_id: str, id: str) -> None
             or (root.event != "test" and root.event not in channel.events)
         ):
             row.status = "skipped"
+            row.error = None
             return
         try:
             async with asyncio.timeout(15):
                 row.response_code = await post_alert(channel, root.payload, settings)
             row.status = "succeeded" if 200 <= row.response_code < 300 else "failed"
-        except (UnsafeTarget, httpx.HTTPError, TimeoutError):
+            if row.status == "failed":
+                row.error = f"The alert destination returned HTTP {row.response_code}."
+                log.warning("alert_delivery_rejected", response_code=row.response_code)
+            else:
+                row.error = None
+        except (UnsafeTarget, httpx.HTTPError, TimeoutError) as exc:
             row.status = "failed"
+            if isinstance(exc, UnsafeTarget):
+                row.error = "The alert destination is unavailable or blocked."
+            elif isinstance(exc, TimeoutError):
+                row.error = "The alert destination timed out."
+            else:
+                row.error = "The alert destination could not be reached."
+            # HTTP exceptions can include a secret webhook URL.
+            log.warning("alert_delivery_failed", error_type=type(exc).__name__)
         failed = row.status == "failed"
     if failed and attempt < MAX_ATTEMPTS:
         raise Retry(defer=2**attempt)

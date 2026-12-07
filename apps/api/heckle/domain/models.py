@@ -247,6 +247,7 @@ class Gauntlet(WorkspaceRecord, UpdatedRecord):
     name: Mapped[str]
 
     generation_status: Mapped[str] = mapped_column(server_default="ready")
+    generation_error: Mapped[str | None]
 
 
 class Scenario(WorkspaceRecord, UpdatedRecord):
@@ -546,6 +547,7 @@ class AlertDelivery(WorkspaceRecord):
     payload: Mapped[dict[str, Any] | None]
     status: Mapped[str]
     response_code: Mapped[int | None]
+    error: Mapped[str | None]
     attempt: Mapped[int]
 
 
