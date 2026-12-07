@@ -2373,6 +2373,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "generation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Error"
+          },
           "generation_status": {
             "default": "ready",
             "enum": [
@@ -4836,6 +4847,17 @@
       },
       "ScenarioRegeneration": {
         "properties": {
+          "generation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Error"
+          },
           "job_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
             "title": "Job Id",
