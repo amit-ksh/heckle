@@ -5,6 +5,13 @@ import { api, unwrap, type Schemas } from "./client";
 
 type S = Schemas;
 
+/** One turn of an imported call (the contract declares it inline). `caller` is the person who phoned the agent. */
+export interface ImportTurn {
+  speaker: "agent" | "caller";
+  text: string;
+  start_ms?: number | null;
+}
+
 /** Cache keys. Lists share a prefix with their members so invalidating a prefix refreshes both. */
 export const qk = {
   health: ["health"] as const,
@@ -26,6 +33,10 @@ export const qk = {
   workspaceStats: ["workspace", "stats"] as const,
   verification: (id: string) => ["verifications", id] as const,
   report: (token: string) => ["reports", token] as const,
+  apiKeys: ["workspace", "api-keys"] as const,
+  alertChannels: ["workspace", "alert-channels"] as const,
+  imports: (agentId: string) => ["agents", agentId, "imports"] as const,
+  callImport: (id: string) => ["imports", id] as const,
 };
 
 const idParam = (id: string) => ({ params: { path: { id } } });
@@ -153,6 +164,30 @@ export const useGetPublicHeckle = (id: string | undefined, opts?: { intervalMs?:
     enabled: !!id,
     queryFn: () => unwrap(api.GET("/public/heckles/{id}", idParam(id!))),
     refetchInterval: (q) => (q.state.data && (q.state.data.status === "done" || q.state.data.status === "failed") ? false : (opts?.intervalMs ?? 1500)),
+  });
+
+/** API keys for the CI gate (admin, Team plan). Pass `enabled: false` to skip the request when the plan lacks the feature. */
+export const useListApiKeys = (opts?: { enabled?: boolean }) =>
+  useQuery({ queryKey: qk.apiKeys, enabled: opts?.enabled ?? true, retry: false, queryFn: () => unwrap(api.GET("/workspace/api-keys")) });
+
+/** Alert channels (admin, Team plan). Pass `enabled: false` to skip the request when the plan lacks the feature. */
+export const useListAlertChannels = (opts?: { enabled?: boolean }) =>
+  useQuery({ queryKey: qk.alertChannels, enabled: opts?.enabled ?? true, retry: false, queryFn: () => unwrap(api.GET("/workspace/alert-channels")) });
+
+export const useListCallImports = (agentId: string | undefined, limit?: number) =>
+  useQuery({
+    queryKey: [...qk.imports(agentId ?? ""), { limit }],
+    enabled: !!agentId,
+    queryFn: () => unwrap(api.GET("/agents/{id}/imports", { params: { path: { id: agentId! }, query: { limit } } })),
+  });
+
+/** An imported call is judged asynchronously: with `poll` it is re-read until it reaches a terminal status. */
+export const useGetCallImport = (id: string | undefined, opts?: { poll?: boolean; intervalMs?: number }) =>
+  useQuery({
+    queryKey: qk.callImport(id ?? ""),
+    enabled: !!id,
+    queryFn: () => unwrap(api.GET("/imports/{id}", idParam(id!))).then((c) => c as S["CallImport"]),
+    refetchInterval: opts?.poll ? (q) => (q.state.data && TERMINAL_STATUSES.includes(q.state.data.status) ? false : (opts.intervalMs ?? 1000)) : false,
   });
 
 /* ---- mutations ---- */
@@ -358,4 +393,93 @@ export function useRequestPublicHeckle() {
 
 export function useClaimPublicHeckle(id: string) {
   return useMutation({ mutationFn: (body: S["PublicHeckleClaim"]) => unwrap(api.POST("/public/heckles/{id}/claim", { ...idParam(id), body })) });
+}
+
+/* B18: API keys and alert channels */
+
+/** The secret is in the response only once; callers must show it before it is dropped from memory. */
+export function useCreateApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["ApiKeyCreate"]) => unwrap(api.POST("/workspace/api-keys", { body })),
+    onSuccess: () => invalidate(qc, qk.apiKeys),
+  });
+}
+
+export function useRevokeApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/workspace/api-keys/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.apiKeys),
+  });
+}
+
+export function useCreateAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["AlertChannelCreate"]) => unwrap(api.POST("/workspace/alert-channels", { body })),
+    onSuccess: () => invalidate(qc, qk.alertChannels),
+  });
+}
+
+export function useUpdateAlertChannel(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["AlertChannelUpdate"]) => unwrap(api.PATCH("/workspace/alert-channels/{id}", { ...idParam(id), body })),
+    onSuccess: () => invalidate(qc, qk.alertChannels),
+  });
+}
+
+export function useDeleteAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/workspace/alert-channels/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.alertChannels),
+  });
+}
+
+/** Queues a test delivery to one channel. */
+export function useTestAlertChannel() {
+  return useMutation({ mutationFn: (id: string) => unwrap(api.POST("/workspace/alert-channels/{id}/test", idParam(id))) });
+}
+
+/* B19: imports, workspace settings, locked test deletion */
+
+export function useCreateCallImport(agentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { transcript: ImportTurn[] | string }) => unwrap(api.POST("/agents/{id}/imports", { ...idParam(agentId), body })).then((c) => c as S["CallImport"]),
+    onSuccess: (c) => {
+      qc.setQueryData(qk.callImport(c.id), c);
+      return invalidate(qc, qk.imports(agentId));
+    },
+  });
+}
+
+/** Drafts a scenario from an imported call into a chosen gauntlet. */
+export function useCreateScenarioFromImport(importId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["ImportScenarioCreate"]) => unwrap(api.POST("/imports/{id}/scenario", { ...idParam(importId), body })),
+    onSuccess: (s) => invalidate(qc, qk.callImport(importId), qk.gauntlets, ...(s.gauntlet_id ? [qk.gauntlet(s.gauntlet_id)] : [])),
+  });
+}
+
+export function useUpdateWorkspace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["WorkspaceUpdate"]) => unwrap(api.PATCH("/workspace", { body })),
+    onSuccess: (w) => {
+      qc.setQueryData(qk.workspace, w);
+      return invalidate(qc, qk.workspace);
+    },
+  });
+}
+
+export function useDeleteLockedTest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/locked-tests/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.lockedTests, qk.findings, qk.workspaceStats),
+  });
 }

@@ -8,6 +8,8 @@ const CALL: Record<Schemas["CallStatus"], CallState> = {
   judging: "judging",
   done: "done",
   no_answer: "no-answer",
+  // An answering machine picked up: the agent was never reached, so this is a connection outcome, not a verdict.
+  voicemail: "no-answer",
   couldnt_connect: "couldnt-connect",
   timed_out: "timed-out",
   cancelled: "cancelled",

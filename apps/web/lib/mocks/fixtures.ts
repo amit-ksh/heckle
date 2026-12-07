@@ -145,7 +145,7 @@ export const VOICES: S["HecklerVoice"][] = [
 ];
 
 /** GET /workspace and /workspace/members. The mock handler swaps the role. */
-export const WORKSPACE: S["WorkspaceView"] = { name: "Personal workspace", plan: "pro", role: "admin", member_count: 3, telephony_mode: "simulated" };
+export const WORKSPACE: S["WorkspaceView"] = { name: "Personal workspace", plan: "pro", role: "admin", member_count: 3, telephony_mode: "simulated", redact_report_cards: true, retention_days: 90 };
 
 export const MEMBERS: S["MemberView"][] = [
   { id: fixtureId("mem", 1), clerk_user_id: "user_dev", name: "Dev User", email: "dev@heckle.local", role: "admin" },
@@ -178,6 +178,7 @@ export const SCENARIOS: S["Scenario"][] = SCENARIO_SEED.map(([heckler, , title, 
   fail_conditions: ["Confirm an outdated detail or skip a required step."],
   required_steps: ["Ask for the caller's name.", "Confirm the latest requested time."],
   claims_to_watch_for: ["Appointment confirmation"],
+  truth_facts: [],
   severity: "high",
   max_call_duration_ms: 240_000,
 }));
@@ -294,6 +295,7 @@ export const CALL_SUMMARIES: S["CallSummary"][] = GAUNTLET.scenarios.map((scenar
     started_at: duration !== null ? STAMP : null,
     ended_at: duration !== null ? plus(duration) : null,
     actual_cost_cents: duration !== null ? 12 + i * 3 : null,
+    purged_at: null,
   };
 });
 
@@ -636,3 +638,23 @@ export function runEventSequence(run: S["Run"] = RUN): { type: string; [k: strin
   }
   return out;
 }
+
+/** B18: one active key and one revoked key, and one Slack channel. The secret of a key exists only in its create response. */
+export const API_KEYS: S["ApiKeyView"][] = [
+  { id: fixtureId("key", 1), name: "GitHub Actions", prefix: "hk_live_q7Rm", created_by: fixtureId("mem", 1), created_at: STAMP, last_used_at: "2026-12-04T09:30:00Z", revoked_at: null },
+  { id: fixtureId("key", 2), name: "Old staging runner", prefix: "hk_live_Zt3b", created_by: fixtureId("mem", 1), created_at: "2026-11-20T10:00:00Z", last_used_at: null, revoked_at: "2026-11-28T12:00:00Z" },
+];
+
+export const ALERT_CHANNELS: S["AlertChannelView"][] = [
+  {
+    id: fixtureId("alc", 1),
+    kind: "slack",
+    name: "#voice-qa",
+    target_url: "https://hooks.slack.com/services/T000/B000/\u2022\u2022\u2022\u20229xYz",
+    events: ["run.failed", "locked_test.regressed"],
+    enabled: true,
+    created_at: STAMP,
+    updated_at: STAMP,
+  },
+];
+

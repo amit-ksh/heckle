@@ -24,7 +24,10 @@ export function GenerationFailed({ gauntlet }: { gauntlet: Gauntlet }) {
     <div className="stack" data-testid="gauntlet-failed">
       <div className="notice notice--error" role="alert">
         <Icon name="alert" size={16} />
-        <p>{`Couldn't write the scenarios for "${gauntlet.name}". Nothing was saved.`}</p>
+        <p>
+          <b>{`Couldn't write the scenarios for "${gauntlet.name}".`}</b>{" "}
+          <span data-testid="generation-error">{gauntlet.generation_error ?? "Nothing was saved."}</span>
+        </p>
       </div>
       <div className="row">
         <GenerateGauntlet agentId={gauntlet.agent_id} label="Try again" />

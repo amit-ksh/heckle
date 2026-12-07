@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { Badge, Button, Eyebrow, Field, HecklerCard, Severity } from "@heckle/ui";
+import { Badge, Button, Eyebrow, Field, HecklerCard, Icon, Severity } from "@heckle/ui";
 import { ApiError, type Schemas } from "@/lib/api/client";
 import { useGetScenarioRegeneration, useRegenerateScenario } from "@/lib/api/hooks";
 import { SelectField, TextAreaField, lines } from "../agents/controls";
@@ -120,9 +120,15 @@ export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, err
           </p>
         ) : null}
         {failed ? (
-          <p className="hk-field__error" role="alert">
-            {start.error instanceof ApiError ? start.error.message : "Couldn't regenerate this scenario. Try again."}
-          </p>
+          <div className="notice notice--error" role="alert" data-testid="regenerate-error">
+            <Icon name="alert" size={16} />
+            <p>
+              {start.error instanceof ApiError ? start.error.message : (job.data?.generation_error ?? "Couldn't write a new version of this scenario. Nothing was changed.")}
+            </p>
+            <Button variant="secondary" size="s" onClick={() => start.mutate()} disabled={running}>
+              Try again
+            </Button>
+          </div>
         ) : null}
 
         {editing ? (

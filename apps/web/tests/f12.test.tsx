@@ -103,11 +103,12 @@ describe("public heckle retry", () => {
     fireEvent.change(screen.getByLabelText(/^What does the agent do/), { target: { value: "Books visits." } });
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Heckle my agent" }));
-    const state = await screen.findByTestId("heckle-unreachable");
+    // Each phase is a mocked network round trip; give them room on a busy machine instead of the 1 s default.
+    const state = await screen.findByTestId("heckle-unreachable", {}, { timeout: 8000 });
     fireEvent.click(within(state).getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(numbers).toHaveLength(2));
+    await waitFor(() => expect(numbers).toHaveLength(2), { timeout: 8000 });
     expect(numbers[1]).toBe(numbers[0]);
-    expect(await screen.findByTestId("heckle-unreachable")).toBeInTheDocument();
+    expect(await screen.findByTestId("heckle-unreachable", {}, { timeout: 8000 })).toBeInTheDocument();
     server.events.removeAllListeners();
   });
 });

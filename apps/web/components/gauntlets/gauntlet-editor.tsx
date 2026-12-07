@@ -118,6 +118,7 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
       fail_conditions: [],
       required_steps: [],
       claims_to_watch_for: [],
+      truth_facts: [],
       severity: "medium",
       max_call_duration_ms: 240_000,
     };

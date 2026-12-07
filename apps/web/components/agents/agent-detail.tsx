@@ -12,6 +12,7 @@ import { useCreateAgentVersion, useDeleteAgent, useGetAgent, useListAgentVersion
 import { runState } from "@/lib/api/map";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
+import { ImportsList } from "@/components/imports/imports-list";
 import { VersionCompare } from "@/components/locked/version-compare";
 import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
@@ -196,6 +197,12 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                     <p className="muted">No gauntlets for this agent yet.</p>
                   )}
                   {mayEdit ? <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" /> : null}
+                </div>
+              </Frame>
+              <Frame className="step" ticks={false}>
+                <Eyebrow index="006">Imported calls</Eyebrow>
+                <div style={{ marginTop: "var(--space-4)" }}>
+                  <ImportsList agentId={a.id} />
                 </div>
               </Frame>
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
