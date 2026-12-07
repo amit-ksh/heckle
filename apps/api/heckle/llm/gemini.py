@@ -1,13 +1,16 @@
 """Gemini implementation of the provider-independent language model client."""
 
+import json
 from collections.abc import AsyncIterator
 
 from google import genai
 from google.genai import types
+from google.genai.errors import ClientError
 from pydantic import BaseModel, ValidationError
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
+from heckle.llm.structured import repair_output, serving_schema
 from heckle.llm.usage import llm_request
 
 _BLOCKED = {
@@ -110,15 +113,28 @@ class GeminiLLMClient:
     async def structured[T: BaseModel](
         self, prompt: str, schema: type[T], *, system: str = ""
     ) -> T:
-        text = await self._complete(
-            prompt,
-            types.GenerateContentConfig(
-                system_instruction=system or None,
-                response_mime_type="application/json",
-                response_json_schema=schema.model_json_schema(),
-            ),
+        full_schema = schema.model_json_schema()
+        config = types.GenerateContentConfig(
+            system_instruction=system or None,
+            response_mime_type="application/json",
+            response_json_schema=serving_schema(full_schema),
         )
         try:
+            text = await self._complete(prompt, config)
+        except ClientError as exc:
+            message = (exc.message or "").lower()
+            if exc.code != 400 or ("schema" not in message and "too many states" not in message):
+                raise
+            text = await self._complete(
+                f"{prompt}\n\nReturn JSON matching this schema:\n{json.dumps(full_schema)}",
+                config.model_copy(update={"response_json_schema": None}),
+            )
+        try:
             return schema.model_validate_json(text)
-        except ValidationError as exc:
+        except ValidationError:
+            pass
+        try:
+            repaired = repair_output(json.loads(text), full_schema)
+            return schema.model_validate_json(json.dumps(repaired))
+        except (json.JSONDecodeError, ValidationError) as exc:
             raise LLMRefusal("invalid_output") from exc

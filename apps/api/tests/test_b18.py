@@ -370,6 +370,7 @@ async def test_alert_channel_api_delivery_and_retry(api, sessions, team, monkeyp
             )
         ).all()
         assert [(row.attempt, row.response_code) for row in rows] == [(i, 502) for i in range(1, 6)]
+        assert {row.error for row in rows} == {"The alert destination returned HTTP 502."}
 
     pending = await client.post(f"{CHANNELS}/{webhook['id']}/test", headers=team)
     updated = await client.patch(

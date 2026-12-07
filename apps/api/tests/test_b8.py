@@ -162,7 +162,12 @@ async def test_regeneration_keeps_edits_made_while_waiting(demo_api, sessions):
     assert edited.status_code == 200
     await run_analysis_worker(client, sessions)
     result = await client.get(f"{path}/regenerate/{job['job_id']}", headers=auth)
-    assert result.json() == {"job_id": job["job_id"], "status": "failed", "scenario": None}
+    assert result.json() == {
+        "job_id": job["job_id"],
+        "status": "failed",
+        "scenario": None,
+        "generation_error": "The scenario changed or is no longer available.",
+    }
 
 
 def test_p95_uses_the_nearest_rank_instead_of_the_maximum():

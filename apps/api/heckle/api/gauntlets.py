@@ -33,6 +33,7 @@ from heckle.gateway.relay import RelayOptions, run_session
 from heckle.telephony.simulated import BookingRelay
 from heckle.tools.fake_agent import BookingAgent
 from heckle.workers.costs import record_preview_cost
+from heckle.workers.errors import JobError
 from heckle.workers.queue import enqueue, job_key
 
 hecklers = APIRouter(tags=["hecklers"], responses=errors(401, 403, 404, 422, 503))
@@ -322,6 +323,7 @@ async def gauntlet_view(session: AsyncSession, gauntlet: m.Gauntlet) -> s.Gauntl
         created_at=gauntlet.created_at,
         scenarios=[scenario_view(scenario) for scenario in scenarios],
         generation_status=cast(s.GenerationStatus, gauntlet.generation_status),
+        generation_error=gauntlet.generation_error,
     )
 
 
@@ -565,5 +567,11 @@ async def get_scenario_regeneration(
             return s.ScenarioRegeneration(
                 job_id=job_id, status="ready", scenario=s.Scenario.model_validate(info.result)
             )
-        return s.ScenarioRegeneration(job_id=job_id, status="failed")
+        if isinstance(info.result, JobError):
+            error = info.result.message
+        elif info.success:
+            error = "The scenario changed or is no longer available."
+        else:
+            error = "The scenario could not be regenerated. Try again."
+        return s.ScenarioRegeneration(job_id=job_id, status="failed", generation_error=error)
     return s.ScenarioRegeneration(job_id=job_id, status="queued")

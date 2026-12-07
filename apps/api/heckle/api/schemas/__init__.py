@@ -287,6 +287,7 @@ class ScenarioRegeneration(Output):
     job_id: Id
     status: GenerationStatus
     scenario: Scenario | None = None
+    generation_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class GauntletGenerate(Input):
@@ -307,6 +308,7 @@ class Gauntlet(Output):
     name: str
     scenarios: list[Scenario]
     generation_status: GenerationStatus = "ready"
+    generation_error: str | None = None
     created_at: datetime
 
 

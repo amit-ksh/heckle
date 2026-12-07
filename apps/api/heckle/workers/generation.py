@@ -4,6 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+import structlog
 from arq import Retry
 from pydantic import Field
 from sqlalchemy import select
@@ -15,6 +16,9 @@ from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
 from heckle.domain.seed import SECURITY_PROBES, seed_starter_hecklers
 from heckle.llm import FakeLLMClient, LLMClient
+from heckle.workers.errors import JobError
+
+log = structlog.get_logger(__name__)
 
 
 class GeneratedGauntlet(s.Input):
@@ -152,33 +156,37 @@ async def generate(
 ) -> None:
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
     llm: LLMClient = ctx["llm"]
-    async with sessions.begin() as session:
-        await session.execute(
-            select(m.Workspace.id).where(m.Workspace.id == workspace_id).with_for_update()
-        )
-        gauntlet = await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(
-            id, lock=True
-        )
-        if gauntlet is None or gauntlet.generation_status != "queued":
-            return
-        agent = await AgentRepository(session, workspace_id).get(gauntlet.agent_id)
-        if agent is None:
-            gauntlet.generation_status = "failed"
-            return
-        await seed_starter_hecklers(session)
-        owners = [m.LIBRARY_WORKSPACE_ID]
-        if allow_custom:
-            owners.append(workspace_id)
-        personas = [
-            s.Heckler.model_validate(row)
-            for owner in owners
-            for row in await WorkspaceScopedRepository(session, owner, m.Heckler).list(
-                m.Heckler.deleted_at.is_(None)
-            )
-        ]
-        if focus != "mixed":
-            personas = [row for row in personas if row.category == (focus or "behaviour")]
     try:
+        async with sessions.begin() as session:
+            await session.execute(
+                select(m.Workspace.id).where(m.Workspace.id == workspace_id).with_for_update()
+            )
+            gauntlet = await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(
+                id, lock=True
+            )
+            if gauntlet is None or gauntlet.generation_status != "queued":
+                return
+            agent = await AgentRepository(session, workspace_id).get(gauntlet.agent_id)
+            if agent is None:
+                log.warning(
+                    "gauntlet_generation_agent_missing", gauntlet_id=id, workspace_id=workspace_id
+                )
+                gauntlet.generation_status = "failed"
+                gauntlet.generation_error = "The agent is unavailable."
+                return
+            await seed_starter_hecklers(session)
+            owners = [m.LIBRARY_WORKSPACE_ID]
+            if allow_custom:
+                owners.append(workspace_id)
+            personas = [
+                s.Heckler.model_validate(row)
+                for owner in owners
+                for row in await WorkspaceScopedRepository(session, owner, m.Heckler).list(
+                    m.Heckler.deleted_at.is_(None)
+                )
+            ]
+            if focus != "mixed":
+                personas = [row for row in personas if row.category == (focus or "behaviour")]
         if isinstance(llm, FakeLLMClient) or focus == "security":
             output = fallback(count, focus, personas)
         else:
@@ -202,9 +210,8 @@ async def generate(
                 ),
             )
         allowed = {row.id for row in personas}
-        if len(output.scenarios) != count or any(
-            row.heckler_id not in allowed for row in output.scenarios
-        ):
+        scenarios = output.scenarios[:count]
+        if len(scenarios) != count or any(row.heckler_id not in allowed for row in scenarios):
             raise ValueError("The generated scenarios do not match the requested count or hecklers")
         async with sessions.begin() as session:
             gauntlet = await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(
@@ -212,19 +219,22 @@ async def generate(
             )
             if gauntlet is None or gauntlet.generation_status != "queued":
                 return
-            for scenario in output.scenarios:
+            for scenario in scenarios:
                 await save_scenario(session, workspace_id, scenario, gauntlet_id=id)
             gauntlet.generation_status = "ready"
-    except Exception:
+            gauntlet.generation_error = None
+    except Exception as exc:
         if ctx["job_try"] < 3:
             raise Retry(defer=ctx["job_try"]) from None
+        error = JobError.from_exception(exc, "The gauntlet could not be generated. Try again.")
         async with sessions.begin() as session:
             gauntlet = await WorkspaceScopedRepository(session, workspace_id, m.Gauntlet).get(
                 id, lock=True
             )
             if gauntlet is not None and gauntlet.generation_status == "queued":
                 gauntlet.generation_status = "failed"
-        raise
+                gauntlet.generation_error = error.message
+        raise error from exc
 
 
 async def regenerate(
@@ -294,7 +304,9 @@ async def regenerate(
             # Keep retries idempotent if the worker exits before Redis stores its result.
             updated.details = updated.details | {"regeneration_job_id": job_id}
             return scenario_view(updated).model_dump(mode="json")
-    except Exception:
+    except Exception as exc:
         if ctx["job_try"] < 3:
             raise Retry(defer=ctx["job_try"]) from None
-        raise
+        raise JobError.from_exception(
+            exc, "The scenario could not be regenerated. Try again."
+        ) from exc

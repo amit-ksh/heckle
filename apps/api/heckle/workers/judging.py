@@ -34,6 +34,7 @@ from heckle.llm.usage import TokenUsage, collect_usage
 from heckle.storage import get_audio, put_audio
 from heckle.tools.relay_simulator import ScriptedJudge
 from heckle.workers.costs import record_costs
+from heckle.workers.errors import JobError
 from heckle.workers.orchestrator import consume_events
 from heckle.workers.recordings import recording_metrics
 from heckle.workers.status import set_status
@@ -270,6 +271,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool
         metrics = {"evidence_timing": "relay_events", "evidence_timing_reason": reason}
 
     result = None
+    analysis_error = None
     if not connection_check and events and events[0].type == "setup":
         try:
             with collect_usage() as usage, timing("judge_analysis", call_id=id):
@@ -295,9 +297,10 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool
                     imported=imported,
                 )
         except Exception as exc:
-            log.warning("judge_analysis_failed", error_type=type(exc).__name__)
+            log.exception("judge_analysis_failed")
             if ctx["job_try"] < 6 or (expects_recording and waiting and ctx["job_try"] < 29):
                 raise Retry(defer=min(5, ctx["job_try"])) from exc
+            analysis_error = JobError.from_exception(exc, "Call analysis could not finish.").message
         finally:
             if imported and result is not None and not (usage.input_tokens or usage.output_tokens):
                 estimated = result.estimated_usage["smart"]
@@ -338,7 +341,7 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool
         claims = WorkspaceScopedRepository(session, workspace_id, m.Claim)
         findings = WorkspaceScopedRepository(session, workspace_id, m.Finding)
         outcome = m.VerdictOutcome.INCONCLUSIVE
-        explanation = "Complete, aligned evidence was unavailable."
+        explanation = analysis_error or "Complete, aligned evidence was unavailable."
         citations: list[Citation] = []
         contradicted: dict[str, tuple[m.Claim, m.Finding]] = {}
         turns = imported_turns
