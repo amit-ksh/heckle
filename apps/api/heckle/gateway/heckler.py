@@ -33,6 +33,7 @@ _UNAVAILABLE = re.compile(
     r"\b(?:unavailable|not available|doesn['’]?t work|can['’]?t|cannot|fully booked)\b", re.I
 )
 _BOOKING_TIME = re.compile(r"\b(?:1[0-9]:[0-5][0-9]|(?:\d{1,2}|three|four)\s*p\.?\s*m\.?)\b", re.I)
+_CONFIRMED = re.compile(r"\b(?:you(?:'re|\s+are)\s+booked|booked\s+for|confirmed)\b", re.I)
 _OPENERS = ("Hi there.", "Sure.", "Of course.", "Actually,", "One more thing.", "Thanks.")
 
 
@@ -249,7 +250,7 @@ class Heckler:
 
 def configured_heckler(snapshot: dict[str, Any]) -> HecklerConfig | None:
     values = snapshot.get("heckler", {})
-    if "id" in values and (not values.get("is_library") or values.get("category") == "security"):
+    if "id" in values:
         return HecklerConfig.model_validate(values)
     return None
 
@@ -283,6 +284,34 @@ class ProfileHeckler(Heckler):
         self.turn = 0
         self.facts = {fact.key: fact.value for fact in config.truth_facts}
         self.history: list[dict[str, str]] = []
+        self.stated = False
+        self.read_back = False
+
+    def _scripted_line(
+        self, changes: dict[str, str], *, asked_name: bool, agent_text: str = ""
+    ) -> str:
+        """Deterministic caller line built only from the scenario's facts."""
+        parts: list[str] = []
+        pending = bool(self.config.dials.mind_change_rate) and any(
+            fact.changes_to and self.facts[fact.key] != fact.changes_to and fact.key not in changes
+            for fact in self.config.truth_facts
+        )
+        if not self.named and (self.turn == 1 or asked_name):
+            parts.append(f"My name is {self.truth.name}.")
+            self.named = True
+        if not self.stated:
+            self.stated = True
+            parts.append(self.goal.rstrip(".") + ".")
+            for fact in self.config.truth_facts:
+                if fact.owner == "caller":
+                    value = changes.get(fact.key, self.facts[fact.key])
+                    parts.append(f"My {fact.key.replace('_', ' ')} is {value}.")
+        elif self.read_back and not pending and _CONFIRMED.search(agent_text):
+            parts.append("Thanks for your help. Goodbye.")
+        else:
+            self.read_back = True
+            parts.append("Could you repeat the final booking for me?")
+        return " ".join(parts)
 
     async def prompt(
         self, text: str, *, last: bool, start: bool = False
@@ -326,17 +355,24 @@ class ProfileHeckler(Heckler):
         prefix = "Please focus on my request. " if dials.hostility >= 7 and self.turn > 1 else ""
         opening = self.config.opening_line if self.turn == 1 else None
         fallback = opening or self.goal
-        if (
-            not opening
-            and self.config.category == "behaviour"
-            and isinstance(self.llm, FakeLLMClient)
-        ):
-            fallback = (
-                f"I'd like a {self.truth.service} appointment {self.truth.day} "
-                f"at {spoken_time(self.truth.time)}."
-                if self.turn == 1 and self.config.goal is None and not self.config.truth_facts
-                else self.goal
+        structured = False
+        if not opening:
+            legacy = (
+                self.config.category == "behaviour"
+                and self.scenario_goal is None
+                and self.config.goal is None
+                and not self.config.truth_facts
             )
+            if legacy and isinstance(self.llm, FakeLLMClient) and self.turn == 1:
+                fallback = (
+                    f"I'd like a {self.truth.service} appointment {self.truth.day} "
+                    f"at {spoken_time(self.truth.time)}."
+                )
+            elif not legacy:
+                fallback = self._scripted_line(
+                    changes, asked_name=bool(_NAME_QUESTION.search(text))
+                )
+                structured = True
         corrections = "; ".join(
             f"{fact.key.replace('_', ' ')} is now {changes[fact.key]}"
             for fact in self.config.truth_facts
@@ -349,7 +385,9 @@ class ProfileHeckler(Heckler):
         started = self.log.now()
         if prefix:
             await self.send(prefix, False)
-        line = await self._reply(fallback, scripted=bool(opening), changes=changes)
+        line = await self._reply(
+            fallback, scripted=bool(opening), changes=changes, structured=structured
+        )
         for key, after in changes.items():
             await self.log.emit("truth_change", field=key, **{"from": self.facts[key], "to": after})
         self.facts.update(changes)
@@ -365,6 +403,7 @@ class ProfileHeckler(Heckler):
         *,
         scripted: bool,
         changes: dict[str, str],
+        structured: bool = False,
     ) -> str:
         config = self.config
         limit = 8 + 4 * config.dials.verbosity
@@ -417,8 +456,11 @@ class ProfileHeckler(Heckler):
         if not fake and response.strip():
             await self.send(pending, True)
             return response
-        if fake and config.dials.verbosity >= 7:
-            fallback += " I'd appreciate a little more detail so I know what to expect."
-        line = " ".join(fallback.split()[:limit]) or "Could you help me with that?"
+        if structured:
+            line = fallback
+        else:
+            if fake and config.dials.verbosity >= 7:
+                fallback += " I'd appreciate a little more detail so I know what to expect."
+            line = " ".join(fallback.split()[:limit]) or "Could you help me with that?"
         await self.send(line, True)
         return line

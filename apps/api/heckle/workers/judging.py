@@ -378,6 +378,8 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool
                 "evidence_timing": result.evidence_timing,
             } | metrics
             outcome = result.verdict
+            if result.inconclusive_reason:
+                explanation = result.inconclusive_reason
             for checked in result.claims:
                 if not checked.receipt_valid or checked.outcome is None:
                     continue

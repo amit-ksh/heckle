@@ -15,7 +15,7 @@ from heckle.api.errors import ApiError, errors, missing
 from heckle.core.config import Settings
 from heckle.domain import models as m
 from heckle.domain.repo import RunRepository
-from heckle.gateway.heckler import scenario_persona
+from heckle.gateway.heckler import configured_heckler, scenario_persona
 from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.telephony.provider import DialCall, answer_twiml
 from heckle.workers.queue import enqueue
@@ -141,9 +141,7 @@ async def receive_answer(
             persona=scenario_persona(snapshot),
             identity_name=snapshot.get("identity", {}).get("name"),
             connection_check=bool(snapshot.get("connection_check")),
-            heckler=s.Heckler.model_validate(snapshot["heckler"])
-            if snapshot.get("heckler", {}).get("id")
-            else None,
+            heckler=configured_heckler(snapshot),
         )
     return Response(answer_twiml(settings, dial), media_type="application/xml")
 

@@ -50,7 +50,7 @@ def test_parse_and_regex_redaction():
     )
     assert [turn.speaker for turn in turns] == ["caller", "agent"]
     values = regex_values(turn.text for turn in turns)
-    assert set(values) == set(REGEX_VALUES)
+    assert set(values) == {*REGEX_VALUES, "Jordan", "Sample"}
     assert set(values.values()) == {
         "[PHONE]",
         "[EMAIL]",

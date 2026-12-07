@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import datetime
 import json
 from math import isfinite
 from pathlib import Path
@@ -16,7 +17,7 @@ from pydantic import BaseModel, SecretStr
 from twilio.request_validator import RequestValidator  # type: ignore[import-untyped]
 
 from heckle.core.config import Settings
-from heckle.gateway.heckler import PERSONAS, PersonaId
+from heckle.gateway.heckler import PERSONAS, PersonaId, spoken_time
 from heckle.gateway.relay import MAX_CALL_SECONDS, RelayOptions, issue_call_token, router
 from heckle.judge.analysis import ClaimChecks, ClaimLedger, Summary, analyse_call
 from heckle.llm import FakeLLMClient, LLMClient, create_llm_client
@@ -37,6 +38,13 @@ class LocalTokenStore:
             return False
         self.tokens[key] = now + ex
         return True
+
+
+def _spoken(value: str) -> str:
+    try:
+        return spoken_time(datetime.time.fromisoformat(value))
+    except ValueError:
+        return value
 
 
 class ScriptedJudge(FakeLLMClient):
@@ -95,6 +103,7 @@ class ScriptedJudge(FakeLLMClient):
                 (event for event in data["truth_ledger"] if event["type"] == "truth_change"), None
             )
             checks = []
+            expected = _spoken(change["data"]["to"]) if change else ""
             for key, claim in data["claims"].items():
                 violation = violations.get(claim["source"]["quote"])
                 if violation:
@@ -103,12 +112,14 @@ class ScriptedJudge(FakeLLMClient):
                 elif change is None or claim["source"]["at_ms"] < change["offset_ms"]:
                     outcome = "unverified"
                     reasoning = "No prior time change was captured."
-                elif "4 PM" in claim["source"]["quote"]:
+                elif expected.lower() in claim["source"]["quote"].lower():
                     outcome = "consistent"
-                    reasoning = "The final read-back matches the requested 4 PM."
+                    reasoning = f"The final read-back matches the requested {expected}."
                 else:
                     outcome = "contradicted"
-                    reasoning = "T1 read back 3 PM after the caller requested 4 PM."
+                    reasoning = (
+                        f"T1 read back the original value after the caller asked for {expected}."
+                    )
                 checks.append(
                     {
                         "claim_id": key,
