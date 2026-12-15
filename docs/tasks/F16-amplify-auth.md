@@ -61,6 +61,8 @@ Remove `@clerk/nextjs`, `@clerk/testing` and every Clerk import, component, hook
   Keep `env.production.backend.auth` identical but **without** the localhost origin.
 - A `.amplifyignore` excluding `node_modules`, `.next`, `test-results`, `playwright-report`, `e2e*`.
 - Next.js must be ≥ 15.5.15 (it is 15.5.29; don't downgrade).
+- **No optional catch-all routes (`[[...x]]`).** The Amplify Next.js adapter fails the build on them (`manifest generation failed: Unexpected [ at index 9: /sign-in/[[...sign-in]]`, seen on the first production deploy). Use plain `app/(auth)/sign-in/page.tsx` and `sign-up/page.tsx`. Check with `find app -name '[[*'` before finishing.
+- Update `apps/web/README.md` (mock mode and live E2E sections) for Amplify auth.
 
 ## 7. Mocks and tests
 
