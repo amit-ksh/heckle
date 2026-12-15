@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
+from heckle.api.permissions import Role
+from heckle.domain.credits import Plan
 from heckle.domain.models import (
     AuthorisationKind,
     CallStatus,
@@ -709,3 +711,60 @@ RunEvent = Annotated[
     CallStatusEvent | CallVerdictEvent | RunProgressEvent | RunDoneEvent,
     Field(discriminator="type"),
 ]
+
+
+WorkspaceName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+Email = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=254,
+        pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+    ),
+]
+
+
+class WorkspaceSummary(Output):
+    id: Id
+    name: str
+    role: Role
+    personal: bool
+    plan: Plan
+
+
+class WorkspaceCreate(Input):
+    name: WorkspaceName
+
+
+class MemberUpdate(Input):
+    role: Role
+
+
+class InviteCreate(Input):
+    email: Email
+    role: Role
+
+
+class InviteView(Output):
+    id: Id
+    email: str
+    role: Role
+    invited_by: Id
+    created_at: datetime
+    expires_at: datetime
+
+
+class InviteCreated(InviteView):
+    token: str
+    url: str
+
+
+class InvitePreview(Output):
+    workspace_name: str
+    role: Role
+    inviter_name: str | None
+    expires_at: datetime
+    email_matches: bool

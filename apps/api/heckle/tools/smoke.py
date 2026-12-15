@@ -27,6 +27,8 @@ def check_response(path: str, response: httpx.Response, origin: str) -> bool:
                     return version.startswith("3.")
         case "/workspace", {"name": str(), "role": str()}:
             return True
+        case "/workspaces", [{"id": str(), "personal": bool()}, *_]:
+            return True
         case "/twilio/status", {"error": {"code": "invalid_signature"}}:
             return True
     return False
@@ -70,6 +72,15 @@ async def smoke(client: httpx.AsyncClient, origin: str, token: str | None = None
                 {"headers": {"Authorization": f"Bearer {token}"}},
             )
         )
+        checks.append(
+            (
+                "listWorkspaces",
+                "GET",
+                "/workspaces",
+                200,
+                {"headers": {"Authorization": f"Bearer {token}"}},
+            )
+        )
 
     failed = False
     for name, method, path, status, kwargs in checks:
@@ -97,7 +108,7 @@ async def run(base_url: httpx.URL, origin: str, token: str | None) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--token", help="Clerk session JWT or hk_live workspace key")
+    parser.add_argument("--token", help="Amplify sign-in JWT or hk_live workspace key")
     parser.add_argument("--origin", help="Web origin, defaults to the first CORS_ORIGINS entry")
     args = parser.parse_args()
     try:

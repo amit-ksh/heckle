@@ -1,4 +1,4 @@
-"""Verify Clerk session tokens and provision workspace membership."""
+"""Verify Amplify sign-in tokens and resolve the caller's workspace."""
 
 import asyncio
 import hashlib
@@ -8,14 +8,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from time import monotonic, time
-from typing import Annotated, Any, Literal, cast
+from time import monotonic
+from typing import Annotated, Any, cast
 
 import httpx
 import jwt
 from fastapi import Depends, Request, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import exists, null, or_, select, update
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,21 +23,22 @@ from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError
 from heckle.api.permissions import (
     FEATURE_PLANS,
-    PERMISSIONS,
     Action,
     Feature,
     Role,
-    billing_claims,
     require_feature,
     require_permission,
 )
 from heckle.core.config import Settings
 from heckle.domain.credits import Plan
-from heckle.domain.models import ApiKey, AuditLog, CreditGrant, Member, Project, Workspace
+from heckle.domain.models import ApiKey, AuditLog, Member, Project, Workspace
 
-bearer = HTTPBearer(auto_error=False, scheme_name="ClerkBearer")
+bearer = HTTPBearer(auto_error=False, scheme_name="AmplifyBearer")
 api_key_bearer = HTTPBearer(auto_error=False, scheme_name="WorkspaceApiKeyBearer")
 API_KEY_PREFIX = "hk_live_"
+WORKSPACE_HEADER = "X-Heckle-Workspace"
+PERSONAL_WORKSPACE_NAME = "Personal workspace"
+TOKEN_REQUIRED = "A sign-in token is required"
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,16 @@ class RequestContext:
     features: frozenset[Feature] = frozenset()
 
 
-class ClerkVerifier:
+@dataclass(frozen=True)
+class Identity:
+    """The signed-in user as described by the verified token."""
+
+    user_id: str
+    email: str | None = None
+    name: str | None = None
+
+
+class AmplifyAuthVerifier:
     def __init__(self, settings: Settings, http: httpx.AsyncClient) -> None:
         self.settings = settings
         self.http = http
@@ -58,22 +68,29 @@ class ClerkVerifier:
         self._retry_at = 0.0
         self._lock = asyncio.Lock()
 
+    @property
+    def jwks_url(self) -> str:
+        return f"{self.settings.auth_issuer.rstrip('/')}/auth/jwks"
+
     async def _key(self, kid: str) -> jwt.PyJWK:
         async with self._lock:
             now = monotonic()
             if now >= self._retry_at and (now >= self._expires_at or kid not in self._keys):
                 self._retry_at = now + 10
-                response = await self.http.get(self.settings.clerk_jwks_url)
+                response = await self.http.get(self.jwks_url)
                 response.raise_for_status()
-                keys = jwt.PyJWKSet.from_dict(response.json()).keys
-                self._keys = {
-                    key.key_id: key
-                    for key in keys
-                    if key.key_id
-                    and key.key_type == "RSA"
-                    and key.algorithm_name == "RS256"
-                    and key.public_key_use in (None, "sig")
-                }
+                keys: dict[str, jwt.PyJWK] = {}
+                for entry in response.json()["keys"]:
+                    if (
+                        entry.get("kty") == "EC"
+                        and entry.get("crv") == "P-256"
+                        and entry.get("alg", "ES256") == "ES256"
+                        and entry.get("use", "sig") == "sig"
+                        and isinstance(entry.get("kid"), str)
+                        and entry["kid"]
+                    ):
+                        keys[entry["kid"]] = jwt.PyJWK.from_dict(entry, algorithm="ES256")
+                self._keys = keys
                 self._expires_at = monotonic() + 300
             if now >= self._expires_at or kid not in self._keys:
                 raise jwt.InvalidTokenError("Unknown signing key")
@@ -82,53 +99,49 @@ class ClerkVerifier:
     async def verify(self, token: str) -> dict[str, Any]:
         header = jwt.get_unverified_header(token)
         kid = header.get("kid")
-        if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
+        if header.get("alg") != "ES256" or not isinstance(kid, str) or not kid:
             raise jwt.InvalidTokenError("Invalid signing header")
         claims = jwt.decode(
             token,
             await self._key(kid),
-            algorithms=["RS256"],
-            issuer=self.settings.clerk_issuer
-            or self.settings.clerk_jwks_url.split("/.well-known/")[0],
-            audience=self.settings.clerk_audience or None,
-            leeway=self.settings.clerk_clock_skew_seconds,
-            options={
-                "require": ["iss", "exp", "nbf", "sub"],
-                "verify_aud": bool(self.settings.clerk_audience),
-            },
+            algorithms=["ES256"],
+            issuer=self.settings.auth_issuer,
+            audience=self.settings.auth_issuer,
+            leeway=self.settings.auth_clock_skew_seconds,
+            options={"require": ["iss", "aud", "exp", "iat", "sub"]},
         )
-        if (
-            not claims["sub"]
-            or claims.get("sts") == "pending"
-            or (claims.get("azp") is not None and claims["azp"] not in self.settings.cors_origins)
-        ):
+        if not isinstance(claims["sub"], str) or not claims["sub"]:
             raise jwt.InvalidTokenError("Invalid session claims")
+        if claims.get("role") != "authenticated":
+            raise jwt.InvalidTokenError("Invalid session role")
         return claims
 
 
-def clerk_role(value: str) -> Role:
-    match value.removeprefix("org:"):
-        case "admin":
-            return "admin"
-        case "member":
-            return "tester"
-        case _:
-            return "viewer"
+def identity_from(claims: dict[str, Any]) -> Identity:
+    def text(key: str) -> str | None:
+        value = claims.get(key)
+        return value.strip() or None if isinstance(value, str) else None
+
+    return Identity(claims["sub"], text("email"), text("name"))
 
 
-async def provision_workspace(session: AsyncSession, scope: str, name: str) -> str:
-    workspace_id = await session.scalar(select(Workspace.id).where(Workspace.clerk_org_id == scope))
+async def provision_workspace(
+    session: AsyncSession, scope_key: str, name: str, *, personal: bool = False
+) -> str:
+    workspace_id = await session.scalar(
+        select(Workspace.id).where(Workspace.scope_key == scope_key)
+    )
     if workspace_id is not None:
         return workspace_id
-    statement = insert(Workspace).values(clerk_org_id=scope, name=name)
+    statement = insert(Workspace).values(scope_key=scope_key, name=name, personal=personal)
     workspace_id = await session.scalar(
-        statement.on_conflict_do_nothing(index_elements=[Workspace.clerk_org_id]).returning(
+        statement.on_conflict_do_nothing(index_elements=[Workspace.scope_key]).returning(
             Workspace.id
         )
     )
     if workspace_id is None:
         workspace_id = await session.scalar(
-            select(Workspace.id).where(Workspace.clerk_org_id == scope)
+            select(Workspace.id).where(Workspace.scope_key == scope_key)
         )
     else:
         session.add(Project(workspace_id=workspace_id, name="Default project"))
@@ -136,138 +149,125 @@ async def provision_workspace(session: AsyncSession, scope: str, name: str) -> s
     return workspace_id
 
 
+async def create_team_workspace(session: AsyncSession, name: str) -> Workspace:
+    workspace = Workspace(name=name)
+    session.add(workspace)
+    await session.flush()
+    session.add(Project(workspace_id=workspace.id, name="Default project"))
+    return workspace
+
+
 async def find_member(session: AsyncSession, workspace_id: str, user_id: str) -> Member | None:
     return await session.scalar(
         select(Member)
-        .where(Member.workspace_id == workspace_id, Member.clerk_user_id == user_id)
+        .where(Member.workspace_id == workspace_id, Member.user_id == user_id)
         .execution_options(populate_existing=True)
     )
 
 
-async def sync_member(
-    session: AsyncSession,
-    workspace_id: str,
-    user_id: str,
-    role: Role,
-    *,
-    event_at: int | None = None,
-    removed: bool = False,
-    name: str | None = None,
-    email: str | None = None,
+def refresh_profile(member: Member, identity: Identity) -> None:
+    if identity.name and member.name != identity.name:
+        member.name = identity.name
+    if identity.email and member.email != identity.email:
+        member.email = identity.email
+
+
+async def add_member(
+    session: AsyncSession, workspace_id: str, identity: Identity, role: Role, *, actor: str | None
 ) -> Member:
-    await session.execute(
-        select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
-    )
-    member = await find_member(session, workspace_id, user_id)
-    previous = member.role if member and not member.removed else None
-    if member is not None and member.clerk_event_at is not None:
-        if (
-            event_at is None
-            or event_at < member.clerk_event_at
-            or (event_at == member.clerk_event_at and (member.removed or not removed))
-        ):
-            return member
+    """Create or reactivate a member. The caller holds the workspace row lock."""
+    member = await find_member(session, workspace_id, identity.user_id)
+    previous = None if member is None or member.removed else member.role
     if member is None:
-        member = Member(workspace_id=workspace_id, clerk_user_id=user_id)
+        member = Member(workspace_id=workspace_id, user_id=identity.user_id, role=role)
         session.add(member)
-    member.role, member.removed, member.clerk_event_at = role, removed, event_at
-    if event_at is not None:
-        member.name, member.email = (None, None) if removed else (name, email)
+    member.role, member.removed = role, False
+    refresh_profile(member, identity)
     await session.flush()
-    current = None if removed else role
-    if previous != current:
+    if previous != role:
         session.add(
             AuditLog(
                 workspace_id=workspace_id,
-                actor="clerk" if event_at is not None else member.id,
-                action="member.removed" if removed else "member.synced",
+                actor=actor or member.id,
+                action="member.added",
                 target=member.id,
-                details={"previous_role": previous, "role": current},
+                details={"previous_role": previous, "role": role},
             )
         )
     return member
 
 
-async def _session_context(
-    session: AsyncSession, claims: dict[str, Any], settings: Settings
-) -> RequestContext:
-    user_id = claims["sub"]
-    org = claims.get("o", {})
-    if not isinstance(org, dict):
-        raise jwt.InvalidTokenError("Invalid organisation claim")
-    org_id = org.get("id", claims.get("org_id"))
-    org_role = org.get("rol", claims.get("org_role", ""))
-    if org_id is not None and (
-        not isinstance(org_id, str)
-        or not org_id.startswith("org_")
-        or len(org_id) <= 4
-        or not isinstance(org_role, str)
-    ):
-        raise jwt.InvalidTokenError("Invalid organisation claim")
-    scope = org_id if org_id else f"personal:{user_id}"
-    role = clerk_role(org_role) if org_id else "admin"
-    workspace_id = await provision_workspace(
-        session, scope, "Organisation workspace" if org_id else "Personal workspace"
+async def lock_workspace_row(session: AsyncSession, workspace_id: str) -> None:
+    await session.execute(
+        select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
     )
-    member = await find_member(session, workspace_id, user_id)
-    if member is None or (member.clerk_event_at is None and member.role != role):
-        member = await sync_member(session, workspace_id, user_id, role)
-    if member.removed:
-        raise ApiError(403, "forbidden", "Workspace membership was removed", required_role="viewer")
-    stored_role = clerk_role(member.role) if member.role != "tester" else "tester"
-    precedence = PERMISSIONS["read"]
-    effective_role = min(stored_role, role, key=precedence.index)
-    require_permission(effective_role, "read")
 
-    plan, features = billing_claims(claims.get("pla"), claims.get("fea"), organization=bool(org_id))
-    if plan is None and not features:
-        workspace = await session.get(Workspace, workspace_id)
-        assert workspace is not None
-        if (
-            workspace.billing_source is None
-            and workspace.plan == "free"
-            and workspace.billing_features == []
-        ):
-            await _clear_legacy_free_snapshot(session, workspace_id)
-            await session.refresh(workspace)
-        plan, features = workspace_entitlements(workspace, settings)
+
+async def personal_workspace(session: AsyncSession, identity: Identity) -> tuple[Workspace, Member]:
+    """The caller's personal workspace, provisioned with them as admin on first use."""
+    workspace_id = await provision_workspace(
+        session, f"personal:{identity.user_id}", PERSONAL_WORKSPACE_NAME, personal=True
+    )
+    member = await find_member(session, workspace_id, identity.user_id)
+    if member is None or member.removed or member.role != "admin":
+        await lock_workspace_row(session, workspace_id)
+        member = await add_member(session, workspace_id, identity, "admin", actor=None)
+    refresh_profile(member, identity)
+    workspace = await session.get(Workspace, workspace_id)
+    assert workspace is not None
+    return workspace, member
+
+
+async def _session_context(
+    session: AsyncSession, identity: Identity, workspace_id: str | None, settings: Settings
+) -> RequestContext:
+    if workspace_id is None:
+        workspace, member = await personal_workspace(session, identity)
     else:
-        plan = plan or settings.billing_default_plan
-        if plan != "team":
-            features = features.difference(("ci_gate", "alerts"))
-        issued_at = claims.get("iat")
-        await observe_billing(
-            session,
-            workspace_id,
-            plan,
-            features,
-            issued_at * 1000 if type(issued_at) is int else int(time() * 1000),
-            source="session",
-        )
-    return RequestContext(workspace_id, member.id, effective_role, plan, features)
+        found = await session.get(Workspace, workspace_id)
+        existing = await find_member(session, workspace_id, identity.user_id) if found else None
+        if found is None or existing is None or existing.removed:
+            raise ApiError(
+                403,
+                "forbidden",
+                "You are not a member of this workspace",
+                required_role="viewer",
+            )
+        workspace, member = found, existing
+        refresh_profile(member, identity)
+    role = cast(Role, member.role)
+    require_permission(role, "read")
+    plan, features = workspace_entitlements(workspace, settings)
+    return RequestContext(workspace.id, member.id, role, plan, features)
 
 
-async def get_context(
+async def get_identity(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
-) -> RequestContext:
-    if credentials is None:
-        raise ApiError(401, "unauthenticated", "A Clerk bearer token is required")
-    if credentials.credentials.startswith(API_KEY_PREFIX):
-        raise ApiError(401, "unauthenticated", "A Clerk bearer token is required")
-    verifier = cast(ClerkVerifier, request.app.state.clerk)
-    if not verifier.settings.clerk_jwks_url:
-        raise ApiError(503, "service_unavailable", "Clerk authentication is not configured")
+) -> Identity:
+    if credentials is None or credentials.credentials.startswith(API_KEY_PREFIX):
+        raise ApiError(401, "unauthenticated", TOKEN_REQUIRED)
+    verifier = cast(AmplifyAuthVerifier, request.app.state.auth)
+    if not verifier.settings.auth_issuer:
+        raise ApiError(503, "service_unavailable", "Sign-in is not configured")
     try:
-        claims = await verifier.verify(credentials.credentials)
-        sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
-        # A denied operation can still carry a valid Clerk plan downgrade.
-        async with sessions.begin() as session:
-            return await _session_context(session, claims, verifier.settings)
-    except (jwt.PyJWTError, TypeError, ValueError) as exc:
-        raise ApiError(401, "unauthenticated", "Invalid or expired Clerk token") from exc
+        return identity_from(await verifier.verify(credentials.credentials))
+    except (jwt.PyJWTError, TypeError, ValueError, KeyError) as exc:
+        raise ApiError(401, "unauthenticated", "Invalid or expired sign-in token") from exc
     except httpx.HTTPError as exc:
-        raise ApiError(503, "service_unavailable", "Clerk signing keys are unavailable") from exc
+        raise ApiError(503, "service_unavailable", "Sign-in keys are unavailable") from exc
+
+
+IdentityContext = Annotated[Identity, Depends(get_identity)]
+
+
+async def get_context(request: Request, identity: IdentityContext) -> RequestContext:
+    """Resolve the workspace from the optional X-Heckle-Workspace header."""
+    requested = request.headers.get(WORKSPACE_HEADER, "").strip() or None
+    sessions: async_sessionmaker[AsyncSession] = request.app.state.sessions
+    settings: Settings = request.app.state.settings
+    async with sessions.begin() as session:
+        return await _session_context(session, identity, requested, settings)
 
 
 PLAN_ORDER: tuple[Plan, ...] = ("free", "pro", "team")
@@ -276,55 +276,6 @@ PLAN_ORDER: tuple[Plan, ...] = ("free", "pro", "team")
 def plan_features(plan: Plan) -> frozenset[Feature]:
     rank = PLAN_ORDER.index(plan)
     return frozenset(f for f, p in FEATURE_PLANS.items() if PLAN_ORDER.index(p) <= rank)
-
-
-async def observe_billing(
-    session: AsyncSession,
-    workspace_id: str,
-    plan: Plan,
-    features: frozenset[Feature],
-    observed_at: int,
-    expires_at: datetime | None = None,
-    *,
-    source: Literal["session", "webhook"],
-) -> None:
-    await session.execute(
-        update(Workspace)
-        .where(
-            Workspace.id == workspace_id,
-            or_(
-                Workspace.billing_observed_at.is_(None), Workspace.billing_observed_at < observed_at
-            ),
-        )
-        .values(
-            plan=plan,
-            billing_features=sorted(features),
-            billing_observed_at=observed_at,
-            billing_expires_at=expires_at,
-            billing_source=source,
-        )
-    )
-
-
-async def _clear_legacy_free_snapshot(session: AsyncSession, workspace_id: str) -> None:
-    # Legacy webhooks also wrote a credit grant with the billing event timestamp.
-    webhook_grant = exists().where(
-        CreditGrant.workspace_id == Workspace.id,
-        CreditGrant.plan == "free",
-        CreditGrant.clerk_event_at > 0,
-        CreditGrant.clerk_event_at == Workspace.billing_observed_at,
-    )
-    await session.execute(
-        update(Workspace)
-        .where(
-            Workspace.id == workspace_id,
-            Workspace.billing_source.is_(None),
-            Workspace.plan == "free",
-            Workspace.billing_features == [],
-            ~webhook_grant,
-        )
-        .values(billing_features=null(), billing_observed_at=None, billing_expires_at=None)
-    )
 
 
 def workspace_entitlements(
@@ -354,7 +305,7 @@ async def bearer_context(
     settings: Settings = request.app.state.settings
     token = credentials.credentials if credentials else ""
     if not token.startswith(API_KEY_PREFIX):
-        yield await get_context(request, credentials)
+        yield await get_context(request, await get_identity(request, credentials))
         return
     invalid = ApiError(401, "unauthenticated", "Invalid or revoked workspace API key")
     if (
@@ -379,10 +330,10 @@ async def bearer_context(
 async def get_ci_context(
     request: Request,
     session: Session,
-    clerk: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
+    token: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     api_key: Annotated[HTTPAuthorizationCredentials | None, Security(api_key_bearer)],
 ) -> AsyncIterator[RequestContext]:
-    async with bearer_context(request, session, api_key or clerk) as ctx:
+    async with bearer_context(request, session, api_key or token) as ctx:
         yield ctx
 
 

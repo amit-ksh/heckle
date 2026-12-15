@@ -149,7 +149,9 @@ class Workspace(CreatedRecord, UpdatedRecord, Base):
     name: Mapped[str]
     plan: Mapped[str] = mapped_column(server_default="free")
     limits: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
-    clerk_org_id: Mapped[str | None] = mapped_column(unique=True)
+    # "personal:<user id>" for personal workspaces; NULL for team workspaces made in the API.
+    scope_key: Mapped[str | None] = mapped_column(unique=True)
+    personal: Mapped[bool] = mapped_column(server_default=text("false"))
     billing_features: Mapped[list[str] | None] = mapped_column(JSONB)
     billing_observed_at: Mapped[int | None] = mapped_column(BigInteger)
     billing_expires_at: Mapped[datetime | None]
@@ -161,17 +163,35 @@ class Workspace(CreatedRecord, UpdatedRecord, Base):
 class Member(WorkspaceRecord, UpdatedRecord):
     __tablename__ = "members"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "clerk_user_id"),
+        UniqueConstraint("workspace_id", "user_id"),
         UniqueConstraint("id", "workspace_id"),
     )
 
     id: Mapped[str] = entity_id("mem")
-    clerk_user_id: Mapped[str]
+    user_id: Mapped[str]
     role: Mapped[str]
     name: Mapped[str | None]
     email: Mapped[str | None]
-    clerk_event_at: Mapped[int | None] = mapped_column(BigInteger)
     removed: Mapped[bool] = mapped_column(server_default=text("false"))
+
+
+class WorkspaceInvite(WorkspaceRecord):
+    __tablename__ = "workspace_invites"
+    __table_args__ = (
+        workspace_fk("invited_by", "members"),
+        workspace_fk("accepted_by", "members"),
+        Index("ix_workspace_invites_workspace_email", "workspace_id", "email"),
+    )
+
+    id: Mapped[str] = entity_id("inv")
+    email: Mapped[str]
+    role: Mapped[str]
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by: Mapped[str] = mapped_column(String(40))
+    expires_at: Mapped[datetime]
+    accepted_at: Mapped[datetime | None]
+    accepted_by: Mapped[str | None] = mapped_column(String(40))
+    revoked_at: Mapped[datetime | None]
 
 
 class Project(WorkspaceRecord, UpdatedRecord):
@@ -485,7 +505,7 @@ class CreditGrant(Base):
     starts_at: Mapped[datetime] = mapped_column(primary_key=True)
     amount: Mapped[int]
     reset_at: Mapped[datetime]
-    clerk_event_at: Mapped[int] = mapped_column(BigInteger)
+    event_at: Mapped[int] = mapped_column(BigInteger)
     low_alerted_at: Mapped[datetime | None]
 
 
