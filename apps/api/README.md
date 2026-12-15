@@ -25,9 +25,12 @@ Set the API, gateway, and workers to use the same database, Redis namespace, and
 | `RELAY_TOKEN_SECRET` | Shared random secret of at least 32 bytes for relay tokens and signed local audio. |
 | `TELEPHONY_PRICE_PER_MINUTE_CENTS` | Price per started minute, default `25`. `CallDuration` takes precedence over `RecordingDuration`. Voicemail is excluded from workspace credit usage. |
 | `RECORDING_WAIT_SECONDS` | Seconds judging waits for audio evidence, default `45`. |
-| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Private recording and snippet storage. Signed playback links expire after five minutes. |
-| `ENVIRONMENT`, `RECORDINGS_DIR` | With `ENVIRONMENT=dev` and no R2 configuration, write WAVs to `RECORDINGS_DIR` (default `recordings`). The API and analysis worker need access to the same directory. |
-| `LLM_PROVIDER`, `GEMINI_API_KEY`, `LLM_FAST_MODEL`, `LLM_SMART_MODEL` | Configure the live heckler and judge as described in [RUNNING.md](RUNNING.md). |
+| `RECORDINGS_BUCKET`, `AWS_REGION` | Private S3 bucket for recordings and snippets (default region `ap-southeast-2`). Credentials come from the default AWS chain (ECS task role, or `AWS_PROFILE` locally). Signed playback links expire after five minutes. |
+| `ENVIRONMENT`, `RECORDINGS_DIR` | With `ENVIRONMENT=dev` and no `RECORDINGS_BUCKET`, write WAVs to `RECORDINGS_DIR` (default `recordings`). The API and analysis worker need access to the same directory. |
+| `LLM_PROVIDER`, `LLM_FAST_MODEL`, `LLM_SMART_MODEL` | `bedrock` (default) or `fake`. Model ids are Bedrock model or inference-profile ids supplied only through configuration. Credentials come from the default AWS chain. |
+| `AUTH_ISSUER`, `AUTH_CLOCK_SKEW_SECONDS` | Amplify Gen 3 backend URL. It is the JWT issuer and audience, with signing keys at `{AUTH_ISSUER}/auth/jwks`. |
+| `DATABASE_URL`, or `DB_SECRET` | `DB_SECRET` is the JSON of an RDS-generated secret and is used when `DATABASE_URL` is unset. |
+| `MIGRATE_ON_START` | `true` makes `python -m heckle.tools.entrypoint api` run `alembic upgrade head` under a Postgres advisory lock before serving. |
 | `TWILIO_SMOKE_WORKSPACE_ID`, `TWILIO_SMOKE_AGENT_VERSION_ID`, `TWILIO_SMOKE_SCENARIO_ID` | Workspace, agent version, and single scenario to use for a smoke call. The workspace must have attested ownership or permission for the destination. |
 
 Apply the database migration with `uv run alembic upgrade head`, then start the API, dial worker, and analysis worker. With credentials configured, run from `apps/api`:
@@ -40,7 +43,7 @@ The tool checks configuration and public readiness, then submits one ordinary ru
 
 ## Call imports and retention
 
-Apply migration `0010` with `uv run alembic upgrade head` and start the API and analysis worker. Submit a transcript to `POST /agents/{id}/imports` as JSON turns, plain text with `Agent:` and `Caller:` lines, or multipart with a `transcript` field and an optional `audio` file. WAV and MP3 uploads are limited to 25 MB. MP3 needs `ffmpeg` on both the API and worker hosts. Production audio storage uses the private R2 bucket.
+Apply migration `0010` with `uv run alembic upgrade head` and start the API and analysis worker. Submit a transcript to `POST /agents/{id}/imports` as JSON turns, plain text with `Agent:` and `Caller:` lines, or multipart with a `transcript` field and an optional `audio` file. WAV and MP3 uploads are limited to 25 MB. MP3 needs `ffmpeg` on both the API and worker hosts. Production audio storage uses the private S3 bucket.
 
 `GET /imports/{id}` returns the judged call. To turn an imported failure into a regression test, call `POST /imports/{id}/scenario` with a `gauntlet_id`, then lock the finding. The import and scenario draft record LLM spend without consuming call credits.
 

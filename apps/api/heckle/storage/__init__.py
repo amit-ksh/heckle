@@ -22,7 +22,8 @@ def recording_client(settings: Settings) -> Any | None:
     return boto3.client(
         "s3",
         region_name=settings.aws_region,
-        config=Config(signature_version="s3v4"),
+        # Virtual-hosted addressing keeps presigned URLs on the regional endpoint.
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
     )
 
 

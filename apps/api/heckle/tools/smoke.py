@@ -72,6 +72,8 @@ async def smoke(client: httpx.AsyncClient, origin: str, token: str | None = None
                 {"headers": {"Authorization": f"Bearer {token}"}},
             )
         )
+    if token is not None and not token.startswith("hk_live_"):
+        # Workspace API keys are scoped to one workspace and can't list memberships.
         checks.append(
             (
                 "listWorkspaces",
