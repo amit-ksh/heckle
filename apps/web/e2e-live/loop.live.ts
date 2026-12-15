@@ -1,37 +1,42 @@
-import { setupClerkTestingToken } from "@clerk/testing/playwright";
+import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Clerk test emails (`+clerk_test`) never send mail; the verification code is always 424242. */
 const CODE = "424242";
 const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
-/** Sign up through the real UI with a fresh test email. */
+const AMPLIFY_URL = process.env.AMPLIFY_BACKEND_URL ?? "";
+const AMPLIFY_KEY = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
+const API_URL = (process.env.E2E_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+const PASSWORD = "Heckle-live-e2e-1!";
+
+/** Node-side client for the Amplify auth API: creates the user and mints API tokens for dev-only calls. */
+const backend = createClient(AMPLIFY_URL, AMPLIFY_KEY);
+
+/** Creates a fresh user through the Amplify auth API, then signs in through the real UI. */
 async function signUp(page: Page) {
-  await setupClerkTestingToken({ page });
-  const email = `heckle-live-${Date.now()}+clerk_test@example.com`;
-  await page.goto("/sign-up");
+  const email = `heckle-live-${Date.now()}@example.com`;
+  const created = await backend.auth.signUp.email({ email, password: PASSWORD, name: "Live Smoke" });
+  expect(created.error, created.error?.message).toBeNull();
+  await page.goto("/sign-in");
   await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Email me a code" }).click();
-  await page.getByLabel("6-digit code").fill(CODE);
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/runs/);
+  // Sign the Node client in as the same user for apiAs().
+  const signedIn = await backend.auth.signIn.email({ email, password: PASSWORD });
+  expect(signedIn.error, signedIn.error?.message).toBeNull();
 }
 
 /** Calls the API as the signed-in user (dev-only endpoints such as `simulated_agent_bug` included). */
-async function apiAs(page: Page, method: string, path: string, body?: unknown) {
-  return page.evaluate(
-    async ({ method, url, body }) => {
-      const clerk = (window as unknown as { Clerk: { session: { getToken: () => Promise<string> } } }).Clerk;
-      const token = await clerk.session.getToken();
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      return { status: res.status, json: await res.json().catch(() => null) };
-    },
-    { method, url: `${API_URL}${path}`, body },
-  );
+async function apiAs(_page: Page, method: string, path: string, body?: unknown) {
+  const { data } = await backend.auth.getSession();
+  const res = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token ?? ""}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
 }
 
 test("sign up, create an agent, generate, run, open a contradicted receipt and lock it", async ({ page }) => {

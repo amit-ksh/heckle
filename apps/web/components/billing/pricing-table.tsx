@@ -1,21 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { PricingTable as ClerkPricingTable } from "@clerk/nextjs";
-import { useQueryClient } from "@tanstack/react-query";
 import { Badge, Button, Frame, Icon } from "@heckle/ui";
-import { clerkAppearance } from "@/components/auth/appearance";
-import { CLERK_KEY } from "@/lib/auth/config";
-import { PLANS, PLAN_ORDER, type Plan } from "@/lib/billing/plans";
-import { setMockPlan } from "@/lib/mocks/plan";
+import { CONTACT_EMAIL, PLANS, PLAN_ORDER, type Plan } from "@/lib/billing/plans";
 import "./billing.css";
 
+const contactHref = (plan: string) => `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`Upgrade to ${plan}`)}`;
+
 /**
- * Look-alike of Clerk's `<PricingTable>` for mock mode (the real one can't render without keys).
- * Signed out it links to sign-up; inside the app, "Switch" changes the mock plan.
+ * The three plans as a static table built from local data. There is no checkout: upgrades go through "Contact us".
+ * Signed out it links to sign-up; inside the app the workspace's own plan reads "Current plan".
  */
-function MockPricingTable({ current, signedOut }: { current?: Plan; signedOut?: boolean }) {
-  const qc = useQueryClient();
+export function PricingTable({ current, signedOut = false }: { current?: Plan; signedOut?: boolean }) {
   return (
     <ul className="pt" aria-label="Plans" data-testid="pricing-table">
       {PLANS.map((p) => {
@@ -62,17 +58,13 @@ function MockPricingTable({ current, signedOut }: { current?: Plan; signedOut?: 
                   <Button as={Link} href="/sign-up" variant={p.id === "pro" ? "primary" : "secondary"} arrow>
                     {p.id === "free" ? "Start free" : `Choose ${p.name}`}
                   </Button>
+                ) : isCurrent ? (
+                  <Button variant="secondary" disabled aria-label={`${p.name} is your current plan`}>
+                    Current plan
+                  </Button>
                 ) : (
-                  <Button
-                    variant={upgrade ? "primary" : "secondary"}
-                    disabled={isCurrent}
-                    aria-label={isCurrent ? `${p.name} is your current plan` : `${upgrade ? "Upgrade" : "Switch"} to ${p.name}`}
-                    onClick={() => {
-                      setMockPlan(p.id);
-                      void qc.invalidateQueries();
-                    }}
-                  >
-                    {isCurrent ? "Current plan" : upgrade ? `Upgrade to ${p.name}` : `Switch to ${p.name}`}
+                  <Button as="a" href={contactHref(p.name)} variant={upgrade ? "primary" : "secondary"} aria-label={`Contact us about ${p.name}`}>
+                    Contact us
                   </Button>
                 )}
               </div>
@@ -82,14 +74,4 @@ function MockPricingTable({ current, signedOut }: { current?: Plan; signedOut?: 
       })}
     </ul>
   );
-}
-
-/**
- * Plans and checkout. With Clerk keys: Clerk Billing's `<PricingTable for="organization">`, styled by clerkAppearance.
- * Without keys (mock mode): a look-alike built from tokens.
- */
-export function PricingTable({ current, signedOut = false }: { current?: Plan; signedOut?: boolean }) {
-  // Signed out, the page wraps this in ClerkProvider (see app/(public)/pricing/page.tsx).
-  if (CLERK_KEY) return <ClerkPricingTable for="organization" appearance={clerkAppearance} />;
-  return <MockPricingTable current={current} signedOut={signedOut} />;
 }

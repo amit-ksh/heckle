@@ -1,4 +1,5 @@
 import createClient, { type Middleware } from "openapi-fetch";
+import { WORKSPACE_HEADER, getSelectedWorkspace } from "@/lib/auth/workspace-selection";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -8,7 +9,7 @@ export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:800
 type TokenGetter = () => Promise<string | null | undefined>;
 let getToken: TokenGetter = async () => null;
 
-/** The auth provider registers how to fetch the current Clerk session token. */
+/** The auth provider registers how to fetch the current Amplify session token (a 15-minute JWT the SDK refreshes). */
 export function setTokenGetter(fn: TokenGetter): void {
   getToken = fn;
 }
@@ -42,6 +43,9 @@ const auth: Middleware = {
   async onRequest({ request }) {
     const token = await getToken();
     if (token) request.headers.set("Authorization", `Bearer ${token}`);
+    // No header means the caller's personal workspace; the contract doesn't declare this header.
+    const workspace = getSelectedWorkspace();
+    if (workspace) request.headers.set(WORKSPACE_HEADER, workspace);
     return request;
   },
 };
@@ -63,6 +67,10 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
   return res.data as T;
 }
 
+/** Auth and workspace headers for requests made outside the generated client (the SSE stream). */
 export function authHeaders(): Promise<Record<string, string>> {
-  return getToken().then((t): Record<string, string> => (t ? { Authorization: `Bearer ${t}` } : {}));
+  return getToken().then((t): Record<string, string> => {
+    const workspace = getSelectedWorkspace();
+    return { ...(t ? { Authorization: `Bearer ${t}` } : {}), ...(workspace ? { [WORKSPACE_HEADER]: workspace } : {}) };
+  });
 }

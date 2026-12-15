@@ -148,10 +148,27 @@ export const VOICES: S["HecklerVoice"][] = [
 export const WORKSPACE: S["WorkspaceView"] = { name: "Personal workspace", plan: "pro", role: "admin", member_count: 3, telephony_mode: "simulated", redact_report_cards: true, retention_days: 90 };
 
 export const MEMBERS: S["MemberView"][] = [
-  { id: fixtureId("mem", 1), clerk_user_id: "user_dev", name: "Dev User", email: "dev@heckle.local", role: "admin" },
-  { id: fixtureId("mem", 2), clerk_user_id: "user_tess", name: "Tess Tester", email: "tess@heckle.local", role: "tester" },
-  { id: fixtureId("mem", 3), clerk_user_id: "user_vic", name: "Vic Viewer", email: "vic@heckle.local", role: "viewer" },
+  { id: fixtureId("mem", 1), user_id: "user_dev", name: "Dev User", email: "dev@heckle.local", role: "admin" },
+  { id: fixtureId("mem", 2), user_id: "user_tess", name: "Tess Tester", email: "tess@heckle.local", role: "tester" },
+  { id: fixtureId("mem", 3), user_id: "user_vic", name: "Vic Viewer", email: "vic@heckle.local", role: "viewer" },
 ];
+
+/** GET /workspaces: the dev user's personal workspace and one shared one. The mock handler swaps role and plan. */
+export const PERSONAL_WORKSPACE_ID = fixtureId("wsp", 1);
+export const SHARED_WORKSPACE_ID = fixtureId("wsp", 2);
+export const WORKSPACES: Pick<S["WorkspaceSummary"], "id" | "name" | "personal">[] = [
+  { id: PERSONAL_WORKSPACE_ID, name: "Personal workspace", personal: true },
+  { id: SHARED_WORKSPACE_ID, name: "Acme Voice", personal: false },
+];
+
+/** Invite tokens the mock backend understands, one per page state (any token from POST /workspace/invites works too). */
+export const INVITE_TOKENS = {
+  valid: "tok_valid",
+  mismatch: "tok_mismatch",
+  revoked: "tok_revoked",
+  used: "tok_used",
+  expired: "tok_expired",
+} as const;
 
 const SCENARIO_SEED: [number, string, string, string][] = [
   [3, "The Mind-Changer", "Book, then change the time", "Confirm Tuesday at 4 PM after the correction."],

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Button, Eyebrow, Field, Frame, Icon, Logo, VoiceOrb } from "@heckle/ui";
-import { CLAIM_PATH, DEV_BYPASS, HOME_PATH, MOCK_CODE, SIGN_IN_PATH, SIGN_UP_PATH, safeRedirect } from "@/lib/auth/config";
+import { CLAIM_PATH, FORGOT_PATH, HOME_PATH, MIN_PASSWORD_LENGTH, SIGN_IN_PATH, SIGN_UP_PATH, safeRedirect } from "@/lib/auth/config";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 import { useAuthFlow, type AuthMode } from "@/lib/auth/use-auth-flow";
 
@@ -12,14 +12,30 @@ const COPY = {
   "sign-in": {
     eyebrow: "Sign in",
     title: "Welcome back.",
-    lede: "We'll email you a 6-digit code. No password to remember.",
+    lede: "Sign in with your email and password.",
+    submit: "Sign in",
     other: { text: "New to Heckle?", href: SIGN_UP_PATH, label: "Create an account" },
   },
   "sign-up": {
     eyebrow: "Create account",
     title: "Get heckled.",
-    lede: "Start with your email or Google. We'll send a 6-digit code to confirm it.",
+    lede: `Create an account with your email. Passwords need at least ${MIN_PASSWORD_LENGTH} characters.`,
+    submit: "Create account",
     other: { text: "Already have an account?", href: SIGN_IN_PATH, label: "Sign in" },
+  },
+  forgot: {
+    eyebrow: "Reset password",
+    title: "Forgot your password?",
+    lede: "Enter your email and we'll send a link to choose a new one.",
+    submit: "Send reset link",
+    other: { text: "Remembered it?", href: SIGN_IN_PATH, label: "Back to sign in" },
+  },
+  reset: {
+    eyebrow: "Reset password",
+    title: "Choose a new password.",
+    lede: `Use at least ${MIN_PASSWORD_LENGTH} characters.`,
+    submit: "Change password",
+    other: { text: "Need a new link?", href: FORGOT_PATH, label: "Send another" },
   },
 } as const;
 
@@ -34,10 +50,21 @@ export function AuthScreen({ mode }: { mode: AuthMode }) {
     mode === "sign-up" && claim && heckle
       ? `${CLAIM_PATH}?claim=${encodeURIComponent(claim)}&heckle=${encodeURIComponent(heckle)}`
       : safeRedirect(params.get("redirect_url"));
+  // Carry the destination across the sign-in / sign-up switch.
+  const carry = (href: string) => {
+    const q = new URLSearchParams();
+    if (params.get("redirect_url")) q.set("redirect_url", params.get("redirect_url")!);
+    if (claim && heckle) {
+      q.set("claim", claim);
+      q.set("heckle", heckle);
+    }
+    return q.size ? `${href}?${q}` : href;
+  };
   const auth = useAppAuth();
-  const flow = useAuthFlow(mode, redirectTo);
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+  const flow = useAuthFlow(mode, redirectTo, params.get("token"));
+  const [values, setValues] = useState({ name: "", email: "", password: "", confirm: "" });
+  const set = (key: keyof typeof values) => (e: React.ChangeEvent<HTMLInputElement>) => setValues((v) => ({ ...v, [key]: e.target.value }));
+  const showSigned = auth.isLoaded && auth.isSignedIn && (mode === "sign-in" || mode === "sign-up");
 
   return (
     <div className="auth">
@@ -64,7 +91,7 @@ export function AuthScreen({ mode }: { mode: AuthMode }) {
           <Eyebrow index="002">{copy.eyebrow}</Eyebrow>
           <h1 className="auth__title">{copy.title}</h1>
 
-          {auth.isLoaded && auth.isSignedIn ? (
+          {showSigned ? (
             <div className="auth__signed" role="status">
               <p className="auth__lede">You&apos;re already signed in{auth.user?.email ? ` as ${auth.user.email}` : ""}.</p>
               <div className="hk-row">
@@ -76,88 +103,77 @@ export function AuthScreen({ mode }: { mode: AuthMode }) {
                 </Button>
               </div>
             </div>
-          ) : flow.step === "email" ? (
-            <form
-              className="auth__form"
-              noValidate
-              onSubmit={(e) => {
-                e.preventDefault();
-                void flow.submitEmail(email);
-              }}
-            >
-              <p className="auth__lede">{copy.lede}</p>
-              <Button type="button" variant="secondary" size="l" icon="user" loading={flow.busy} onClick={() => void flow.google()}>
-                Continue with Google
-              </Button>
-              <div className="auth__or" aria-hidden="true">
-                <span>or</span>
-              </div>
-              <Field
-                label="Email"
-                type="email"
-                name="email"
-                autoComplete="email"
-                inputMode="email"
-                placeholder="you@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                error={flow.error ?? undefined}
-              />
-              <Button type="submit" variant="primary" size="l" arrow loading={flow.busy}>
-                Email me a code
-              </Button>
-              {mode === "sign-up" ? <div id="clerk-captcha" /> : null}
-            </form>
+          ) : flow.done ? (
+            <div className="auth__signed" role="status">
+              <p className="auth__lede">{flow.done}</p>
+              {mode === "reset" ? (
+                <Button as={Link} href={SIGN_IN_PATH} variant="primary" size="l" arrow>
+                  Sign in
+                </Button>
+              ) : null}
+            </div>
           ) : (
             <form
               className="auth__form"
               noValidate
               onSubmit={(e) => {
                 e.preventDefault();
-                void flow.submitCode(code);
+                void flow.submit(values);
               }}
             >
-              <p className="auth__lede" role="status">
-                {flow.notice ?? `Enter the code we sent to ${flow.email}.`}
-              </p>
-              <Field
-                label="6-digit code"
-                name="code"
-                mono
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                placeholder="000000"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                error={flow.error ?? undefined}
-                hint={DEV_BYPASS ? `Dev mode: any email works, the code is ${MOCK_CODE}.` : undefined}
-              />
+              <p className="auth__lede">{copy.lede}</p>
+              {flow.formError ? (
+                <p className="auth__error" role="alert">
+                  <Icon name="alert" size={16} />
+                  {flow.formError}
+                </p>
+              ) : null}
+              {mode === "sign-up" ? (
+                <Field label="Name" name="name" autoComplete="name" placeholder="Ada Lovelace" value={values.name} onChange={set("name")} error={flow.errors.name} />
+              ) : null}
+              {mode !== "reset" ? (
+                <Field
+                  label="Email"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  placeholder="you@company.com"
+                  value={values.email}
+                  onChange={set("email")}
+                  error={flow.errors.email}
+                />
+              ) : null}
+              {mode !== "forgot" ? (
+                <Field
+                  label={mode === "reset" ? "New password" : "Password"}
+                  type="password"
+                  name="password"
+                  autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+                  value={values.password}
+                  onChange={set("password")}
+                  error={flow.errors.password}
+                />
+              ) : null}
+              {mode === "reset" ? (
+                <Field label="Confirm new password" type="password" name="confirm" autoComplete="new-password" value={values.confirm} onChange={set("confirm")} error={flow.errors.confirm} />
+              ) : null}
               <Button type="submit" variant="primary" size="l" arrow loading={flow.busy}>
-                {mode === "sign-in" ? "Sign in" : "Create account"}
+                {copy.submit}
               </Button>
-              <div className="hk-row">
-                <Button type="button" variant="ghost" size="s" disabled={flow.busy} onClick={() => void flow.resend()}>
-                  Resend code
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="s"
-                  onClick={() => {
-                    setCode("");
-                    flow.back();
-                  }}
-                >
-                  Use a different email
-                </Button>
-              </div>
+              {mode === "sign-in" ? (
+                <p className="auth__other">
+                  <Link className="auth__link" href={FORGOT_PATH}>
+                    Forgot your password?
+                  </Link>
+                </p>
+              ) : null}
             </form>
           )}
 
           <p className="auth__other">
             {copy.other.text}{" "}
-            <Link className="auth__link" href={copy.other.href}>
+            <Link className="auth__link" href={mode === "sign-in" || mode === "sign-up" ? carry(copy.other.href) : copy.other.href}>
               {copy.other.label}
             </Link>
           </p>

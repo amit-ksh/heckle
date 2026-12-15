@@ -1,105 +1,61 @@
 "use client";
 
-import { useClerk, useOrganization, useOrganizationList } from "@clerk/nextjs";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useSyncExternalStore } from "react";
-import { clerkAppearance } from "@/components/auth/appearance";
-import { CLERK_KEY } from "./config";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { Schemas } from "@/lib/api/client";
+import { useCreateWorkspace, useListWorkspaces } from "@/lib/api/hooks";
+import { getSelectedWorkspace, resolveWorkspace, setSelectedWorkspace, subscribeSelectedWorkspace } from "./workspace-selection";
 
-export interface WorkspaceOption {
-  id: string;
-  name: string;
-  /** Personal workspaces are not Clerk organisations. */
-  personal: boolean;
-}
+export type WorkspaceOption = Schemas["WorkspaceSummary"];
 
 export interface Workspaces {
-  current: WorkspaceOption;
+  isLoaded: boolean;
+  /** The workspace requests are sent for; undefined until the list loads. */
+  current: WorkspaceOption | undefined;
+  /** Personal first, as the API lists them. */
   options: WorkspaceOption[];
-  /** True when the current workspace is a Clerk organisation (members can be invited). */
-  isOrganisation: boolean;
+  /** True when the current workspace is a shared one (members can be invited). */
+  isShared: boolean;
   switchTo: (id: string) => Promise<void>;
-  createOrganisation: () => void;
-  /** Opens Clerk's organisation profile (invites, roles). Mock mode opens our stand-in instead. */
-  openOrganisationProfile: () => void;
+  create: (name: string) => Promise<WorkspaceOption>;
 }
 
-export const PERSONAL: WorkspaceOption = { id: "personal", name: "Personal workspace", personal: true };
-
-/* ---- mock (dev bypass): a tiny in-memory store so the switcher is usable without Clerk ---- */
-
-interface MockState {
-  options: WorkspaceOption[];
-  currentId: string;
-  profileOpen: boolean;
-}
-let mock: MockState = { options: [PERSONAL, { id: "org_acme", name: "Acme Voice", personal: false }], currentId: "personal", profileOpen: false };
-const listeners = new Set<() => void>();
-const setMock = (next: Partial<MockState>) => {
-  mock = { ...mock, ...next };
-  listeners.forEach((l) => l());
-};
-const subscribeMock = (cb: () => void) => {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
-};
-export const resetMockWorkspaces = () => setMock({ options: [PERSONAL, { id: "org_acme", name: "Acme Voice", personal: false }], currentId: "personal", profileOpen: false });
-
-/** The mock "Invite and manage" dialog is controlled from here so the settings page can open it. */
-export function useMockProfileOpen(): [boolean, (open: boolean) => void] {
-  const open = useSyncExternalStore(subscribeMock, () => mock.profileOpen, () => false);
-  return [open, (v) => setMock({ profileOpen: v })];
-}
-
-function useMockWorkspaces(): Workspaces {
+/**
+ * The workspaces you belong to and the one you are in. The selection lives in localStorage
+ * (`heckle.workspace`), defaults to the personal workspace and is cleared when the API no longer lists it.
+ * Changing it refetches everything, since every query is scoped to the workspace.
+ */
+export function useWorkspaces(): Workspaces {
   const qc = useQueryClient();
-  const state = useSyncExternalStore(subscribeMock, () => mock, () => mock);
-  const current = state.options.find((o) => o.id === state.currentId) ?? PERSONAL;
+  const list = useListWorkspaces();
+  const selected = useSyncExternalStore(subscribeSelectedWorkspace, getSelectedWorkspace, () => null);
+  const createWorkspace = useCreateWorkspace();
+  const options = list.data ?? [];
+  const { current, stale } = resolveWorkspace(options, selected);
+
+  useEffect(() => {
+    if (list.isSuccess && stale) {
+      setSelectedWorkspace(null);
+      void qc.invalidateQueries();
+    }
+  }, [list.isSuccess, stale, qc]);
+
   const switchTo = useCallback(
     async (id: string) => {
-      setMock({ currentId: id });
+      setSelectedWorkspace(id);
       await qc.invalidateQueries();
     },
     [qc],
   );
-  const createOrganisation = useCallback(() => {
-    const n = mock.options.filter((o) => !o.personal).length + 1;
-    const created = { id: `org_new_${n}`, name: `New organisation ${n}`, personal: false };
-    setMock({ options: [...mock.options, created], currentId: created.id });
-    void qc.invalidateQueries();
-  }, [qc]);
-  return {
-    current,
-    options: state.options,
-    isOrganisation: !current.personal,
-    switchTo,
-    createOrganisation,
-    openOrganisationProfile: () => setMock({ profileOpen: true }),
-  };
-}
 
-/* ---- clerk ---- */
-
-function useClerkWorkspaces(): Workspaces {
-  const clerk = useClerk();
-  const qc = useQueryClient();
-  const { organization } = useOrganization();
-  const { setActive, userMemberships } = useOrganizationList({ userMemberships: { infinite: true } });
-  const orgs: WorkspaceOption[] = (userMemberships?.data ?? []).map((m) => ({ id: m.organization.id, name: m.organization.name, personal: false }));
-  const options = [PERSONAL, ...orgs];
-  const current = organization ? { id: organization.id, name: organization.name, personal: false } : PERSONAL;
-  return {
-    current,
-    options: options.some((o) => o.id === current.id) ? options : [...options, current],
-    isOrganisation: !!organization,
-    switchTo: async (id) => {
-      await setActive?.({ organization: id === PERSONAL.id ? null : id });
-      await qc.invalidateQueries();
+  const create = useCallback(
+    async (name: string) => {
+      const ws = await createWorkspace.mutateAsync({ name });
+      await switchTo(ws.id);
+      return ws;
     },
-    createOrganisation: () => clerk.openCreateOrganization({ appearance: clerkAppearance }),
-    openOrganisationProfile: () => clerk.openOrganizationProfile({ appearance: clerkAppearance }),
-  };
-}
+    [createWorkspace, switchTo],
+  );
 
-/** The workspaces you belong to and the one you are in. The mode is fixed per build, like useAppAuth. */
-export const useWorkspaces: () => Workspaces = CLERK_KEY ? useClerkWorkspaces : useMockWorkspaces;
+  return { isLoaded: list.isSuccess, current, options, isShared: !!current && !current.personal, switchTo, create };
+}

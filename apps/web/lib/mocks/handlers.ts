@@ -307,16 +307,70 @@ function importView(st: { call: S["CallImport"]; polls: number }): S["CallImport
 }
 
 const planRetention = () => PLAN_RETENTION_DAYS[getMockPlan()];
-const currentWorkspace = (): S["WorkspaceView"] => ({
+/** The workspace a request is for: the X-Heckle-Workspace header, else the personal one. */
+const workspaceFor = (request: Request) => {
+  const id = request.headers.get("x-heckle-workspace");
+  return workspaces().find((w) => w.id === id) ?? workspaces()[0];
+};
+const currentWorkspace = (request: Request): S["WorkspaceView"] => ({
   ...fx.WORKSPACE,
+  name: workspaceFor(request).name,
+  member_count: membersFor(request).length,
   role: getMockRole(),
   plan: getMockPlan(),
   retention_days: Math.min(workspacePatch.retention_days ?? planRetention(), planRetention()),
   redact_report_cards: workspacePatch.redact_report_cards ?? fx.WORKSPACE.redact_report_cards,
 });
 
+/** B22 mock state: workspaces, members and invites created in the app. */
+let createdWorkspaces: { id: string; name: string; personal: boolean }[] = [];
+let memberRoles = new Map<string, S["Role"]>();
+let removedMembers = new Set<string>();
+let invites: S["InviteView"][] = [];
+let revokedInvites = new Set<string>();
+let acceptedInvites = new Set<string>();
+let inviteCount = 0;
+let workspaceCount = 0;
+
+const workspaces = () => [...fx.WORKSPACES, ...createdWorkspaces];
+const summary = (w: { id: string; name: string; personal: boolean }): S["WorkspaceSummary"] => ({ ...w, role: getMockRole(), plan: getMockPlan() });
+/** Personal workspaces hold only you; shared ones hold the fixture team, minus removals and with role changes. */
+const membersFor = (request: Request): S["MemberView"][] =>
+  workspaceFor(request).personal
+    ? fx.MEMBERS.slice(0, 1)
+    : fx.MEMBERS.filter((m) => !removedMembers.has(m.id)).map((m) => ({ ...m, role: memberRoles.get(m.id) ?? m.role }));
+const lastAdmin = (request: Request, id: string) => {
+  const admins = membersFor(request).filter((m) => m.role === "admin");
+  return admins.length === 1 && admins[0].id === id;
+};
+const conflict = (message: string) => json(fx.errorBody("conflict", message), 409);
+const INVITE_ERRORS: Record<string, [number, string, string]> = {
+  [fx.INVITE_TOKENS.revoked]: [404, "invite_revoked", "This invite was revoked"],
+  [fx.INVITE_TOKENS.used]: [410, "invite_used", "This invite was already used"],
+  [fx.INVITE_TOKENS.expired]: [410, "invite_expired", "This invite has expired"],
+};
+/** The invite problem for a token, or null when it can be previewed. */
+const inviteProblem = (token: string) => {
+  const known = INVITE_ERRORS[token];
+  if (known) return json(fx.errorBody(known[1], known[2]), known[0]);
+  const made = invites.find((i) => i.id === token);
+  if (made && revokedInvites.has(made.id)) return json(fx.errorBody("invite_revoked", "This invite was revoked"), 404);
+  if (made && acceptedInvites.has(made.id)) return json(fx.errorBody("invite_used", "This invite was already used"), 410);
+  if (token === fx.INVITE_TOKENS.valid || token === fx.INVITE_TOKENS.mismatch || made) return null;
+  return notFound("Invite");
+};
+const inviteView = (token: string): S["InviteView"] | undefined => invites.find((i) => i.id === token);
+
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
+  createdWorkspaces = [];
+  memberRoles = new Map();
+  removedMembers = new Set();
+  invites = [];
+  revokedInvites = new Set();
+  acceptedInvites = new Set();
+  inviteCount = 0;
+  workspaceCount = 0;
   customHecklers = [];
   heckleCount = 0;
   deletedAgents = new Set();
@@ -670,7 +724,16 @@ export const handlers = [
   }),
 
   // workspace
-  http.get(`${B}/workspace`, () => json(currentWorkspace())),
+  http.get(`${B}/workspace`, ({ request }) => json(currentWorkspace(request))),
+  http.get(`${B}/workspaces`, () => json(workspaces().map(summary))),
+  http.post(`${B}/workspaces`, async ({ request }) => {
+    const body = (await request.json()) as S["WorkspaceCreate"];
+    if (!body.name?.trim()) return invalid("Give the workspace a name.", "name");
+    workspaceCount += 1;
+    const created = { id: fx.fixtureId("wsp", 100 + workspaceCount), name: body.name.trim(), personal: false };
+    createdWorkspaces = [...createdWorkspaces, created];
+    return json(summary(created), 201);
+  }),
   http.patch(`${B}/workspace`, async ({ request }) => {
     const denied = deny("admin");
     if (denied) return denied;
@@ -679,7 +742,7 @@ export const handlers = [
       return invalid(`Your plan keeps data for at most ${planRetention()} days. You can only go lower.`, "retention_days");
     }
     workspacePatch = { ...workspacePatch, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v != null)) };
-    return json(currentWorkspace());
+    return json(currentWorkspace(request));
   }),
   http.get(`${B}/workspace/api-keys`, () => needFeature("ci_gate") ?? json(apiKeys)),
   http.post(`${B}/workspace/api-keys`, async ({ request }) => {
@@ -787,7 +850,77 @@ export const handlers = [
     const u = fx.usageFor(getMockPlan());
     return json({ ...u, credits_used: u.credits_used + runCredits, credits_remaining: u.credits_remaining - runCredits });
   }),
-  http.get(`${B}/workspace/members`, () => json(fx.MEMBERS)),
+  http.get(`${B}/workspace/members`, ({ request }) => json(membersFor(request))),
+  http.patch(`${B}/workspace/members/:id`, async ({ params, request }) => {
+    const denied = deny("admin") ?? needFeature("roles");
+    if (denied) return denied;
+    const id = String(params.id);
+    const member = membersFor(request).find((m) => m.id === id);
+    if (!member) return notFound("Member");
+    const body = (await request.json()) as S["MemberUpdate"];
+    if (body.role !== "admin" && lastAdmin(request, id)) return conflict("A workspace needs at least one admin. Make someone else an admin first.");
+    memberRoles.set(id, body.role);
+    return json({ ...member, role: body.role });
+  }),
+  http.delete(`${B}/workspace/members/:id`, ({ params, request }) => {
+    const id = String(params.id);
+    const member = membersFor(request).find((m) => m.id === id);
+    if (!member) return notFound("Member");
+    // Admins remove others; anyone may remove themselves (leave). The dev user is the signed-in user.
+    const self = member.user_id === "user_dev";
+    const denied = self ? null : deny("admin");
+    if (denied) return denied;
+    if (lastAdmin(request, id)) return conflict("A workspace needs at least one admin. Make someone else an admin before you leave.");
+    removedMembers.add(id);
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(`${B}/workspace/invites`, () => {
+    const denied = deny("admin") ?? needFeature("roles");
+    if (denied) return denied;
+    return json(invites.filter((i) => !revokedInvites.has(i.id) && !acceptedInvites.has(i.id)));
+  }),
+  http.post(`${B}/workspace/invites`, async ({ request }) => {
+    const denied = deny("admin") ?? needFeature("roles");
+    if (denied) return denied;
+    if (workspaceFor(request).personal) return conflict("You can't invite people to a personal workspace. Create a workspace first.");
+    const body = (await request.json()) as S["InviteCreate"];
+    const email = body.email.trim().toLowerCase();
+    if (fx.MEMBERS.some((m) => m.email === email)) return conflict(`${email} is already a member of this workspace.`);
+    inviteCount += 1;
+    const token = `inv_${String(inviteCount).padStart(4, "0")}_mock`;
+    const view: S["InviteView"] = { id: token, email, role: body.role, invited_by: fx.MEMBERS[0].name ?? "Dev User", created_at: fx.STAMP, expires_at: "2026-12-10T14:02:00Z" };
+    invites = [...invites, view];
+    return json({ ...view, token, url: `http://localhost:5000/invite/${token}` } satisfies S["InviteCreated"], 201);
+  }),
+  http.delete(`${B}/workspace/invites/:id`, ({ params }) => {
+    const denied = deny("admin");
+    if (denied) return denied;
+    if (!invites.some((i) => i.id === params.id)) return notFound("Invite");
+    revokedInvites.add(String(params.id));
+    return new HttpResponse(null, { status: 204 });
+  }),
+  http.get(`${B}/invites/:token`, ({ params }) => {
+    const token = String(params.token);
+    const problem = inviteProblem(token);
+    if (problem) return problem;
+    const made = inviteView(token);
+    return json({
+      workspace_name: "Acme Voice",
+      role: made?.role ?? "tester",
+      inviter_name: "Dev User",
+      expires_at: made?.expires_at ?? "2026-12-10T14:02:00Z",
+      email_matches: token !== fx.INVITE_TOKENS.mismatch,
+    } satisfies S["InvitePreview"]);
+  }),
+  http.post(`${B}/invites/:token/accept`, ({ params }) => {
+    const token = String(params.token);
+    const problem = inviteProblem(token);
+    if (problem) return problem;
+    if (token === fx.INVITE_TOKENS.mismatch) return json(fx.errorBody("forbidden", "This invite was sent to a different email address"), 403);
+    const made = inviteView(token);
+    if (made) acceptedInvites.add(made.id);
+    return json({ ...summary(fx.WORKSPACES[1]), role: made?.role ?? "tester" });
+  }),
   http.get(`${B}/workspace/stats`, () => json(workspaceStats())),
 
   // public
@@ -824,5 +957,4 @@ export const handlers = [
   http.get(`${B}/ci/checks/:id`, ({ params }) => json({ id: params.id, status: "passed", details_url: "https://app.heckle.test/runs" })),
   http.post(`${B}/twilio/status`, () => json({ accepted: true })),
   http.post(`${B}/twilio/recording`, () => json({ accepted: true })),
-  http.post(`${B}/webhooks/clerk`, () => json({ accepted: true })),
 ];

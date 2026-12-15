@@ -1,14 +1,23 @@
 "use client";
 
+import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Badge, Button, Frame, Skeleton } from "@heckle/ui";
-import { useGetWorkspace, useGetWorkspaceStats, useListMembers } from "@/lib/api/hooks";
-import { ROLE_LABEL } from "@/lib/auth/permissions";
+import { ConfirmDialog } from "@/components/gauntlets/overlay";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { useGetWorkspace, useGetWorkspaceStats, useListMembers, useRemoveMember, useUpdateMember } from "@/lib/api/hooks";
+import { ROLE_LABEL, type Role } from "@/lib/auth/permissions";
+import { setSelectedWorkspace } from "@/lib/auth/workspace-selection";
 import { useWorkspaces } from "@/lib/auth/use-workspaces";
+import { usePlan } from "@/lib/billing/use-plan";
 import { AlertsSection } from "@/components/settings/alerts";
 import { ApiKeysSection } from "@/components/settings/api-keys";
 import { RetentionSection } from "@/components/settings/retention";
 import { BillingSection } from "@/components/billing/billing-section";
 import { PLAN_LABEL, normalisePlan } from "@/lib/billing/plans";
+import { AccountDialog } from "./account-dialog";
 import { InviteDialog } from "./invite-dialog";
 import { useAppAuth } from "@/lib/auth/use-app-auth";
 import { PageHeader } from "./page-header";
@@ -16,6 +25,7 @@ import { ThemeToggle } from "./theme-toggle";
 import { Avatar } from "./user-menu";
 import "./settings.css";
 
+const ROLES: Role[] = ["admin", "tester", "viewer"];
 const ROLE_TONE = { admin: "lime", tester: "neutral", viewer: "neutral" } as const;
 const ROLE_NOTE = {
   admin: "Can do everything, including authorising numbers and managing members.",
@@ -59,7 +69,43 @@ function Members() {
   const q = useListMembers();
   const me = useGetWorkspace();
   const ws = useWorkspaces();
+  const { user } = useAppAuth();
+  const { allows } = usePlan();
+  const qc = useQueryClient();
+  const updateMember = useUpdateMember();
+  const removeMember = useRemoveMember();
+  const [inviting, setInviting] = useState(false);
+  const [removing, setRemoving] = useState<Schemas["MemberView"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const admin = me.data?.role === "admin";
+  const shared = ws.isShared;
+  const canManage = admin && shared;
+  const rolesPlan = allows("roles");
+
+  const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+
+  function changeRole(m: Schemas["MemberView"], role: Role) {
+    setError(null);
+    updateMember.mutate({ id: m.id, role }, { onError: fail });
+  }
+
+  function confirmRemove() {
+    const m = removing;
+    if (!m) return;
+    const leaving = m.user_id === user?.id;
+    setRemoving(null);
+    setError(null);
+    removeMember.mutate(m.id, {
+      onSuccess: () => {
+        if (!leaving) return;
+        // You left: go back to your personal workspace.
+        setSelectedWorkspace(null);
+        void qc.invalidateQueries();
+      },
+      onError: fail,
+    });
+  }
+
   return (
     <div className="set__body">
       {q.isPending ? (
@@ -74,33 +120,92 @@ function Members() {
                 <th scope="col">Name</th>
                 <th scope="col">Email</th>
                 <th scope="col">Role</th>
+                {shared ? (
+                  <th scope="col">Actions</th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
-              {q.data.map((m) => (
-                <tr key={m.id}>
-                  <th scope="row">{m.name ?? "Unnamed"}</th>
-                  <td>{m.email ?? "-"}</td>
-                  <td>
-                    <Badge tone={ROLE_TONE[m.role]}>{ROLE_LABEL[m.role]}</Badge>
-                  </td>
-                </tr>
-              ))}
+              {q.data.map((m) => {
+                const mine = m.user_id === user?.id;
+                return (
+                  <tr key={m.id}>
+                    <th scope="row">
+                      {m.name ?? "Unnamed"}
+                      {mine ? <span className="muted"> (you)</span> : null}
+                    </th>
+                    <td>{m.email ?? "-"}</td>
+                    <td>
+                      {canManage && rolesPlan ? (
+                        <select
+                          className="hk-input hk-select set__rolesel"
+                          aria-label={`Role for ${m.name ?? m.email ?? "member"}`}
+                          value={m.role}
+                          disabled={updateMember.isPending}
+                          onChange={(e) => changeRole(m, e.target.value as Role)}
+                        >
+                          {ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_LABEL[r]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <Badge tone={ROLE_TONE[m.role]}>{ROLE_LABEL[m.role]}</Badge>
+                      )}
+                    </td>
+                    {shared ? (
+                      <td>
+                        {mine ? (
+                          <Button variant="ghost" size="s" onClick={() => setRemoving(m)}>
+                            Leave workspace
+                          </Button>
+                        ) : canManage ? (
+                          <Button variant="ghost" size="s" aria-label={`Remove ${m.name ?? m.email ?? "member"}`} onClick={() => setRemoving(m)}>
+                            Remove
+                          </Button>
+                        ) : null}
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
-      {admin ? (
+      {error ? (
+        <p className="set__note set__note--error" role="alert" data-testid="members-error">
+          {error}
+        </p>
+      ) : null}
+      {canManage ? (
         <div className="set__actions">
-          <Button variant="secondary" icon="users" onClick={ws.openOrganisationProfile}>
-            Invite and manage
+          <Button variant="secondary" icon="users" onClick={() => setInviting(true)}>
+            Invite people
           </Button>
-          {!ws.isOrganisation ? <span className="set__note">You&apos;re in a personal workspace. Switch to an organisation to invite people.</span> : null}
+          {!rolesPlan ? (
+            <span className="set__note">
+              Invites and role changes are on the Team plan. <Link href="/pricing">See plans</Link>
+            </span>
+          ) : null}
         </div>
-      ) : (
+      ) : shared ? (
         <p className="set__note">Only admins can invite people or change roles.</p>
+      ) : (
+        <p className="set__note">You&apos;re in your personal workspace. Create a workspace from the switcher to invite people.</p>
       )}
-      <InviteDialog />
+      {inviting ? createPortal(<InviteDialog onClose={() => setInviting(false)} />, document.body) : null}
+      {removing ? (
+        <ConfirmDialog
+          title={removing.user_id === user?.id ? "Leave this workspace?" : `Remove ${removing.name ?? removing.email ?? "this member"}?`}
+          body={removing.user_id === user?.id ? "You'll lose access to its agents and runs until an admin invites you again." : "They'll lose access to this workspace's agents and runs."}
+          confirmLabel={removing.user_id === user?.id ? "Leave workspace" : "Remove"}
+          danger
+          onConfirm={confirmRemove}
+          onCancel={() => setRemoving(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -142,7 +247,8 @@ function Usage() {
 }
 
 export function SettingsView() {
-  const { user, signOut, manageAccount } = useAppAuth();
+  const { user, signOut } = useAppAuth();
+  const [account, setAccount] = useState(false);
   return (
     <>
       <PageHeader index="008" eyebrow="Workspace" title="Settings" description="Your account, how Heckle looks, and this workspace." />
@@ -157,8 +263,8 @@ export function SettingsView() {
               </div>
             </div>
             <div className="set__actions">
-              <Button variant="secondary" icon="user" onClick={manageAccount}>
-                Manage account
+              <Button variant="secondary" icon="user" onClick={() => setAccount(true)}>
+                Account
               </Button>
               <Button variant="ghost" onClick={() => void signOut()}>
                 Sign out
@@ -238,6 +344,7 @@ export function SettingsView() {
           </div>
         </Frame>
       </div>
+      {account ? createPortal(<AccountDialog onClose={() => setAccount(false)} />, document.body) : null}
     </>
   );
 }

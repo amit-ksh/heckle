@@ -24,6 +24,9 @@ export const qk = {
   hecklerVoices: ["hecklers", "voices"] as const,
   workspace: ["workspace", "view"] as const,
   members: ["workspace", "members"] as const,
+  invites: ["workspace", "invites"] as const,
+  workspaces: ["workspaces"] as const,
+  invitePreview: (token: string) => ["invites", token] as const,
   usage: ["workspace", "usage"] as const,
   runs: ["runs"] as const,
   run: (id: string) => ["runs", id] as const,
@@ -109,6 +112,11 @@ export const useListHecklerVoices = () =>
 export const useGetWorkspace = () => useQuery({ queryKey: qk.workspace, queryFn: () => unwrap(api.GET("/workspace")) });
 /** Plan, call credits granted, used and remaining, the reset date and spend per day. */
 export const useGetWorkspaceUsage = () => useQuery({ queryKey: qk.usage, queryFn: () => unwrap(api.GET("/workspace/usage")) });
+export const useListWorkspaces = () => useQuery({ queryKey: qk.workspaces, queryFn: () => unwrap(api.GET("/workspaces")) });
+export const useListInvites = (enabled = true) => useQuery({ queryKey: qk.invites, enabled, queryFn: () => unwrap(api.GET("/workspace/invites")) });
+/** The invite behind a link. A refusal (revoked, used, expired, wrong account) is final, so it is not retried. */
+export const usePreviewInvite = (token: string, enabled = true) =>
+  useQuery({ queryKey: qk.invitePreview(token), enabled, retry: false, queryFn: () => unwrap(api.GET("/invites/{token}", { params: { path: { token } } })) });
 export const useListMembers =() => useQuery({ queryKey: qk.members, queryFn: () => unwrap(api.GET("/workspace/members")) });
 
 export const useListRuns = (limit?: number) =>
@@ -473,6 +481,54 @@ export function useUpdateWorkspace() {
       qc.setQueryData(qk.workspace, w);
       return invalidate(qc, qk.workspace);
     },
+  });
+}
+
+export function useCreateWorkspace() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["WorkspaceCreate"]) => unwrap(api.POST("/workspaces", { body })),
+    onSuccess: () => invalidate(qc, qk.workspaces),
+  });
+}
+
+export function useUpdateMember() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, role }: { id: string; role: S["Role"] }) => unwrap(api.PATCH("/workspace/members/{id}", { ...idParam(id), body: { role } })),
+    onSuccess: () => invalidate(qc, qk.members, qk.workspace, qk.workspaces),
+  });
+}
+
+export function useRemoveMember() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/workspace/members/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.members, qk.workspace, qk.workspaces),
+  });
+}
+
+export function useCreateInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["InviteCreate"]) => unwrap(api.POST("/workspace/invites", { body })),
+    onSuccess: () => invalidate(qc, qk.invites),
+  });
+}
+
+export function useRevokeInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/workspace/invites/{id}", idParam(id))),
+    onSuccess: () => invalidate(qc, qk.invites),
+  });
+}
+
+export function useAcceptInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (token: string) => unwrap(api.POST("/invites/{token}/accept", { params: { path: { token } } })),
+    onSuccess: () => invalidate(qc, qk.workspaces),
   });
 }
 
