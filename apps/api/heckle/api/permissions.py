@@ -1,9 +1,9 @@
 """Workspace permissions shared by all authenticated routes."""
 
-from typing import Literal, cast
+from typing import Literal
 
 from heckle.api.errors import ApiError
-from heckle.domain.credits import ALLOWANCES, Plan
+from heckle.domain.credits import Plan
 
 type Role = Literal["admin", "tester", "viewer"]
 type Action = Literal["read", "report", "test", "admin"]
@@ -36,31 +36,6 @@ def require_permission(role: Role, action: Action) -> None:
             "Your workspace role cannot perform this action",
             required_role=allowed[0],
         )
-
-
-def scoped_slugs(claim: object, *, organization: bool) -> set[str]:
-    values = claim if isinstance(claim, list) else [claim]
-    scopes = ("o", "org") if organization else ("u", "user")
-    slugs = set()
-    for value in values:
-        if isinstance(value, str):
-            for entry in value.split(","):
-                prefix, _, slug = entry.strip().partition(":")
-                if prefix in scopes and slug:
-                    slugs.add(slug.strip())
-    return slugs
-
-
-def billing_claims(
-    plan: object, features: object, *, organization: bool
-) -> tuple[Plan | None, frozenset[Feature]]:
-    plans = scoped_slugs(plan, organization=organization).intersection(ALLOWANCES)
-    # Conflicting known plans fail closed.
-    selected: Plan | None = None
-    if plans:
-        selected = cast(Plan, next(iter(plans))) if len(plans) == 1 else "free"
-    enabled = scoped_slugs(features, organization=organization).intersection(FEATURE_PLANS)
-    return selected, frozenset(cast(Feature, slug) for slug in enabled)
 
 
 def require_feature(features: frozenset[Feature], feature: Feature) -> None:

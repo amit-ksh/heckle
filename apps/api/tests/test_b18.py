@@ -63,9 +63,7 @@ async def create_channel(client, auth, event="run.failed", **overrides):
 
 
 async def workspace_id(session):
-    return await session.scalar(
-        select(m.Workspace.id).where(m.Workspace.clerk_org_id == "org_alpha")
-    )
+    return await session.scalar(select(m.Workspace.id).where(m.Workspace.scope_key == "org_alpha"))
 
 
 async def test_api_key_lifecycle_and_entitlements(api, sessions, team):

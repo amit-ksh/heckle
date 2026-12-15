@@ -8,11 +8,7 @@ def live_client(settings: Settings) -> LLMClient | None:
     if settings.llm_provider == "fake":
         print("Skipping live LLM checks because LLM_PROVIDER is fake.")
         return None
-    key = {
-        "gemini": settings.gemini_api_key,
-        "anthropic": settings.anthropic_api_key,
-    }[settings.llm_provider]
-    if not key.get_secret_value():
-        print(f"Skipping live LLM checks because {settings.llm_provider.upper()}_API_KEY is unset.")
+    if not (settings.llm_fast_model and settings.llm_smart_model):
+        print("Skipping live LLM checks because LLM_FAST_MODEL or LLM_SMART_MODEL is unset.")
         return None
     return create_llm_client(settings)

@@ -1,11 +1,13 @@
+import asyncio
+import json
 import os
-import ssl
 import sys
+import time
 
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from test_api import api as api
 from test_data_model import isolated_db as isolated_db
@@ -13,11 +15,31 @@ from test_data_model import sessions as sessions
 
 from heckle.core.config import Settings
 from heckle.core.database import database_engine
+from heckle.tools.entrypoint import MIGRATION_LOCK_KEY, migrate_with_lock
 from heckle.tools.entrypoint import main as entrypoint
 from heckle.tools.smoke import smoke
 
-NEON = "postgresql://user:p%40ss@ep-app-pooler.region.aws.neon.tech/heckle"
 WEB = "https://app.example.com"
+
+
+SECRET = {
+    "username": "heckle_admin",
+    "password": "p@ss/w:rd#1",
+    "host": "db.example.internal",
+    "port": 5432,
+    "dbname": "heckle",
+}
+VALID_PRODUCTION = {
+    "environment": "production",
+    "database_url": "postgresql://user:pass@db.example.com/heckle?sslmode=require",
+    "auth_issuer": "https://auth.example.com",
+    "api_key_pepper": "abcdefghijklmnopqrstuvwxyz0123456789",
+    "public_base_url": "https://api.example.com",
+    "cors_origins": [WEB],
+    "recordings_bucket": "heckle-recordings",
+    "llm_fast_model": "fast-model",
+    "llm_smart_model": "smart-model",
+}
 
 
 def test_production_reports_all_invalid_settings_without_leaking_secrets():
@@ -25,8 +47,8 @@ def test_production_reports_all_invalid_settings_without_leaking_secrets():
         Settings(
             _env_file=None,
             environment="production",
-            database_url=NEON + "?sslmode=disable",
-            clerk_issuer="http://clerk.example.com",
+            database_url="postgresql://user:pass@db.example.com/heckle?sslmode=disable",
+            auth_issuer="http://auth.example.com",
             api_key_pepper="short-sensitive-pepper",
             cors_origins=[WEB, "https://sub.localhost:3000"],
             telephony_mode="twilio",
@@ -34,77 +56,125 @@ def test_production_reports_all_invalid_settings_without_leaking_secrets():
     message = str(error.value)
     for name in (
         "DATABASE_URL",
-        "CLERK_ISSUER",
-        "CLERK_JWKS_URL",
-        "CLERK_WEBHOOK_SECRET",
+        "AUTH_ISSUER",
         "API_KEY_PEPPER",
         "PUBLIC_BASE_URL",
         "CORS_ORIGINS",
+        "RECORDINGS_BUCKET",
+        "LLM_FAST_MODEL",
+        "LLM_SMART_MODEL",
         "TWILIO_ACCOUNT_SID",
         "TWILIO_AUTH_TOKEN",
         "TWILIO_CALLER_ID",
         "RELAY_TOKEN_SECRET",
         "GATEWAY_PUBLIC_WSS",
-        "GEMINI_API_KEY",
-        "R2_ENDPOINT",
-        "R2_BUCKET",
-        "R2_ACCESS_KEY_ID",
-        "R2_SECRET_ACCESS_KEY",
     ):
         assert name in message
     assert "short-sensitive-pepper" not in message
+    for removed in ("CLERK", "GEMINI", "ANTHROPIC", "R2_"):
+        assert removed not in message
 
 
-def test_valid_production_settings_do_not_require_twilio_in_simulated_mode():
-    settings = Settings(
-        _env_file=None,
-        environment="production",
-        database_url=NEON + "?sslmode=require",
-        clerk_issuer="https://clerk.example.com",
-        clerk_jwks_url="https://clerk.example.com/.well-known/jwks.json",
-        clerk_webhook_secret="whsec_c3ludGhldGljLXdlYmhvb2stc2VjcmV0",
-        api_key_pepper="abcdefghijklmnopqrstuvwxyz0123456789",
-        public_base_url="https://api.example.com",
-        cors_origins=[WEB],
-        telephony_mode="simulated",
-        r2_endpoint="https://account.r2.cloudflarestorage.com",
-        r2_bucket="heckle-recordings",
-        r2_access_key_id="synthetic-key-id",
-        r2_secret_access_key="synthetic-secret-key",
-    )
+def test_valid_production_settings_need_no_twilio_or_models_for_fake_llm():
+    settings = Settings(_env_file=None, **VALID_PRODUCTION)
     assert settings.environment == "production"
+    without_models = {
+        key: value
+        for key, value in VALID_PRODUCTION.items()
+        if key not in ("llm_fast_model", "llm_smart_model")
+    }
+    with pytest.raises(ValidationError, match="LLM_FAST_MODEL"):
+        Settings(_env_file=None, **without_models)
+    Settings(_env_file=None, llm_provider="fake", **without_models)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "name"),
+    [
+        ("auth_issuer", "http://auth.example.com", "AUTH_ISSUER"),
+        ("auth_issuer", "https://localhost", "AUTH_ISSUER"),
+        ("public_base_url", "http://api.example.com", "PUBLIC_BASE_URL"),
+        ("cors_origins", ["http://web.example.com"], "CORS_ORIGINS"),
+        ("recordings_bucket", "", "RECORDINGS_BUCKET"),
+        ("api_key_pepper", "too-short", "API_KEY_PEPPER"),
+    ],
+)
+def test_each_production_requirement_is_enforced(field, value, name):
+    with pytest.raises(ValidationError, match=name):
+        Settings(_env_file=None, **(VALID_PRODUCTION | {field: value}))
+
+
+def test_production_requires_tls_database_url():
+    with pytest.raises(ValidationError, match="sslmode"):
+        Settings(_env_file=None, **(VALID_PRODUCTION | {"database_url": "postgresql://u:p@h/db"}))
+
+
+def test_db_secret_builds_an_encoded_tls_database_url():
+    settings = Settings(_env_file=None, db_secret=json.dumps(SECRET))
+    url = make_url(settings.database_url)
+    assert url.drivername == "postgresql+asyncpg"
+    assert (url.username, url.password) == ("heckle_admin", "p@ss/w:rd#1")
+    assert (url.host, url.port, url.database) == ("db.example.internal", 5432, "heckle")
+    assert url.query == {"sslmode": "require"}
+    assert "p@ss" not in settings.database_url
+    assert settings.migration_database_url == settings.database_url
+    Settings(_env_file=None, **(VALID_PRODUCTION | {"database_url": settings.database_url}))
+
+
+def test_db_secret_defaults_port_and_yields_to_database_url():
+    without_port = {key: value for key, value in SECRET.items() if key != "port"}
+    assert (
+        make_url(Settings(_env_file=None, db_secret=json.dumps(without_port)).database_url).port
+        == 5432
+    )
+    explicit = Settings(
+        _env_file=None,
+        db_secret=json.dumps(SECRET),
+        database_url="postgresql://explicit:pw@elsewhere/other",
+        migration_database_url="postgresql://migrator:pw@elsewhere/other",
+    )
+    assert make_url(explicit.database_url).host == "elsewhere"
+    assert make_url(explicit.migration_database_url).username == "migrator"
+
+
+def test_db_secret_must_be_an_rds_secret():
+    with pytest.raises(ValidationError, match="DB_SECRET"):
+        Settings(_env_file=None, db_secret='{"username": "only"}')
+    with pytest.raises(ValidationError, match="DB_SECRET"):
+        Settings(_env_file=None, db_secret="not json")
+
+
+def test_db_secret_reads_the_environment(monkeypatch):
+    monkeypatch.setenv("DB_SECRET", json.dumps(SECRET))
+    assert make_url(Settings().database_url).host == "db.example.internal"
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@explicit/db")
+    assert make_url(Settings().database_url).host == "explicit"
 
 
 @pytest.mark.parametrize("scheme", ["postgres", "postgresql", "postgresql+asyncpg"])
-async def test_neon_pooled_url_uses_tls_and_small_uncached_pool(scheme):
-    connection_url = scheme + "://" + NEON.split("://", 1)[1]
-    settings = Settings(database_url=connection_url + "?sslmode=require&channel_binding=require")
+def test_database_url_scheme_is_normalised(scheme):
+    settings = Settings(
+        database_url=scheme + "://user:p%40ss@db.example.com/heckle?sslmode=require"
+    )
     url = make_url(settings.database_url)
     assert url.drivername == "postgresql+asyncpg"
     assert url.password == "p@ss"
-    engine = database_engine(settings.database_url)
+
+
+async def test_engine_passes_sslmode_to_the_driver():
+    engine = database_engine("postgresql+asyncpg://u:p@db.example.com/heckle?sslmode=require")
 
     @event.listens_for(engine.sync_engine, "do_connect")
     def check_driver_arguments(dialect, record, args, kwargs):
-        assert "sslmode" not in kwargs and "channel_binding" not in kwargs
-        assert kwargs["ssl"].check_hostname
-        assert kwargs["ssl"].verify_mode == ssl.CERT_REQUIRED
-        assert kwargs["prepared_statement_cache_size"] == 0
-        assert kwargs["statement_cache_size"] == 0
+        assert "sslmode" not in kwargs and kwargs["ssl"] == "require"
         raise RuntimeError("driver options checked")
 
     try:
-        assert engine.pool.size() == 3
         with pytest.raises(RuntimeError, match="driver options checked"):
             async with engine.connect():
                 pytest.fail("The driver connection should have been intercepted")
     finally:
         await engine.dispose()
-
-
-def test_neon_url_requires_sslmode():
-    with pytest.raises(ValidationError, match="sslmode"):
-        Settings(database_url=NEON)
 
 
 @pytest.mark.parametrize(
@@ -132,6 +202,7 @@ def test_neon_url_requires_sslmode():
 )
 def test_entrypoint_roles(role, expected, monkeypatch):
     commands = []
+    monkeypatch.setenv("MIGRATE_ON_START", "false")
     monkeypatch.setattr(os, "execv", lambda path, args: commands.append((path, args)))
     monkeypatch.setenv("PORT", "9123")
     if expected is None:
@@ -144,13 +215,62 @@ def test_entrypoint_roles(role, expected, monkeypatch):
         assert commands == [(sys.executable, [sys.executable, "-m", *expected])]
 
 
-@pytest.mark.parametrize("token_kind", [None, "clerk", "api-key"])
+def test_api_role_migrates_first_when_requested(monkeypatch):
+    calls = []
+
+    async def fake_migrate(settings):
+        calls.append("migrate")
+
+    monkeypatch.setattr("heckle.tools.entrypoint.migrate_with_lock", fake_migrate)
+    monkeypatch.setattr(os, "execv", lambda path, args: calls.append("serve"))
+    monkeypatch.setenv("MIGRATE_ON_START", "true")
+    entrypoint(["worker-dial"])
+    assert calls == ["serve"]
+    calls.clear()
+    entrypoint(["api"])
+    assert calls == ["migrate", "serve"]
+
+
+async def test_migrations_hold_an_advisory_lock_and_never_overlap():
+    settings = Settings(_env_file=None)
+    active, overlaps, locked_while_running = [], [], []
+
+    def holds_lock() -> bool:
+        async def probe():
+            engine = database_engine(settings.database_url, migrations=True)
+            try:
+                async with engine.connect() as connection:
+                    return await connection.scalar(
+                        text("SELECT pg_try_advisory_lock(:key)"), {"key": MIGRATION_LOCK_KEY}
+                    )
+            finally:
+                await engine.dispose()
+
+        return not asyncio.run(probe())
+
+    def runner():
+        overlaps.append(len(active))
+        active.append(1)
+        locked_while_running.append(holds_lock())
+        time.sleep(0.2)
+        active.pop()
+
+    await asyncio.gather(migrate_with_lock(settings, runner), migrate_with_lock(settings, runner))
+    assert overlaps == [0, 0]
+    assert locked_while_running == [True, True]
+    seen = []
+    await migrate_with_lock(settings, lambda: seen.append(holds_lock()))
+    assert seen == [True]
+    assert not await asyncio.to_thread(holds_lock)
+
+
+@pytest.mark.parametrize("token_kind", [None, "jwt", "api-key"])
 async def test_smoke_against_test_app(api, token_kind):
     client, headers, _, settings = api
     token = None
     if token_kind is None:
         settings.twilio_auth_token = SecretStr("")
-    elif token_kind == "clerk":
+    elif token_kind == "jwt":
         token = headers()["Authorization"].removeprefix("Bearer ")
     elif token_kind == "api-key":
         settings.api_key_pepper = SecretStr("synthetic-pepper")

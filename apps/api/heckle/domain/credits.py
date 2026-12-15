@@ -33,7 +33,7 @@ async def grant_credits(
         starts_at=starts_at,
         reset_at=reset_at,
         amount=ALLOWANCES[plan],
-        clerk_event_at=event_at,
+        event_at=event_at,
     )
     # Delivery IDs can differ for the same renewal. The period identifies the grant.
     await session.execute(
@@ -45,9 +45,9 @@ async def grant_credits(
             ],
             set_={
                 "reset_at": stmt.excluded.reset_at,
-                "clerk_event_at": stmt.excluded.clerk_event_at,
+                "event_at": stmt.excluded.event_at,
             },
-            where=m.CreditGrant.clerk_event_at < event_at,
+            where=m.CreditGrant.event_at < event_at,
         )
     )
     grant = await session.get(
@@ -67,7 +67,7 @@ async def current_grant(session: AsyncSession, workspace_id: str, plan: Plan) ->
             m.CreditGrant.starts_at <= now,
             m.CreditGrant.reset_at > now,
         )
-        .order_by((m.CreditGrant.clerk_event_at > 0).desc(), m.CreditGrant.starts_at.desc())
+        .order_by((m.CreditGrant.event_at > 0).desc(), m.CreditGrant.starts_at.desc())
         .limit(1)
     )
     if grant is not None:

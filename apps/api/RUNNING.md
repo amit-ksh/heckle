@@ -10,9 +10,9 @@ uv run alembic upgrade head
 uv run python -m heckle.domain.seed
 ```
 
-Set `TELEPHONY_MODE=simulated` and `LLM_PROVIDER=fake` in your local `.env` to run T1 without Twilio or an LLM account. The fake model supplies deterministic clinic scenarios and judgments. To try model-backed generation and judging, set `LLM_PROVIDER=gemini` and configure `GEMINI_API_KEY`, `LLM_FAST_MODEL` and `LLM_SMART_MODEL`.
+Set `TELEPHONY_MODE=simulated` and `LLM_PROVIDER=fake` in your local `.env` to run T1 without Twilio or an LLM account. The fake model supplies deterministic clinic scenarios and judgments. To try model-backed generation and judging, set `LLM_PROVIDER=bedrock`, `AWS_REGION`, `LLM_FAST_MODEL` and `LLM_SMART_MODEL` (Bedrock ids) and use AWS credentials from the default chain, for example `AWS_PROFILE`.
 
-Set `CLERK_ISSUER` and `CLERK_JWKS_URL` to your Clerk instance, and use a session token from that instance for API requests. When you use a Clerk audience, set `CLERK_AUDIENCE` to match. `CORS_ORIGINS` is a JSON array. Include the token's authorized party origin.
+Set `AUTH_ISSUER` to the Amplify Gen 3 backend URL and use a sign-in token from it for API requests (ES256, `iss` and `aud` equal to that URL, `role` `authenticated`). Without `X-Heckle-Workspace` a request uses your personal workspace; send `X-Heckle-Workspace: <workspace id>` to use a workspace you belong to (403 otherwise). `CORS_ORIGINS` is a JSON array of web origins.
 
 Start the API and the two workers in separate terminals.
 
@@ -24,24 +24,20 @@ uv run python -m heckle.workers.worker analysis
 
 The API also serves the ConversationRelay gateway at `/relay/{call_token}`. You can run a second copy on port 8001 to host that WebSocket separately. The simulated provider invokes the gateway runtime in the dial worker's process, so simulated calls don't need a public WebSocket or phone connection.
 
-## Clerk Billing and credits
+## Plans and credits
 
-Enable Billing for Organizations in the Clerk development instance and select the Clerk development gateway for Stripe test payments. In Plans for Organizations, use monthly plans with slugs `free` (default), `pro`, and `team`. Set Pro to $49 with one seat and Team to a $99 base plus $15 per member seat. Configure the Free organization membership limit for one seat and validate the Team checkout with three members. See [Clerk B2B Billing](https://clerk.com/docs/guides/billing/for-b2b) and [seat-based plans](https://clerk.com/docs/guides/billing/seat-based-plans).
+There is no billing provider. A workspace's plan is stored on the workspace row; workspaces that never had one use `BILLING_DEFAULT_PLAN`. Upgrade one with `uv run python -m heckle.tools.set_plan --workspace wsp_... --plan free|pro|team`. Members and invites need the Team plan's `roles` feature.
 
-Create the features `custom_hecklers`, `security_pack`, `roles`, `ci_gate`, and `alerts`. Assign the first two to Pro and all five to Team. The API reads the signed session token's built-in `pla` (plan) and `fea` (features). An active organization uses the `o:` scope and a personal workspace uses `u:`. Comma-separated strings and arrays of scoped strings are accepted, along with the `org:` and `user:` aliases. Missing, unknown, or ambiguous plans fall back to Free. Unknown or wrong-scope feature values are ignored. Refresh the session after checkout and verify these claims with the organization active. See [Clerk session tokens](https://clerk.com/docs/guides/sessions/session-tokens).
-
-In Webhooks, add the billing events to the existing `POST /webhooks/clerk` endpoint. Subscribe to `subscription.created`, `subscription.active`, `subscription.updated`, `subscriptionItem.active`, and `subscriptionItem.updated`. Set `CLERK_WEBHOOK_SECRET` to that endpoint's signing secret. Apply the credit grant migration with `uv run alembic upgrade head`. See [Clerk Billing webhooks](https://clerk.com/docs/js-frontend/guides/development/webhooks/billing).
-
-Free, Pro, and Team receive 30, 300, and 1,000 credits per month. Paid monthly renewals use the billing period from the signed webhook. Free and plans awaiting a current billing period use UTC calendar months. `GET /workspace/usage` returns the current grant, rounded real-call debits, remaining credits, reset time, and recorded USD spend by UTC day. Simulated calls use zero credits. Live admission reserves each queued or in-flight call's maximum credits, so a request can be refused before those calls appear as debit entries. A Free workspace can authorize one real agent, and after a downgrade the oldest authorized agent keeps the slot.
+Free, Pro, and Team receive 30, 300, and 1,000 credits per month. Free and plans awaiting a current billing period use UTC calendar months. `GET /workspace/usage` returns the current grant, rounded real-call debits, remaining credits, reset time, and recorded USD spend by UTC day. Simulated calls use zero credits. Live admission reserves each queued or in-flight call's maximum credits, so a request can be refused before those calls appear as debit entries. A Free workspace can authorize one real agent, and after a downgrade the oldest authorized agent keeps the slot.
 
 ## Run a simulated gauntlet
 
 These examples use Bash or Git Bash, `curl` and `jq`.
 
 ```sh
-export CLERK_TOKEN='your-session-token'
+export AUTH_TOKEN='your-sign-in-token'
 api=http://localhost:8000
-auth="Authorization: Bearer $CLERK_TOKEN"
+auth="Authorization: Bearer $AUTH_TOKEN"
 post() {
   curl -fsS -H "$auth" -H 'Content-Type: application/json' -d "$2" "$api$1"
 }
@@ -105,7 +101,7 @@ Tests use local Postgres and Redis, in-process HTTP and relay transports, and mo
 
 ## Judge evaluation, costs and logs
 
-Run `uv run python -m heckle.tools.judge_eval` to replay the labelled T1 transcripts offline. The report includes agreement, false Contradicted claims and a confusion table by dimension. Add `--live` to score fresh Gemini responses using `GEMINI_API_KEY` and `LLM_SMART_MODEL`.
+Run `uv run python -m heckle.tools.judge_eval` to replay the labelled T1 transcripts offline. The report includes agreement, false Contradicted claims and a confusion table by dimension. Add `--live` to score fresh Bedrock responses using `LLM_SMART_MODEL`.
 
 Set `LLM_PRICES_PER_MILLION` to a JSON object with `fast` and `smart` entries. Set each entry's `input` and `output` to the provider's USD price per million tokens for the configured model. Unpriced usage is recorded and logged, with zero cost for that tier. `TELEPHONY_CENTS_PER_MINUTE` sets the Twilio rate in cents per connected minute. Simulated calls accrue zero telephony minutes and cost.
 
@@ -121,7 +117,7 @@ With the API and both workers running in simulated mode, send
 Mind-Changer. Poll `GET /public/heckles/{id}` using the returned call ID.
 Completed calls return a teaser with up to three rows of validated evidence
 and a `signup_token`. After sign-up, send that token in the JSON body of
-`POST /public/heckles/{id}/claim` with a Clerk bearer token to retrieve the
+`POST /public/heckles/{id}/claim` with a sign-in bearer token to retrieve the
 full private report card. The first successful claim binds the report to the
 signed-in workspace, which can use the same request to retrieve it again.
 

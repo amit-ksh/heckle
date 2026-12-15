@@ -39,10 +39,8 @@ def require_configuration(settings: Settings) -> None:
         raise SystemExit(f"Set {', '.join(missing)} in .env. See apps/api/README.md for setup.")
     if settings.telephony_mode != "twilio":
         raise SystemExit("Set TELEPHONY_MODE=twilio on the API, gateway, and workers.")
-    if settings.environment != "dev" and not (
-        settings.r2_endpoint and settings.r2_access_key_id and settings.r2_secret_access_key
-    ):
-        raise SystemExit("Configure R2 for recordings. See apps/api/README.md.")
+    if settings.environment != "dev" and not settings.recordings_bucket:
+        raise SystemExit("Set RECORDINGS_BUCKET for recordings. See apps/api/README.md.")
     for name, value, scheme in (
         ("PUBLIC_BASE_URL", settings.public_base_url, "https"),
         ("GATEWAY_PUBLIC_WSS", settings.gateway_public_wss, "wss"),

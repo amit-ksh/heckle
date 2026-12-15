@@ -76,7 +76,7 @@ async def setup(api, sessions):
     app.state.settings = settings
     async with sessions.begin() as session:
         workspace, _, run, call = await create_call(session, "Twilio fixture")
-        workspace.clerk_org_id = "org_alpha"
+        workspace.scope_key = "org_alpha"
         call.status = m.CallStatus.DIALING
     ctx = {
         "settings": settings,
@@ -303,7 +303,7 @@ async def test_audio_evidence_and_signed_receipts(setup, sessions, monkeypatch, 
                 assert operation == "get_object" and ExpiresIn == 300
                 assert Params["Key"] in store
                 presigns.append(Params["Key"])
-                return f"https://r2.example/{Params['Key']}?signed=1"
+                return f"https://s3.example/{Params['Key']}?signed=1"
 
         if local:
             ctx["settings"].environment = "dev"

@@ -159,7 +159,7 @@ async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
     assert queued.status_code == 200, queued.text
     async with sessions() as session:
         workspace_id = await session.scalar(
-            select(Workspace.id).where(Workspace.clerk_org_id == "org_alpha")
+            select(Workspace.id).where(Workspace.scope_key == "org_alpha")
         )
     call_id = queued.json()["calls"][0]["id"]
     neighbor_prefix = f"{settings.redis_key_prefix}neighbor:"
@@ -214,7 +214,7 @@ async def test_core_loop(api, sessions, phone, contradicted, monkeypatch):
             assert updated.json()["status"] == "confirmed"
         async with sessions() as session:
             workspace_id = await session.scalar(
-                select(Workspace.id).where(Workspace.clerk_org_id == "org_alpha")
+                select(Workspace.id).where(Workspace.scope_key == "org_alpha")
             )
             stored = await session.scalars(
                 select(CallEvent.type).where(

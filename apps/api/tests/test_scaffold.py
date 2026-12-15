@@ -55,7 +55,9 @@ def test_settings_ignore_developer_configuration(tmp_path):
                 assert settings.billing_default_plan == "free"
                 assert settings.telephony_mode == "simulated"
                 assert settings.environment == "test"
-                assert settings.llm_provider == "gemini"
+                assert settings.llm_provider == "bedrock"
+                assert settings.aws_region == "ap-southeast-2"
+                assert settings.llm_fast_model == ""
                 assert settings.cors_origins == ["http://localhost:3000"]
                 assert settings.telephony_price_per_minute_cents == 25
         """),
@@ -68,7 +70,7 @@ def test_settings_ignore_developer_configuration(tmp_path):
         | {
             "PYTHONPATH": str(Path(__file__).resolve().parent),
             "ENVIRONMENT": "dev",
-            "LLM_PROVIDER": "anthropic",
+            "LLM_PROVIDER": "fake",
             "CORS_ORIGINS": '["https://developer.example"]',
             "TELEPHONY_CENTS_PER_MINUTE": "99",
         },
@@ -81,14 +83,15 @@ def test_settings_ignore_developer_configuration(tmp_path):
 
 
 def test_settings_allow_explicit_environment_overrides(monkeypatch):
-    monkeypatch.setenv("R2_BUCKET", "from-environment")
+    monkeypatch.setenv("RECORDINGS_BUCKET", "from-environment")
+    monkeypatch.setenv("LLM_FAST_MODEL", "fast-model")
 
     settings = Settings()
 
-    assert settings.r2_bucket == "from-environment"
-    assert settings.llm_provider == "gemini"
-    assert settings.llm_fast_model == "gemini-flash-latest"
-    assert settings.llm_smart_model == "gemini-pro-latest"
+    assert settings.recordings_bucket == "from-environment"
+    assert settings.llm_provider == "bedrock"
+    assert settings.llm_fast_model == "fast-model"
+    assert settings.llm_smart_model == ""
 
 
 def test_openapi_export_is_deterministic(tmp_path):

@@ -8,6 +8,7 @@ x-backend: &backend
     DATABASE_URL: postgresql+asyncpg://heckle:heckle@postgres:5432/heckle
     REDIS_URL: redis://redis:6379/0
     TELEPHONY_MODE: simulated
+    AUTH_ISSUER: ${AUTH_ISSUER:-}
     LLM_PROVIDER: fake
     PUBLIC_BASE_URL: http://localhost:5001
     CORS_ORIGINS: '["http://localhost:5000"]'

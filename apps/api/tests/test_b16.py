@@ -1,11 +1,4 @@
-import base64
-import hashlib
-import hmac
-import json
-from time import time
-
 import pytest
-from pydantic import SecretStr
 from sqlalchemy import select
 from test_api import api as api
 from test_api import run_analysis_worker
@@ -74,7 +67,7 @@ async def test_custom_heckler_inherits_and_preview_meters_runtime(api, sessions)
 
     async with sessions() as session:
         workspace = await session.scalar(
-            select(m.Workspace).where(m.Workspace.clerk_org_id == "org_alpha")
+            select(m.Workspace).where(m.Workspace.scope_key == "org_alpha")
         )
         rows = list(
             await session.scalars(
@@ -125,12 +118,12 @@ async def test_library_hecklers_are_immutable(api):
 
 
 @pytest.mark.parametrize(
-    ("clerk_role", "role"), [("admin", "admin"), ("member", "tester"), ("viewer", "viewer")]
+    ("member_role", "role"), [("admin", "admin"), ("member", "tester"), ("viewer", "viewer")]
 )
 @pytest.mark.parametrize("action", ["read", "report", "test", "admin"])
-async def test_permission_matrix(demo_api, clerk_role, role, action):
+async def test_permission_matrix(demo_api, member_role, role, action):
     client, headers, agent, _ = demo_api
-    auth = headers(o={"id": "org_alpha", "rol": clerk_role})
+    auth = headers(o={"id": "org_alpha", "rol": member_role})
     agent_url = f"/agents/{agent['id']}"
     if action == "read":
         response = await client.get("/workspace", headers=auth)
@@ -164,88 +157,6 @@ async def test_permission_matrix(demo_api, clerk_role, role, action):
             for denied in (response, deleted):
                 assert denied.status_code == 403
                 assert denied.json()["error"]["details"]["required_role"] == "admin"
-
-
-async def test_clerk_webhook_preserves_authoritative_membership(api, sessions):
-    client, headers, _, settings = api
-    secret = b"local-clerk-signing-test"
-    settings.clerk_webhook_secret = SecretStr("whsec_" + base64.b64encode(secret).decode())
-    timestamp = int(time())
-    url = "/webhooks/clerk"
-
-    async def post(event, revision, role, *, valid=True, age=0):
-        body = json.dumps(
-            {
-                "type": f"organizationMembership.{event}",
-                "timestamp": revision,
-                "data": {
-                    "organization": {"id": "org_alpha", "name": "Clinic QA"},
-                    "public_user_data": {
-                        "user_id": "user_viewer",
-                        "first_name": "Sam",
-                        "last_name": "Example",
-                        "identifier": "sam@example.com",
-                    },
-                    "role": f"org:{role}",
-                },
-            }
-        ).encode()
-        id = f"msg_{event}_{revision}"
-        ts = str(timestamp - age)
-        signature = hmac.digest(
-            secret if valid else b"wrong", f"{id}.{ts}.".encode() + body, hashlib.sha256
-        )
-        return await client.post(
-            url,
-            content=body,
-            headers={
-                "svix-id": id,
-                "svix-timestamp": ts,
-                "svix-signature": f"v1,bad v1,{base64.b64encode(signature).decode()}",
-            },
-        )
-
-    assert (await post("created", 1, "member", valid=False)).status_code == 401
-    assert (await post("created", 1, "member", age=301)).status_code == 401
-    assert (await post("created", 1, "member")).status_code == 200
-    assert (await post("updated", 2, "viewer")).status_code == 200
-    assert (await post("created", 1, "member")).status_code == 200
-    auth = headers(
-        user="user_viewer",
-        org=None,
-        org_id="org_alpha",
-        org_role="org:admin",
-        pla="o:team",
-        fea="o:roles",
-    )
-    workspace = (await client.get("/workspace", headers=auth)).json()
-    assert workspace == {
-        "name": "Clinic QA",
-        "plan": "team",
-        "role": "viewer",
-        "member_count": 1,
-        "telephony_mode": "simulated",
-        "redact_report_cards": True,
-        "retention_days": 90,
-    }
-    [member] = (await client.get("/workspace/members", headers=auth)).json()
-    assert (member["role"], member["name"], member["email"]) == (
-        "viewer",
-        "Sam Example",
-        "sam@example.com",
-    )
-    assert (await post("deleted", 3, "viewer")).status_code == 200
-    assert (await post("deleted", 3, "viewer")).status_code == 200
-    assert (await client.get("/workspace", headers=auth)).status_code == 403
-    assert (await client.get("/workspace/members", headers=headers(fea="o:roles"))).json()[0][
-        "clerk_user_id"
-    ] == "user_alex"
-    assert (await client.get("/workspace", headers=headers(org=None))).json()["role"] == "admin"
-    async with sessions() as session:
-        events = list(
-            await session.scalars(select(m.AuditLog.action).where(m.AuditLog.actor == "clerk"))
-        )
-        assert sorted(events) == ["member.removed", "member.synced", "member.synced"]
 
 
 @pytest.mark.parametrize("bug", [True, False])

@@ -27,11 +27,12 @@ from heckle.api import (
     gauntlets,
     imports,
     integrations,
+    invites,
     public,
     runs,
     workspace,
 )
-from heckle.api.auth import ClerkVerifier
+from heckle.api.auth import AmplifyAuthVerifier
 from heckle.api.errors import errors, install_error_handlers
 from heckle.core.config import Settings
 from heckle.core.database import database_engine
@@ -46,7 +47,7 @@ log = structlog.get_logger(__name__)
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     version: str
-    llm_provider: Literal["gemini", "anthropic", "fake"] | None = None
+    llm_provider: Literal["bedrock", "fake"] | None = None
     queue_depth: int | None = None
 
 
@@ -67,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
                 app.state.redis = redis
                 app.state.queue_name = config.redis_key_prefix + QUEUE
-                app.state.clerk = ClerkVerifier(config, http)
+                app.state.auth = AmplifyAuthVerifier(config, http)
                 yield
         finally:
             await engine.dispose()
@@ -88,7 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         evidence.reports,
         evidence.workspace_stats,
         workspace.router,
-        workspace.webhooks,
+        invites.router,
         api_keys.router,
         ci.router,
         alerts.router,

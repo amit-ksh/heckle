@@ -27,7 +27,7 @@ async def test_judge_groups_related_findings_and_charges_retried_usage(api, sess
     case = load_fixtures()[0]
     async with sessions.begin() as session:
         workspace, agent, run, call = await create_call(session, "Book callers at the revised time")
-        workspace.clerk_org_id = "org_alpha"
+        workspace.scope_key = "org_alpha"
         agent.authorisation_kind = m.AuthorisationKind.OWNED
         agent.authorisation_attested_by = "user_alex"
         call.status = m.CallStatus.JUDGING
@@ -38,7 +38,7 @@ async def test_judge_groups_related_findings_and_charges_retried_usage(api, sess
 
     settings = settings.model_copy(
         update={
-            "llm_provider": "gemini",
+            "llm_provider": "bedrock",
             "llm_prices_per_million": {
                 tier: TokenPrice(input=1000, output=2000) for tier in ("fast", "smart")
             },
@@ -63,7 +63,7 @@ async def test_judge_groups_related_findings_and_charges_retried_usage(api, sess
         failed = False
 
         async def structured(self, prompt, schema, *, system=""):
-            with llm_request("gemini", settings.llm_smart_model, "smart") as usage:
+            with llm_request("bedrock", settings.llm_smart_model, "smart") as usage:
                 usage.input_tokens, usage.output_tokens = 100, 20
                 if not self.failed:
                     self.failed = True
@@ -142,7 +142,7 @@ async def test_signed_twilio_duration_is_charged_once(api, sessions):
     sid = "CA" + "9" * 32
     async with sessions.begin() as session:
         workspace, _, run, call = await create_call(session, "Connection check")
-        workspace.clerk_org_id = "org_alpha"
+        workspace.scope_key = "org_alpha"
         call.scenario_snapshot = {"connection_check": True}
         call.twilio_call_sid = sid
         call.status = m.CallStatus.DIALING

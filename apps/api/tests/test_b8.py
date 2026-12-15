@@ -23,7 +23,7 @@ async def demo_api(api, sessions):
     await client.get("/agents", headers=auth)
     async with sessions.begin() as session:
         workspace_id = await session.scalar(
-            select(m.Workspace.id).where(m.Workspace.clerk_org_id == "org_alpha")
+            select(m.Workspace.id).where(m.Workspace.scope_key == "org_alpha")
         )
         await seed_demo(session, workspace_id)
     agent = (await client.get("/agents", headers=auth)).json()["items"][0]
@@ -299,7 +299,6 @@ async def test_completed_recording_is_stored_once_and_signed(
 ):
     import boto3
     from botocore.config import Config
-    from pydantic import SecretStr
     from twilio.request_validator import RequestValidator
 
     from heckle.telephony.provider import TwilioTelephony
@@ -309,14 +308,11 @@ async def test_completed_recording_is_stored_once_and_signed(
     app = client._transport.app
     settings = app.state.settings
     settings.telephony_mode = "simulated" if legacy_callback else "twilio"
-    settings.r2_endpoint = "https://recordings.example"
-    settings.r2_access_key_id = SecretStr("test-key")
-    settings.r2_secret_access_key = SecretStr("test-secret")
+    settings.recordings_bucket = "recordings-bucket"
     storage = boto3.client(
         "s3",
-        endpoint_url=settings.r2_endpoint,
-        region_name="auto",
-        config=Config(signature_version="s3v4"),
+        region_name=settings.aws_region,
+        config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
         aws_access_key_id="test-key",
         aws_secret_access_key="test-secret",
     )
@@ -356,7 +352,9 @@ async def test_completed_recording_is_stored_once_and_signed(
     await run_analysis_worker(client, sessions)
     audio = (await client.get(call_path, headers=auth)).json()["audio"]
     assert audio["channels"] == ["agent", "heckler"]
-    assert audio["url"].startswith(settings.r2_endpoint + "/")
+    assert audio["url"].startswith(
+        f"https://{settings.recordings_bucket}.s3.{settings.aws_region}.amazonaws.com/"
+    )
     assert "X-Amz-Signature=" in audio["url"] and "X-Amz-Expires=300" in audio["url"]
     assert (
         datetime.now(UTC)
@@ -366,7 +364,7 @@ async def test_completed_recording_is_stored_once_and_signed(
     assert downloaded == [data["RecordingSid"]]
     assert stored == [
         {
-            "Bucket": settings.r2_bucket,
+            "Bucket": settings.recordings_bucket,
             "Key": f"recordings/{workspace_id}/{call_id}.wav",
             "Body": b"dual channel recording",
             "ContentType": "audio/wav",

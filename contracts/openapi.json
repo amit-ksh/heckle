@@ -2472,14 +2472,26 @@
         "title": "GauntletUpdate",
         "type": "object"
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "HealthResponse": {
         "properties": {
           "llm_provider": {
             "anyOf": [
               {
                 "enum": [
-                  "gemini",
-                  "anthropic",
+                  "bedrock",
                   "fake"
                 ],
                 "type": "string"
@@ -3285,6 +3297,158 @@
         "title": "ImportScenarioCreate",
         "type": "object"
       },
+      "InviteCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ],
+        "title": "InviteCreate",
+        "type": "object"
+      },
+      "InviteCreated": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "invited_by": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Invited By",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "invited_by",
+          "created_at",
+          "expires_at",
+          "token",
+          "url"
+        ],
+        "title": "InviteCreated",
+        "type": "object"
+      },
+      "InvitePreview": {
+        "properties": {
+          "email_matches": {
+            "title": "Email Matches",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "inviter_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "workspace_name": {
+            "title": "Workspace Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_name",
+          "role",
+          "inviter_name",
+          "expires_at",
+          "email_matches"
+        ],
+        "title": "InvitePreview",
+        "type": "object"
+      },
+      "InviteView": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "invited_by": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Invited By",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "invited_by",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "InviteView",
+        "type": "object"
+      },
       "JsonValue": {},
       "LastRun": {
         "properties": {
@@ -3396,12 +3560,21 @@
         "title": "LockedTest",
         "type": "object"
       },
+      "MemberUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "MemberUpdate",
+        "type": "object"
+      },
       "MemberView": {
         "properties": {
-          "clerk_user_id": {
-            "title": "Clerk User Id",
-            "type": "string"
-          },
           "email": {
             "anyOf": [
               {
@@ -3431,11 +3604,15 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "clerk_user_id",
+          "user_id",
           "name",
           "email",
           "role"
@@ -5344,6 +5521,46 @@
         "title": "TwilioStatus",
         "type": "object"
       },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
       "Verdict": {
         "properties": {
           "confidence": {
@@ -5608,6 +5825,22 @@
         "title": "WebhookAck",
         "type": "object"
       },
+      "WorkspaceCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "WorkspaceCreate",
+        "type": "object"
+      },
       "WorkspaceStats": {
         "properties": {
           "calls": {
@@ -5636,9 +5869,54 @@
         "title": "WorkspaceStats",
         "type": "object"
       },
+      "WorkspaceSummary": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "personal": {
+            "title": "Personal",
+            "type": "boolean"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role",
+          "personal",
+          "plan"
+        ],
+        "title": "WorkspaceSummary",
+        "type": "object"
+      },
       "WorkspaceUpdate": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "redact_report_cards": {
             "anyOf": [
               {
@@ -5755,7 +6033,7 @@
       }
     },
     "securitySchemes": {
-      "ClerkBearer": {
+      "AmplifyBearer": {
         "scheme": "bearer",
         "type": "http"
       },
@@ -5886,7 +6164,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Agents",
@@ -5990,7 +6268,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Agent",
@@ -6091,7 +6369,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Delete Agent",
@@ -6187,7 +6465,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Agent",
@@ -6303,7 +6581,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Agent",
@@ -6421,7 +6699,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Authorise Agent",
@@ -6539,7 +6817,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Generate Gauntlet",
@@ -6678,7 +6956,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Call Imports",
@@ -6932,7 +7210,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Call Import",
@@ -7050,7 +7328,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Test Agent Call",
@@ -7168,7 +7446,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Agent Test Call",
@@ -7297,7 +7575,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Agent Versions",
@@ -7413,7 +7691,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Version",
@@ -7501,7 +7779,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Call",
@@ -7625,7 +7903,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           },
           {
             "WorkspaceApiKeyBearer": []
@@ -7726,7 +8004,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           },
           {
             "WorkspaceApiKeyBearer": []
@@ -7848,7 +8126,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Findings",
@@ -7966,7 +8244,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Finding",
@@ -8074,7 +8352,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Lock Finding",
@@ -8220,7 +8498,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Gauntlets",
@@ -8328,7 +8606,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Gauntlet",
@@ -8444,7 +8722,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Gauntlet",
@@ -8563,7 +8841,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Scenario",
@@ -8754,7 +9032,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Hecklers",
@@ -8856,7 +9134,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Heckler",
@@ -8946,7 +9224,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Heckler Voices",
@@ -9037,7 +9315,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Delete Heckler",
@@ -9143,7 +9421,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Heckler",
@@ -9277,7 +9555,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Preview Heckler",
@@ -9385,7 +9663,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Call Import",
@@ -9503,12 +9781,226 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Scenario From Import",
         "tags": [
           "callImports"
+        ]
+      }
+    },
+    "/invites/{token}": {
+      "get": {
+        "operationId": "previewInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Preview Invite",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/invites/{token}/accept": {
+      "post": {
+        "operationId": "acceptInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Gone"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Accept Invite",
+        "tags": [
+          "workspace"
         ]
       }
     },
@@ -9659,7 +10151,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Locked Tests",
@@ -9770,7 +10262,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Delete Locked Test",
@@ -9898,7 +10390,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Verify Locked Test",
@@ -10188,7 +10680,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Claim Public Heckle",
@@ -10696,7 +11188,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Runs",
@@ -10825,7 +11317,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Run",
@@ -10943,7 +11435,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Run",
@@ -11061,7 +11553,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Cancel Run",
@@ -11179,7 +11671,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Stream Events",
@@ -11302,7 +11794,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Report Card",
@@ -11403,7 +11895,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Delete Scenario",
@@ -11519,7 +12011,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Scenario",
@@ -11627,7 +12119,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Regenerate Scenario",
@@ -11746,7 +12238,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Scenario Regeneration",
@@ -12238,105 +12730,12 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Verification",
         "tags": [
           "verification"
-        ]
-      }
-    },
-    "/webhooks/clerk": {
-      "post": {
-        "operationId": "receiveClerkWebhook",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "svix-id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Svix-Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "svix-timestamp",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Svix-Timestamp",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "svix-signature",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Svix-Signature",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WebhookAck"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Unprocessable Entity"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal Server Error"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Receive Clerk Webhook",
-        "tags": [
-          "webhooks"
         ]
       }
     },
@@ -12397,7 +12796,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Workspace",
@@ -12481,7 +12880,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Workspace",
@@ -12581,7 +12980,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Alert Channels",
@@ -12685,7 +13084,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Alert Channel",
@@ -12786,7 +13185,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Delete Alert Channel",
@@ -12902,7 +13301,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Update Alert Channel",
@@ -13010,7 +13409,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Test Alert Channel",
@@ -13100,7 +13499,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Api Keys",
@@ -13194,7 +13593,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Create Api Key",
@@ -13285,10 +13684,275 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Revoke Api Key",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspace/invites": {
+      "get": {
+        "operationId": "listInvites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InviteView"
+                  },
+                  "title": "Response Listinvites",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "List Invites",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "post": {
+        "operationId": "createInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Create Invite",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspace/invites/{id}": {
+      "delete": {
+        "operationId": "revokeInvite",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Revoke Invite",
         "tags": [
           "workspace"
         ]
@@ -13355,10 +14019,227 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "List Members",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspace/members/{id}": {
+      "delete": {
+        "operationId": "removeMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Remove Member",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "patch": {
+        "operationId": "updateMember",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Update Member",
         "tags": [
           "workspace"
         ]
@@ -13434,7 +14315,7 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Workspace Stats",
@@ -13500,10 +14381,144 @@
         },
         "security": [
           {
-            "ClerkBearer": []
+            "AmplifyBearer": []
           }
         ],
         "summary": "Get Workspace Usage",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/workspaces": {
+      "get": {
+        "operationId": "listWorkspaces",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceSummary"
+                  },
+                  "title": "Response Listworkspaces",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "List Workspaces",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "post": {
+        "operationId": "createWorkspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Create Workspace",
         "tags": [
           "workspace"
         ]

@@ -1,40 +1,35 @@
-"""Workspace details and Clerk membership synchronization."""
+"""Workspaces, their members and usage."""
 
-import base64
-import binascii
-import hashlib
-import hmac
-import json
-from datetime import UTC, date, datetime
-from time import time
-from typing import Annotated, Literal, cast
+from datetime import date, datetime
+from typing import Literal, cast
 
-from fastapi import APIRouter, Depends, Header, Request
-from pydantic import BaseModel, Field, PositiveInt, StringConstraints
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import PositiveInt
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from heckle.api import schemas as s
 from heckle.api.auth import (
     Context,
+    IdentityContext,
+    RequestContext,
     WorkspaceReadContext,
-    clerk_role,
-    observe_billing,
+    create_team_workspace,
+    lock_workspace_row,
     permit,
-    plan_features,
-    provision_workspace,
-    sync_member,
+    personal_workspace,
+    workspace_entitlements,
 )
 from heckle.api.common import lock_workspace
 from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
-from heckle.api.permissions import Role
+from heckle.api.permissions import Role, require_permission
 from heckle.core.config import Settings
-from heckle.domain.credits import Plan, calendar_month, current_grant, grant_credits, usage
-from heckle.domain.models import Member, Workspace
+from heckle.domain.credits import Plan, current_grant, usage
+from heckle.domain.models import AuditLog, Member, Workspace
 from heckle.domain.repo import WorkspaceScopedRepository
 
 router = APIRouter(tags=["workspace"])
-webhooks = APIRouter(tags=["webhooks"])
 
 
 class WorkspaceView(s.Output):
@@ -48,13 +43,14 @@ class WorkspaceView(s.Output):
 
 
 class WorkspaceUpdate(s.Input):
+    name: s.WorkspaceName | None = None
     redact_report_cards: bool | None = None
     retention_days: PositiveInt | None = None
 
 
 class MemberView(s.Output):
     id: s.Id
-    clerk_user_id: str
+    user_id: str
     name: str | None
     email: str | None
     role: Role
@@ -72,14 +68,6 @@ class WorkspaceUsage(s.Output):
     credits_remaining: int
     reset_at: datetime
     spend_per_day: list[DailySpend]
-
-
-def member_role(role: str) -> Role:
-    if role in ("tester", "member"):
-        return "tester"
-    if role == "owner":
-        return "admin"
-    return clerk_role(role)
 
 
 @router.get("/workspace", operation_id="getWorkspace", responses=errors(401, 403, 503))
@@ -124,6 +112,8 @@ async def update_workspace(
                 422, "validation_error", "Retention exceeds the plan limit", maximum=maximum
             )
         workspace.retention_days_override = body.retention_days
+    if body.name is not None:
+        workspace.name = body.name
     if body.redact_report_cards is not None:
         workspace.redact_report_cards = body.redact_report_cards
     return await get_workspace(session, ctx, request)
@@ -157,199 +147,157 @@ async def list_members(session: Session, ctx: Context) -> list[MemberView]:
     return [
         MemberView(
             id=row.id,
-            clerk_user_id=row.clerk_user_id,
+            user_id=row.user_id,
             name=row.name,
             email=row.email,
-            role=member_role(row.role),
+            role=cast(Role, row.role),
         )
         for row in rows
     ]
 
 
-class Organisation(BaseModel):
-    id: Annotated[str, StringConstraints(pattern=r"^org_[A-Za-z0-9]+$")]
-    name: s.Text | None = None
-
-
-class PublicUserData(BaseModel):
-    user_id: Annotated[str, StringConstraints(pattern=r"^user_[A-Za-z0-9]+$")]
-    first_name: str | None = None
-    last_name: str | None = None
-    identifier: str | None = None
-
-
-class MembershipData(BaseModel):
-    organization: Organisation
-    public_user_data: PublicUserData
-    role: str = ""
-
-
-class MembershipEvent(BaseModel):
-    timestamp: PositiveInt
-    data: MembershipData
-
-
-class BillingPayer(BaseModel):
-    organization_id: Annotated[str, StringConstraints(pattern=r"^org_[A-Za-z0-9]+$")] | None = None
-    organization_name: s.Text | None = None
-    user_id: Annotated[str, StringConstraints(pattern=r"^user_[A-Za-z0-9]+$")] | None = None
-
-
-class BillingPlan(BaseModel):
-    slug: str
-
-
-class BillingItem(BaseModel):
-    status: str
-    plan: BillingPlan | None = None
-    period_start: PositiveInt | None = None
-    period_end: PositiveInt | None = None
-    plan_period: str = "month"
-
-
-class SubscriptionData(BaseModel):
-    payer: BillingPayer | None = None
-    items: list[BillingItem] = Field(default_factory=list)
-
-
-class SubscriptionItemData(BillingItem):
-    payer: BillingPayer | None = None
-
-
-async def sync_subscription(
-    session: Session, payload: dict[str, object], *, single_item: bool
-) -> None:
-    event_at = payload["timestamp"]
-    if type(event_at) is not int or event_at <= 0:
-        raise ValueError("Invalid event timestamp")
-    items: list[BillingItem]
-    if single_item:
-        subscription_item = SubscriptionItemData.model_validate(payload["data"])
-        payer, items = subscription_item.payer, [subscription_item]
-    else:
-        subscription = SubscriptionData.model_validate(payload["data"])
-        payer, items = subscription.payer, subscription.items
-    if payer is None or not (payer.organization_id or payer.user_id):
-        return
-    scope = payer.organization_id or f"personal:{payer.user_id}"
-    for item in items:
-        slug = item.plan.slug if item.plan else None
-        if item.status not in ("active", "canceled") or slug not in ("free", "pro", "team"):
-            continue
-        if slug == "free" or item.plan_period == "annual":
-            start, end = calendar_month(datetime.fromtimestamp(event_at / 1000, UTC))
-        elif item.period_start and item.period_end and item.period_end > item.period_start:
-            start = datetime.fromtimestamp(item.period_start / 1000, UTC)
-            end = datetime.fromtimestamp(item.period_end / 1000, UTC)
-        else:
-            continue
-        workspace_id = await provision_workspace(
-            session,
-            scope,
-            payer.organization_name
-            or ("Organisation workspace" if payer.organization_id else "Personal workspace"),
-        )
-        await session.execute(
-            select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
-        )
-        plan = cast(Plan, slug)
-        await grant_credits(session, workspace_id, plan, start, end, event_at=event_at)
-        await observe_billing(
-            session,
-            workspace_id,
-            plan,
-            plan_features(plan),
-            event_at,
-            end if slug != "free" and item.status == "canceled" else None,
-            source="webhook",
-        )
-
-
-def valid_signature(secret: str, body: bytes, id: str, timestamp: str, signature: str) -> bool:
-    try:
-        if not id or abs(time() - int(timestamp)) > 300 or not secret.startswith("whsec_"):
-            return False
-        key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
-        if not key:
-            return False
-        signed = f"{id}.{timestamp}.".encode() + body
-        expected = hmac.digest(key, signed, hashlib.sha256)
-        for entry in signature.split():
-            version, _, encoded = entry.partition(",")
-            if version == "v1":
-                try:
-                    candidate = base64.b64decode(encoded, validate=True)
-                except binascii.Error:
-                    continue
-                if hmac.compare_digest(expected, candidate):
-                    return True
-    except (ValueError, OverflowError):
-        return False
-    return False
-
-
-@webhooks.post(
-    "/webhooks/clerk", operation_id="receiveClerkWebhook", responses=errors(401, 422, 503)
-)
-async def receive_clerk_webhook(
-    request: Request,
-    session: Session,
-    svix_id: Annotated[str, Header()] = "",
-    svix_timestamp: Annotated[str, Header()] = "",
-    svix_signature: Annotated[str, Header()] = "",
-) -> s.WebhookAck:
-    settings: Settings = request.app.state.settings
-    secret = settings.clerk_webhook_secret.get_secret_value()
-    if not secret:
-        raise ApiError(503, "service_unavailable", "Clerk webhooks are not configured")
-    body = await request.body()
-    if not valid_signature(secret, body, svix_id, svix_timestamp, svix_signature):
-        raise ApiError(401, "invalid_signature", "Invalid Clerk webhook signature")
-    try:
-        payload = json.loads(body)
-        if not isinstance(payload, dict):
-            raise ValueError("Expected an event object")
-        event_type = payload.get("type")
-        if event_type in (
-            "subscription.created",
-            "subscription.updated",
-            "subscription.active",
-            "subscriptionItem.active",
-            "subscriptionItem.updated",
-        ):
-            try:
-                await sync_subscription(
-                    session, payload, single_item=event_type.startswith("subscriptionItem.")
-                )
-            except (ValueError, KeyError, OverflowError, OSError) as exc:
-                raise ApiError(422, "validation_error", "Invalid Clerk subscription event") from exc
-            return s.WebhookAck()
-        if event_type not in (
-            "organizationMembership.created",
-            "organizationMembership.updated",
-            "organizationMembership.deleted",
-        ):
-            return s.WebhookAck()
-        event = MembershipEvent.model_validate(payload)
-    except ValueError as exc:
-        raise ApiError(422, "validation_error", "Invalid Clerk membership event") from exc
-    org = event.data.organization
-    user = event.data.public_user_data
-    name = " ".join(part for part in (user.first_name, user.last_name) if part)
-    email = user.identifier if user.identifier and "@" in user.identifier else None
-    workspace_id = await provision_workspace(session, org.id, org.name or "Organisation workspace")
-    await sync_member(
-        session,
-        workspace_id,
-        user.user_id,
-        clerk_role(event.data.role),
-        event_at=event.timestamp,
-        removed=event_type == "organizationMembership.deleted",
-        name=name or None,
-        email=email,
+def summary(workspace: Workspace, role: Role, settings: Settings) -> s.WorkspaceSummary:
+    plan, _ = workspace_entitlements(workspace, settings)
+    return s.WorkspaceSummary(
+        id=workspace.id, name=workspace.name, role=role, personal=workspace.personal, plan=plan
     )
-    # A membership event may be the first source of the actual organisation name.
-    workspace = await session.get(Workspace, workspace_id)
-    if workspace is not None and org.name and workspace.name == "Organisation workspace":
-        workspace.name = org.name
-    return s.WebhookAck()
+
+
+def audit(
+    session: AsyncSession, ctx: RequestContext, action: str, target: str, **details: object
+) -> None:
+    session.add(
+        AuditLog(
+            workspace_id=ctx.workspace_id,
+            actor=ctx.member_id,
+            action=action,
+            target=target,
+            details=details,
+        )
+    )
+
+
+@router.get("/workspaces", operation_id="listWorkspaces", responses=errors(401, 503))
+async def list_workspaces(
+    session: Session, identity: IdentityContext, request: Request
+) -> list[s.WorkspaceSummary]:
+    settings: Settings = request.app.state.settings
+    await personal_workspace(session, identity)
+    rows = await session.execute(
+        select(Workspace, Member.role)
+        .join(Member, Member.workspace_id == Workspace.id)
+        .where(Member.user_id == identity.user_id, Member.removed.is_(False))
+        .order_by(Workspace.personal.desc(), Workspace.created_at, Workspace.id)
+    )
+    return [summary(workspace, cast(Role, role), settings) for workspace, role in rows.all()]
+
+
+@router.post(
+    "/workspaces", operation_id="createWorkspace", status_code=201, responses=errors(401, 422, 503)
+)
+async def create_workspace(
+    body: s.WorkspaceCreate, session: Session, request: Request, identity: IdentityContext
+) -> s.WorkspaceSummary:
+    workspace = await create_team_workspace(session, body.name)
+    member = Member(
+        workspace_id=workspace.id,
+        user_id=identity.user_id,
+        role="admin",
+        name=identity.name,
+        email=identity.email,
+    )
+    session.add(member)
+    await session.flush()
+    session.add(
+        AuditLog(
+            workspace_id=workspace.id,
+            actor=member.id,
+            action="workspace.created",
+            target=workspace.id,
+            details={"name": workspace.name},
+        )
+    )
+    return summary(workspace, "admin", request.app.state.settings)
+
+
+async def active_admin_count(session: AsyncSession, workspace_id: str) -> int:
+    return (
+        await session.scalar(
+            select(func.count())
+            .select_from(Member)
+            .where(
+                Member.workspace_id == workspace_id,
+                Member.removed.is_(False),
+                Member.role == "admin",
+            )
+        )
+        or 0
+    )
+
+
+async def require_admin_remains(
+    session: AsyncSession, workspace_id: str, member: Member, new_role: Role | None
+) -> None:
+    """Reject a change that would leave the workspace without an active admin."""
+    if member.removed or member.role != "admin" or new_role == "admin":
+        return
+    if await active_admin_count(session, workspace_id) <= 1:
+        raise ApiError(409, "conflict", "A workspace needs at least one admin")
+
+
+async def locked_member(session: AsyncSession, ctx: RequestContext, id: str) -> Member:
+    await lock_workspace_row(session, ctx.workspace_id)
+    row = await WorkspaceScopedRepository(session, ctx.workspace_id, Member).get(id, lock=True)
+    if row is None or row.removed:
+        raise missing("Member")
+    return row
+
+
+def member_view(row: Member) -> MemberView:
+    return MemberView(
+        id=row.id, user_id=row.user_id, name=row.name, email=row.email, role=cast(Role, row.role)
+    )
+
+
+@router.patch(
+    "/workspace/members/{id}",
+    operation_id="updateMember",
+    dependencies=[Depends(permit("admin", "roles"))],
+    responses=errors(401, 403, 404, 409, 422, 503),
+)
+async def update_member(
+    id: s.Id, body: s.MemberUpdate, session: Session, ctx: Context
+) -> MemberView:
+    row = await locked_member(session, ctx, id)
+    if row.role != body.role:
+        await require_admin_remains(session, ctx.workspace_id, row, body.role)
+        audit(
+            session,
+            ctx,
+            "member.role_changed",
+            row.id,
+            previous_role=cast(Role, row.role),
+            role=body.role,
+        )
+        row.role = body.role
+    return member_view(row)
+
+
+@router.delete(
+    "/workspace/members/{id}",
+    operation_id="removeMember",
+    status_code=204,
+    responses=errors(401, 403, 404, 409, 503),
+)
+async def remove_member(id: s.Id, session: Session, ctx: Context) -> Response:
+    if id != ctx.member_id:
+        require_permission(ctx.role, "admin")
+    row = await locked_member(session, ctx, id)
+    workspace = await session.get(Workspace, ctx.workspace_id)
+    assert workspace is not None
+    if workspace.personal and workspace.scope_key == f"personal:{row.user_id}":
+        raise ApiError(409, "conflict", "The owner of a personal workspace can't be removed")
+    await require_admin_remains(session, ctx.workspace_id, row, None)
+    audit(session, ctx, "member.removed", row.id, role=row.role)
+    row.removed = True
+    return Response(status_code=204)

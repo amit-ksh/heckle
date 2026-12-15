@@ -184,7 +184,7 @@ async def test_import_judging_draft_and_locked_retention(
     before = (await client.get("/workspace/usage", headers=admin)).json()
     async with sessions.begin() as session:
         workspace = await session.scalar(
-            select(m.Workspace).where(m.Workspace.clerk_org_id == "org_alpha")
+            select(m.Workspace).where(m.Workspace.scope_key == "org_alpha")
         )
         gauntlet = await WorkspaceScopedRepository(session, workspace.id, m.Gauntlet).add(
             agent_id=agent["id"], name="Regression tests"
@@ -406,7 +406,7 @@ async def test_report_redaction_and_security_receipts(api, sessions):
     leaked = "1234 5678 9012 4321"
     async with sessions.begin() as session:
         workspace, _, run, call = await create_call(session, "Disclosure fixture")
-        workspace.clerk_org_id = "org_alpha"
+        workspace.scope_key = "org_alpha"
         call.status = m.CallStatus.DONE
         call.scenario_snapshot = {
             "identity": {"name": NAME},

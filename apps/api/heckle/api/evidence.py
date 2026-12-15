@@ -89,7 +89,7 @@ async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -
         and not row.imported
         and row.status != m.CallStatus.VOICEMAIL
         and settings.telephony_mode == "twilio"
-        and (settings.r2_endpoint or settings.environment == "dev")
+        and (settings.recordings_bucket or settings.environment == "dev")
     ):
         callbacks = await WorkspaceScopedRepository(session, ctx.workspace_id, m.CallEvent).page(
             None, 1, m.CallEvent.call_id == id, m.CallEvent.type == "twilio.recording.completed"
