@@ -3,9 +3,9 @@
 These rules apply to every coding agent (Codex, Claude) working here.
 
 ## Ownership — write only inside your lane
-- **Backend (Codex):** `apps/api/**`, `infra/**`, `contracts/openapi.json` (generated only, never hand-edited).
+- **Backend (Claude Sonnet):** `apps/api/**`, `infra/docker-compose*.yml`, `contracts/openapi.json` (generated only, never hand-edited).
 - **Frontend (Claude Sonnet):** `apps/web/**`, `packages/ui/**`.
-- **Lead (Claude Opus):** `docs/**`, root config, `AGENTS.md`, merges.
+- **Lead (Claude Opus):** `docs/**`, root config, `AGENTS.md`, `infra/aws/**` (CDK), `apps/web/amplify.jsonc`, deploys, merges.
 - Never edit another lane's files. If you need a change there, say so in your final message.
 - `design-system/` is read-only reference for everyone.
 
@@ -22,7 +22,7 @@ These rules apply to every coding agent (Codex, Claude) working here.
 - FastAPI + Pydantic v2, SQLAlchemy 2 async, Alembic, arq on Redis.
 - LLM calls only through `heckle.llm.LLMClient` (provider-agnostic). Default provider is **Google Gemini** (`google-genai` SDK, `GEMINI_API_KEY`); model ids come from settings `LLM_FAST_MODEL` (live heckler turns) and `LLM_SMART_MODEL` (generation, Claim Check, verdicts) — never hardcode a model id. Keep the Anthropic client as a second implementation behind the same interface.
 - Regenerate the contract after API changes: `uv run python -m heckle.tools.export_openapi` → `contracts/openapi.json`.
-- Tests must not need the internet. Twilio and Anthropic are faked in tests.
+- Tests must not need the internet. Twilio and Bedrock are faked in tests.
 
 ## Frontend conventions (apps/web, packages/ui)
 - Next.js 15 App Router, TypeScript strict, `pnpm`. Run: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm exec playwright test`.

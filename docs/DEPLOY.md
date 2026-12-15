@@ -1,76 +1,80 @@
-# Deploy Heckle
+# Deploy Heckle (AWS, ap-southeast-2)
 
-The Render Blueprint builds the same Dockerfile for the API, dial worker, and analysis worker. The API also serves the ConversationRelay WebSocket. Use Neon for Postgres and Cloudflare R2 for private recordings. Deploy the web app separately.
+Everything runs in AWS account 652086271768, region **ap-southeast-2** (the organisation's policy blocks Amplify, ECS and RDS in other regions). Architecture and reasoning: [08_AWS_Migration_Plan.md](08_AWS_Migration_Plan.md).
 
-Choose the API and web origins before creating services. The examples use `https://api.example.com` and `https://app.example.com`. Replace them with your own origins throughout. The web origin must match the browser's origin exactly, including any port and with no trailing slash.
+| Piece | Service | Defined in |
+|---|---|---|
+| Web app + sign-in | Amplify Gen 3 app `getheckled` | `apps/web/amplify.jsonc` |
+| API (+ Twilio WebSocket), dial worker, analysis worker | ECS Fargate behind ALB + CloudFront | `infra/aws` (CDK stack `Heckle`) |
+| Postgres, job queue, recordings | RDS PostgreSQL 16, ElastiCache Valkey, S3 | `infra/aws` |
+| LLM | Amazon Bedrock | model ids passed at deploy |
 
-## 1. Prepare Neon
+## Prerequisites
 
-1. Create a Neon project with PostgreSQL 16 near the Render region. The Blueprint places its services in Oregon. Create a database named `heckle`, or use the default database.
-2. In **Connect**, select the target branch, database, and a role that owns the database objects. Enable connection pooling and copy the URL as `DATABASE_URL` for the API and both workers. The pooled hostname contains `-pooler`.
-3. Disable connection pooling in the same dialog and copy the direct URL as `MIGRATION_DATABASE_URL` for the API. Alembic uses it during the API's pre-deploy step. Keep `sslmode=require` or a stricter mode on both URLs. Paste either `postgres://` or `postgresql://` as issued. Heckle uses asyncpg with certificate and hostname verification for Neon. Its asyncpg connection uses verified TLS when a pasted Neon URL includes a libpq `channel_binding` parameter.
+- AWS CLI v2 (recent enough to have `aws amplifygen3`), profile `amit-admin`.
+- Docker running (CDK builds the API image locally, `linux/amd64`).
+- `pnpm install` at the repo root (installs the CDK toolchain in `infra/aws`).
+- CDK bootstrapped once: `cd infra/aws && pnpm exec cdk bootstrap aws://652086271768/ap-southeast-2 -c authIssuer=x -c webOrigin=x -c fastModel=x -c smartModel=x`.
 
-## 2. Prepare Cloudflare R2
+## First deploy
 
-1. In **R2 Object Storage**, create a private bucket such as `heckle-recordings`. Keep public development URLs and public bucket access disabled.
-2. Under **Manage R2 API Tokens**, create a token with **Object Read & Write** limited to this bucket. Save the access key ID and secret access key as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
-3. Set `R2_BUCKET` to the bucket name and `R2_ENDPOINT` to the account S3 API origin shown by Cloudflare, such as `https://<account-id>.r2.cloudflarestorage.com`. Use the endpoint Cloudflare provides if your bucket uses a jurisdiction-specific endpoint.
-4. In the bucket's **Settings > CORS Policy**, save the following. Include each deployed web origin users will play audio from. Heckle issues signed GET URLs for playback that expire after five minutes.
+1. **Amplify app and its auth backend.** From the repo root:
 
-   ```json
-   [
-     {
-       "AllowedOrigins": ["https://app.example.com"],
-       "AllowedMethods": ["GET", "HEAD"],
-       "AllowedHeaders": ["Range"],
-       "ExposeHeaders": ["Accept-Ranges", "Content-Length", "Content-Range", "ETag"],
-       "MaxAgeSeconds": 3600
-     }
-   ]
+   ```sh
+   export AWS_PROFILE=amit-admin AWS_REGION=ap-southeast-2
+   aws amplifygen3 deploy --filter apps/web -e production --app getheckled --yes
    ```
 
-## 3. Prepare Clerk production
+   The first deploy creates the backend (sign-in users, 15-minute ES256 JWTs). `aws amplifygen3 backend info -e production` prints its URL, which is the API's `AUTH_ISSUER`.
 
-1. Create or switch to the application's **Production** instance and set up its domain. Follow the DNS verification steps shown by Clerk. Enable Organizations if the web app will use organization workspaces.
-2. Copy the Frontend API URL into `CLERK_ISSUER`. It must match the `iss` claim in a production session JWT. Set `CLERK_JWKS_URL` to that issuer plus `/.well-known/jwks.json`. Set `CLERK_AUDIENCE` on all three backend services if the session JWT uses a fixed audience that Heckle should enforce.
-3. Under **Webhooks**, add `https://api.example.com/webhooks/clerk`. Subscribe to `organizationMembership.created`, `organizationMembership.updated`, and `organizationMembership.deleted`. If Clerk Billing is enabled, also subscribe to `subscription.created`, `subscription.active`, `subscription.updated`, `subscriptionItem.active`, and `subscriptionItem.updated`. Copy the endpoint's `whsec_` signing secret into `CLERK_WEBHOOK_SECRET`.
-4. Copy the production publishable and secret keys into `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` on the separate web host. Set `NEXT_PUBLIC_API_URL=https://api.example.com` and `NEXT_PUBLIC_USE_MOCKS=false`. Include the web origin in the API's `CORS_ORIGINS` so Clerk session tokens from that origin pass authorized-party checks.
+2. **Everything else**, then the web app again with the API URL:
 
-## 4. Prepare Twilio and Gemini
+   ```sh
+   FAST_MODEL=qwen.qwen3-235b-a22b-2507-v1:0 SMART_MODEL=deepseek.v3.2 infra/aws/scripts/deploy.sh
+   ```
 
-1. In Twilio, choose the account that owns a voice-capable number. Copy its Account SID and Auth Token into `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, and use the number in E.164 format for `TWILIO_CALLER_ID`.
-2. In the Twilio Voice settings, accept the ConversationRelay AI/ML terms and enable HTTP Basic authentication for recording access. Enable geographic permissions for the countries you are authorized to call. Verify the destination in Twilio if using a trial account. [Twilio setup in the API README](../apps/api/README.md#twilio-console)
-3. Set `PUBLIC_BASE_URL=https://api.example.com` and `GATEWAY_PUBLIC_WSS=wss://api.example.com`. Heckle supplies `POST /twilio/answer`, `POST /twilio/status`, and `POST /twilio/recording` to Twilio per outbound call, including the workspace and call query parameters. The answer returns TwiML for `wss://api.example.com/relay/<call_token>`. This outbound flow requires only the Twilio credentials and the correct public URLs in Render.
-4. Create a Gemini API key and choose available models for live turns and structured generation and judging. Set `GEMINI_API_KEY`, `LLM_FAST_MODEL`, and `LLM_SMART_MODEL` to the key and selected model IDs.
+   The script reads `AMPLIFY_BACKEND_URL` and `AMPLIFY_APP_URL` from the live Amplify deployment, runs `cdk deploy` (VPC, RDS, Valkey, S3, secrets, ECS services, ALB, CloudFront), sets `NEXT_PUBLIC_API_URL` on the Amplify environment and redeploys the web app. The API task runs `alembic upgrade head` on start (`MIGRATE_ON_START=true`, guarded by a Postgres advisory lock).
 
-## 5. Create the Render Blueprint
+3. **Smoke check** (prints at the end of the script):
 
-1. Generate separate random values for `API_KEY_PEPPER` and `RELAY_TOKEN_SECRET` and keep the same values on all three services. Run `openssl rand -hex 32` once for each. Preserve the API key pepper across deployments to keep existing workspace keys valid.
-2. In Render, choose **New > Blueprint**, connect the repository, select the branch containing `render.yaml`, and review the resources. The API uses Starter for its pre-deploy command, the two workers use Starter, and Key Value uses Starter with private access and `noeviction` for job data. Render supplies `REDIS_URL` from that instance to all three services.
-3. Fill the Blueprint's environment prompts from the preceding steps. Enter identical values when a key is prompted for multiple services. Use the pooled `DATABASE_URL` everywhere and the direct `MIGRATION_DATABASE_URL` on the API. Set `PUBLIC_WEB_URL=https://app.example.com` and enter `CORS_ORIGINS` as JSON, such as `["https://app.example.com"]`. The `heckle-backend` group sets production, Twilio, and Gemini modes. The `sync: false` entries collect credentials and deployment-specific values in Render.
-4. Apply the Blueprint. If using your own API hostname, add it under **Settings > Custom Domains** on the API service and follow the displayed DNS instructions. With the assigned Render hostname, confirm that the public API, gateway, frontend settings, and Clerk webhook all use that hostname before use.
-5. Check the API's pre-deploy logs for `alembic upgrade head`, verify `/health/ready` is healthy, and check the logs of both workers. Run the smoke check before placing any calls.
+   ```sh
+   cd apps/api && uv run python -m heckle.tools.smoke --base-url <ApiUrl> --origin <web origin>
+   ```
 
-## 6. Smoke check
+## Later deploys
 
-From `apps/api`, run the following with the deployed API and web origins. Run it once without a token, then add `--token "$HECKLE_TOKEN"` with a fresh Clerk session JWT or an active Team workspace `hk_live_` key. You can omit `--origin` if the first entry in local `CORS_ORIGINS` matches the deployed web origin.
+- API or worker code: `infra/aws/scripts/deploy.sh --api-only` (CDK rebuilds and pushes the image, ECS rolls the services).
+- Web code: `aws amplifygen3 deploy --filter apps/web -e production --app getheckled --yes`, or `deploy.sh --web-only`.
+- Change a model: rerun the script with the new `FAST_MODEL` / `SMART_MODEL`. Model ids are never in code.
 
-```sh
-uv run python -m heckle.tools.smoke --base-url https://api.example.com --origin https://app.example.com
-uv run python -m heckle.tools.smoke --base-url https://api.example.com --origin https://app.example.com --token "$HECKLE_TOKEN"
-```
+## Turning on Twilio
 
-The command checks readiness, the OpenAPI document, the browser's CORS preflight, and the rejection of an unsigned Twilio status callback. With a token it also reads `GET /workspace`. It exits `0` on success, `1` if a check fails, and `2` for invalid arguments. The check places zero calls.
+1. Put the real values in the `heckle/twilio` secret (keys `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_CALLER_ID`):
+   `aws secretsmanager put-secret-value --secret-id heckle/twilio --secret-string file://twilio.json` (don't commit the file).
+2. In the Twilio console accept the ConversationRelay AI/ML terms, enable HTTP Basic auth for recordings, and set geographic permissions. Twilio reaches the API at the CloudFront URL (`PUBLIC_BASE_URL`); ConversationRelay connects to `wss://<same host>/relay/<token>`.
+3. `TELEPHONY_MODE=twilio FAST_MODEL=… SMART_MODEL=… infra/aws/scripts/deploy.sh --api-only`.
 
-## Local container preflight
+## Plans without a billing provider
 
-From the repository root, build and start the image with local Postgres, Redis, and simulated telephony. The one-shot `migrate` service completes before the API and workers start. Local recordings use a shared Docker volume.
+Workspaces start on `BILLING_DEFAULT_PLAN` (default `free`; set `BILLING_DEFAULT_PLAN=team` on the deploy script to give everyone the full product). To upgrade one workspace, run the tool inside the API task with ECS Exec (needs the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)):
 
 ```sh
-docker compose -f infra/docker-compose.prod.yml up --build -d
-docker compose -f infra/docker-compose.prod.yml ps --all
-cd apps/api
-uv run python -m heckle.tools.smoke --base-url http://localhost:8000 --origin http://localhost:3000
+TASK=$(aws ecs list-tasks --cluster heckle --service-name heckle-api --query 'taskArns[0]' --output text)
+aws ecs execute-command --cluster heckle --task "$TASK" --container api --interactive \
+  --command "python -m heckle.tools.set_plan --workspace <id> --plan team"
 ```
 
-From the repository root, stop the stack with `docker compose -f infra/docker-compose.prod.yml down`.
+## Operations
+
+- Logs: CloudWatch groups `/heckle/api`, `/heckle/dial`, `/heckle/analysis`; Amplify: `aws amplifygen3 logs get -e production`.
+- Secrets: `heckle/db` (RDS, generated), `heckle/api-key-pepper` (keep it: rotating it invalidates every workspace API key), `heckle/relay-token-secret`, `heckle/origin-verify` (CloudFront → ALB header), `heckle/twilio`.
+- The Amplify backend on the free Basic plan pauses after 7 days without use: `aws amplifygen3 backend resume --app getheckled -e production`.
+- The database has deletion protection and snapshots on stack deletion; the recordings bucket and the pepper secret are retained.
+
+## Local development
+
+Local dev is unchanged except for auth and the LLM:
+
+- Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
+- Sign-in: run the Amplify local stack from `apps/web` (`aws amplifygen3 local run --port 3901`), set `AUTH_ISSUER=http://localhost:3901` for the API and `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY=hpk_v1.local` for the web app. Or use mock mode (`NEXT_PUBLIC_USE_MOCKS=true`).
+- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=amit-admin`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.

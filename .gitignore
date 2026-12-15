@@ -28,3 +28,8 @@ apps/api/runs/
 
 # local agent worktrees
 .claude/
+
+# Amplify Gen 3 build output and local secrets
+.amplify/
+.secrets/
+amplify.local.json

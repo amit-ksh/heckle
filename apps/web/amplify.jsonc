@@ -1,0 +1,28 @@
+{
+  // Amplify Gen 3 app for the Heckle web frontend (monorepo root: apps/web).
+  "name": "getheckled",
+  "deploy": {
+    "install": "npx -y pnpm@9.15.0 install --frozen-lockfile",
+    "build": "npx -y pnpm@9.15.0 dlx @aws-amplifygen3/adapter-nextjs",
+    "output_directory": ".amplify",
+    "root_directory": "apps/web"
+  },
+  "env": {
+    "production": {
+      "backend": {
+        "auth": {
+          "appName": "Heckle",
+          "emailAndPassword": { "enabled": true, "minPasswordLength": 10 }
+        }
+      }
+    },
+    "preview": {}
+  },
+  "backend": {
+    "auth": {
+      "appName": "Heckle",
+      "emailAndPassword": { "enabled": true, "minPasswordLength": 10 },
+      "trustedOrigins": ["http://localhost:5000"]
+    }
+  }
+}

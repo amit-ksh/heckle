@@ -1,3 +1,7 @@
 packages:
   - "apps/web"
   - "packages/*"
+  - "infra/aws"
+allowBuilds:
+  esbuild: true
+  sharp: true
