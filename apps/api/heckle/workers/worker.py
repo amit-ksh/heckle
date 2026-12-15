@@ -85,14 +85,10 @@ def worker_options(
             ctx["sessions"] = async_sessionmaker(ctx["engine"], expire_on_commit=False)
         else:
             ctx["sessions"] = sessions
-        key = (
-            settings.gemini_api_key
-            if settings.llm_provider == "gemini"
-            else settings.anthropic_api_key
-        )
         ctx["llm"] = (
             FakeLLMClient("NONE")
-            if settings.telephony_mode == "simulated" and not key.get_secret_value()
+            if settings.telephony_mode == "simulated"
+            and not (settings.llm_fast_model and settings.llm_smart_model)
             else create_llm_client(settings)
         )
 

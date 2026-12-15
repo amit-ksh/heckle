@@ -15,6 +15,13 @@ class JobError(RuntimeError):
     @classmethod
     def from_exception(cls, exc: Exception, message: str) -> "JobError":
         code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+        response = getattr(exc, "response", None)
+        if isinstance(response, dict):
+            # botocore ClientError: use the HTTP status of the Bedrock response.
+            metadata = response.get("ResponseMetadata") or {}
+            code = metadata.get("HTTPStatusCode") or code
+            if (response.get("Error") or {}).get("Code") == "ThrottlingException":
+                code = 429
         if isinstance(exc, LLMRefusal):
             message = "The model did not return a usable response. Try again."
         elif code == 429:

@@ -1,4 +1,4 @@
-"""Keep Gemini's serving constraints small and validate replies locally."""
+"""Keep tool schemas small for model serving and validate replies locally."""
 
 from math import ceil, floor, isfinite
 from typing import Any

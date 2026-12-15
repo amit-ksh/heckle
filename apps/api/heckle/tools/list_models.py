@@ -1,24 +1,19 @@
-"""Print the model IDs available to the configured provider credentials."""
+"""Print the Bedrock text models and inference profiles available in AWS_REGION."""
 
-import asyncio
+import boto3  # type: ignore[import-untyped]
 
 from heckle.core.config import Settings
-from heckle.llm.anthropic import anthropic_sdk
-from heckle.llm.gemini import gemini_sdk
 
 
-async def list_models(settings: Settings) -> None:
-    if settings.llm_provider == "anthropic":
-        async with anthropic_sdk(settings) as sdk:
-            async for entry in sdk.models.list():
-                print(entry.id)
-        return
-    with gemini_sdk(settings) as client:
-        async with client.aio as sdk:
-            async for model in await sdk.models.list():
-                if model.name:
-                    print(model.name)
+def list_models(settings: Settings) -> None:
+    client = boto3.client("bedrock", region_name=settings.aws_region)
+    for model in client.list_foundation_models(byOutputModality="TEXT")["modelSummaries"]:
+        print(model["modelId"])
+    paginator = client.get_paginator("list_inference_profiles")
+    for page in paginator.paginate():
+        for profile in page["inferenceProfileSummaries"]:
+            print(profile["inferenceProfileId"])
 
 
 if __name__ == "__main__":
-    asyncio.run(list_models(Settings()))
+    list_models(Settings())

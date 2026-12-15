@@ -255,8 +255,11 @@ def main() -> None:
     ):
         parser.error("LLM prices must be finite and non-negative")
     llm = (
-        create_llm_client(settings.model_copy(update={"llm_provider": "gemini"}))
-        if settings.gemini_api_key.get_secret_value() and not args.offline
+        create_llm_client(settings)
+        if settings.llm_provider == "bedrock"
+        and settings.llm_fast_model
+        and settings.llm_smart_model
+        and not args.offline
         else None
     )
     run = simulate(

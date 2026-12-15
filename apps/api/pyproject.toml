@@ -4,12 +4,10 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic",
-    "anthropic",
     "arq",
     "asyncpg",
     "boto3",
     "fastapi",
-    "google-genai>=3.7.0",
     "httpx",
     "phonenumbers>=9.0.44",
     "pydantic>=2",
