@@ -7,66 +7,144 @@ import httpx
 import jwt
 import pytest
 from arq.worker import Worker
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select
 from test_data_model import isolated_db as isolated_db
 from test_data_model import sessions as sessions
 from twilio.request_validator import RequestValidator
 
 from heckle.api import fixtures
-from heckle.api.auth import ClerkVerifier
+from heckle.api.auth import AmplifyAuthVerifier, find_member, plan_features, provision_workspace
 from heckle.api.main import create_app
 from heckle.core.config import Settings
 from heckle.domain.demo import seed_demo
 from heckle.domain.models import AuditLog, Call, CallEvent, Member, ReportCard, Workspace
 from heckle.workers.worker import worker_options
 
+TEST_ISSUER = "https://auth.example"
+PLAN_PREFIXES = ("o:", "u:", "org:", "user:")
+
+
+def claim_values(value):
+    values = value if isinstance(value, list) else [value]
+    found = []
+    for item in values:
+        if isinstance(item, str):
+            for entry in item.split(","):
+                entry = entry.strip()
+                for prefix in PLAN_PREFIXES:
+                    if entry.startswith(prefix):
+                        found.append(entry.removeprefix(prefix))
+    return found
+
 
 @pytest.fixture
 async def api(sessions):
+    """An API client plus a ``headers()`` factory that mints Amplify-style ES256 tokens.
+
+    ``headers(user, org, member_role=..., pla=..., fea=...)`` is a test convenience: a request hook
+    makes sure the named workspace exists with the user as a member of that role (and plan),
+    then swaps the hint for the real ``X-Heckle-Workspace`` header. ``org=None`` is the
+    caller's personal workspace.
+    """
     settings = Settings(
         _env_file=None,
         llm_provider="fake",
         telephony_mode="simulated",
-        clerk_jwks_url="https://clerk.example/.well-known/jwks.json",
-        clerk_issuer="https://clerk.example",
+        auth_issuer=TEST_ISSUER,
         public_base_url="https://api.example",
+        public_web_url="https://web.example",
         twilio_auth_token="test-callback-secret",
         twilio_account_sid="AC" + "8" * 32,
     )
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key())) | {"kid": "local"}
+    key = ec.generate_private_key(ec.SECP256R1())
+    jwk = json.loads(jwt.algorithms.ECAlgorithm.to_jwk(key.public_key())) | {
+        "kid": "local",
+        "alg": "ES256",
+    }
     key_requests = []
 
     def jwks(request):
         key_requests.append(str(request.url))
         return httpx.Response(200, json={"keys": [jwk]})
 
-    def headers(user="user_alex", org="org_alpha", **claims):
+    roles = {"admin": "admin", "member": "tester", "tester": "tester", "viewer": "viewer"}
+
+    def headers(user="user_alex", org="org_alpha", member_role="admin", o=None, **claims):
         now = datetime.now(UTC)
+        pla, fea = claims.pop("pla", None), claims.pop("fea", None)
+        if o is not None:
+            org, member_role = o["id"], o["rol"]
         payload = {
+            "iat": now,
             "sub": user,
-            "iss": settings.clerk_issuer,
+            "email": f"{user}@example.test",
+            "email_verified": True,
+            "name": user.removeprefix("user_").title(),
+            "role": "authenticated",
+            "sid": "session",
             "exp": now + timedelta(minutes=5),
-            "nbf": now - timedelta(minutes=1),
-            "azp": "http://localhost:3000",
-            **({"o": {"id": org, "rol": "admin"}} if org else {}),
+            "iss": settings.auth_issuer,
+            "aud": settings.auth_issuer,
         } | claims
-        return {
+        result = {
             "Authorization": "Bearer "
-            + jwt.encode(payload, key, algorithm="RS256", headers={"kid": "local"})
+            + jwt.encode(payload, key, algorithm="ES256", headers={"kid": "local"})
         }
+        if org:
+            result["X-Test-Org"] = org
+            result["X-Test-Role"] = roles[member_role]
+        plans = claim_values(pla)
+        features = claim_values(fea)
+        if plans or features:
+            result["X-Test-Plan"] = (plans or ["-"])[0]
+            result["X-Test-Features"] = ",".join(features) or "-"
+        return result
+
+    async def provision(request):
+        org = request.headers.pop("x-test-org", None)
+        role = request.headers.pop("x-test-role", "admin")
+        plan = request.headers.pop("x-test-plan", None)
+        features = request.headers.pop("x-test-features", None)
+        if org is None and plan is None:
+            return
+        token = request.headers["authorization"].removeprefix("Bearer ")
+        user = jwt.decode(token, options={"verify_signature": False})["sub"]
+        async with sessions.begin() as session:
+            if org is None:
+                from heckle.api.auth import Identity, personal_workspace
+
+                workspace, _ = await personal_workspace(session, Identity(user))
+                workspace_id = workspace.id
+            else:
+                workspace_id = await provision_workspace(session, org, "Team workspace")
+                member = await find_member(session, workspace_id, user)
+                if member is None:
+                    session.add(Member(workspace_id=workspace_id, user_id=user, role=role))
+                else:
+                    member.role, member.removed = role, False
+                request.headers["X-Heckle-Workspace"] = workspace_id
+            if plan is not None:
+                workspace = await session.get(Workspace, workspace_id)
+                workspace.plan = "free" if plan == "-" else plan
+                listed = [] if features == "-" else features.split(",")
+                workspace.billing_features = (
+                    listed if features is not None else sorted(plan_features(workspace.plan))
+                )
+                workspace.billing_observed_at = 1
 
     app = create_app(settings)
     async with (
         app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.MockTransport(jwks)) as clerk,
+        httpx.AsyncClient(transport=httpx.MockTransport(jwks)) as auth_http,
         httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url=settings.public_base_url
+            transport=httpx.ASGITransport(app=app),
+            base_url=settings.public_base_url,
+            event_hooks={"request": [provision]},
         ) as client,
     ):
         app.state.sessions = sessions
-        app.state.clerk = ClerkVerifier(settings, clerk)
+        app.state.auth = AmplifyAuthVerifier(settings, auth_http)
         try:
             yield client, headers, key_requests, settings
         finally:
@@ -76,27 +154,30 @@ async def api(sessions):
                     await app.state.redis.delete(*keys)
 
 
-async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
+async def test_amplify_token_provisions_personal_workspace_once(api, sessions):
     client, headers, key_requests, _ = api
     assert (await client.get("/agents")).json()["error"]["code"] == "unauthenticated"
     expired = datetime.now(UTC) - timedelta(minutes=1)
     assert (await client.get("/agents", headers=headers(exp=expired))).status_code == 401
-    # Fresh Clerk tokens can be issued slightly "in the future" relative to the local clock.
     skewed = datetime.now(UTC) + timedelta(seconds=2)
     assert (await client.get("/agents", headers=headers(iat=skewed))).status_code == 200
     future = datetime.now(UTC) + timedelta(minutes=2)
     assert (await client.get("/agents", headers=headers(iat=future))).status_code == 401
-    assert (
-        await client.get("/agents", headers=headers(azp="https://elsewhere.example"))
-    ).status_code == 401
+    # No nbf claim is required, and the standard claims are.
+    for bad in (
+        {"role": "anon"},
+        {"iss": "https://elsewhere.example"},
+        {"aud": "https://elsewhere.example"},
+    ):
+        assert (await client.get("/agents", headers=headers(org=None, **bad))).status_code == 401
     for response in await asyncio.gather(
-        *(client.get("/agents", headers=headers()) for _ in range(4))
+        *(client.get("/agents", headers=headers(org=None)) for _ in range(4))
     ):
         assert response.status_code == 200
     agent = (
         await client.post(
             "/agents",
-            headers=headers(),
+            headers=headers(org=None),
             json={
                 "name": "Support line",
                 "description": "Helps customers",
@@ -106,29 +187,22 @@ async def test_clerk_mapping_provisions_once_and_enforces_scope(api, sessions):
     ).json()
     assert agent["phone_number"] == "+14155550142"
     assert agent["latest_version"]["label"] == "v1"
+    assert len(key_requests) == 1 and key_requests[0] == f"{TEST_ISSUER}/auth/jwks"
 
     agent_path = f"/agents/{agent['id']}"
-    other_org = headers(org="org_beta")
-    assert (await client.get(agent_path, headers=other_org)).status_code == 404
-    assert (
-        await client.patch(agent_path, headers=other_org, json={"name": "Wrong"})
-    ).status_code == 404
-    teammate = await client.get("/agents", headers=headers(user="user_sam"))
-    assert agent["id"] in [item["id"] for item in teammate.json()["items"]]
-    detail = await client.get(agent_path, headers=headers(user="user_sam"))
-    assert detail.status_code == 200, detail.text
-    assert detail.json() == agent
-    personal = await client.get("/agents", headers=headers(org=None))
-    assert agent["id"] not in [item["id"] for item in personal.json()["items"]]
-    assert len(key_requests) == 1
+    other = headers(user="user_sam", org=None)
+    assert (await client.get(agent_path, headers=other)).status_code == 404
+    team = headers(org="org_beta")
+    assert (await client.get(agent_path, headers=team)).status_code == 404
+    assert (await client.get(agent_path, headers=headers(org=None))).json() == agent
 
     async with sessions() as session:
-        org = await session.scalar(select(Workspace).where(Workspace.clerk_org_id == "org_alpha"))
-        members = await session.scalars(select(Member).where(Member.workspace_id == org.id))
-        assert {member.clerk_user_id: member.role for member in members} == {
-            "user_alex": "admin",
-            "user_sam": "admin",
-        }
+        personal = await session.scalar(
+            select(Workspace).where(Workspace.scope_key == "personal:user_alex")
+        )
+        assert personal.personal and personal.name == "Personal workspace"
+        members = await session.scalars(select(Member).where(Member.workspace_id == personal.id))
+        assert [(member.user_id, member.role) for member in members] == [("user_alex", "admin")]
 
 
 async def run_analysis_worker(client, sessions):
@@ -312,7 +386,7 @@ async def test_canvas_receipts_and_sse(api, sessions):
     assert empty.json()["items"] == []
     async with sessions.begin() as session:
         workspace = await session.scalar(
-            select(Workspace).where(Workspace.clerk_org_id == "org_alpha")
+            select(Workspace).where(Workspace.scope_key == "org_alpha")
         )
         await seed_demo(session, workspace.id)
         await seed_demo(session, workspace.id)
@@ -406,7 +480,7 @@ async def test_a_mismatched_receipt_makes_a_verdict_inconclusive(api, sessions):
     await client.get("/agents", headers=headers())
     async with sessions.begin() as session:
         workspace = await session.scalar(
-            select(Workspace).where(Workspace.clerk_org_id == "org_alpha")
+            select(Workspace).where(Workspace.scope_key == "org_alpha")
         )
         workspace_id = workspace.id
     agent = (
