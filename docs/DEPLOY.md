@@ -1,6 +1,6 @@
 # Deploy Heckle (AWS, ap-southeast-2)
 
-Everything runs in AWS account 652086271768, region **ap-southeast-2** (the organisation's policy blocks Amplify, ECS and RDS in other regions). Architecture and reasoning: [08_AWS_Migration_Plan.md](08_AWS_Migration_Plan.md).
+Everything runs in AWS account 637113187540, region **ap-southeast-2** (the organisation's policy blocks Amplify, ECS and RDS in other regions). Architecture and reasoning: [08_AWS_Migration_Plan.md](08_AWS_Migration_Plan.md).
 
 | Piece | Service | Defined in |
 |---|---|---|
@@ -11,17 +11,17 @@ Everything runs in AWS account 652086271768, region **ap-southeast-2** (the orga
 
 ## Prerequisites
 
-- AWS CLI v2 (recent enough to have `aws amplifygen3`), profile `amit-admin`.
+- AWS CLI v2 (recent enough to have `aws amplifygen3`), profile `heckle`.
 - Docker running (CDK builds the API image locally, `linux/amd64`).
 - `pnpm install` at the repo root (installs the CDK toolchain in `infra/aws`).
-- CDK bootstrapped once: `cd infra/aws && pnpm exec cdk bootstrap aws://652086271768/ap-southeast-2 -c authIssuer=x -c webOrigin=x -c fastModel=x -c smartModel=x`.
+- CDK bootstrapped once: `cd infra/aws && pnpm exec cdk bootstrap aws://637113187540/ap-southeast-2 -c authIssuer=x -c webOrigin=x -c fastModel=x -c smartModel=x`.
 
 ## First deploy
 
 1. **Amplify app and its auth backend.** From the repo root:
 
    ```sh
-   export AWS_PROFILE=amit-admin AWS_REGION=ap-southeast-2
+   export AWS_PROFILE=heckle AWS_REGION=ap-southeast-2
    aws amplifygen3 deploy --filter apps/web -e production --app getheckled --yes
    ```
 
@@ -34,6 +34,8 @@ Everything runs in AWS account 652086271768, region **ap-southeast-2** (the orga
    ```
 
    The script reads `AMPLIFY_BACKEND_URL` and `AMPLIFY_APP_URL` from the live Amplify deployment, runs `cdk deploy` (VPC, RDS, Valkey, S3, secrets, ECS services, ALB, CloudFront), sets `NEXT_PUBLIC_API_URL` on the Amplify environment and redeploys the web app. The API task runs `alembic upgrade head` on start (`MIGRATE_ON_START=true`, guarded by a Postgres advisory lock).
+
+   **Bedrock access.** This account's IAM roles are blocked from Bedrock ("Operation not allowed"), so the stack defaults to `BEDROCK_AUTH=apiKey`: put a Bedrock API key in the `heckle/bedrock-api-key` secret (`aws secretsmanager put-secret-value --secret-id heckle/bedrock-api-key --secret-string <key>`) and force a new ECS deployment. The tasks get it as `AWS_BEARER_TOKEN_BEDROCK`, which boto3 uses for Bedrock. Use `BEDROCK_AUTH=iam` in an account where the task role can call Bedrock.
 
 3. **Smoke check** (prints at the end of the script):
 
@@ -77,4 +79,4 @@ Local dev is unchanged except for auth and the LLM:
 
 - Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
 - Sign-in: run the Amplify local stack from `apps/web` (`aws amplifygen3 local run --port 3901`), set `AUTH_ISSUER=http://localhost:3901` for the API and `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY=hpk_v1.local` for the web app. Or use mock mode (`NEXT_PUBLIC_USE_MOCKS=true`).
-- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=amit-admin`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.
+- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=heckle`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.

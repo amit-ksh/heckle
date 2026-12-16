@@ -31,6 +31,8 @@ export interface HeckleConfig {
   smartModel: string;
   telephonyMode: "simulated" | "twilio";
   billingDefaultPlan: "free" | "pro" | "team";
+  /** iam: the task role calls Bedrock. apiKey: a Bedrock API key from heckle/bedrock-api-key (AWS_BEARER_TOKEN_BEDROCK). */
+  bedrockAuth: "iam" | "apiKey";
 }
 
 const ORIGIN_HEADER = "X-Origin-Verify";
@@ -151,6 +153,13 @@ export class HeckleStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
+    const bedrockKey = new secretsmanager.Secret(this, "BedrockApiKey", {
+      secretName: "heckle/bedrock-api-key",
+      description: "Bedrock API key, used when the stack is deployed with bedrockAuth=apiKey",
+      secretStringValue: SecretValue.unsafePlainText("unset"),
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+
     // --- Load balancer: only CloudFront, and only with the origin secret header.
     const alb = new elbv2.ApplicationLoadBalancer(this, "Alb", {
       vpc,
@@ -235,6 +244,9 @@ export class HeckleStack extends Stack {
       API_KEY_PEPPER: ecs.Secret.fromSecretsManager(pepper),
       RELAY_TOKEN_SECRET: ecs.Secret.fromSecretsManager(relaySecret),
     };
+    if (config.bedrockAuth === "apiKey") {
+      secrets.AWS_BEARER_TOKEN_BEDROCK = ecs.Secret.fromSecretsManager(bedrockKey);
+    }
     if (config.telephonyMode === "twilio") {
       for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID"]) {
         secrets[key] = ecs.Secret.fromSecretsManager(twilio, key);

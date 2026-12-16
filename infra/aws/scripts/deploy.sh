@@ -5,10 +5,10 @@
 # Usage (from the repo root):
 #   FAST_MODEL=<bedrock id> SMART_MODEL=<bedrock id> infra/aws/scripts/deploy.sh [--web-only|--api-only]
 # Optional: TELEPHONY_MODE=simulated|twilio (default simulated), BILLING_DEFAULT_PLAN=free|pro|team,
-#           AWS_PROFILE (default amit-admin), AMPLIFY_ENV (default production).
+#           AWS_PROFILE (default heckle), AMPLIFY_ENV (default production).
 set -euo pipefail
 
-export AWS_PROFILE="${AWS_PROFILE:-amit-admin}"
+export AWS_PROFILE="${AWS_PROFILE:-heckle}"
 export AWS_REGION=ap-southeast-2
 export CI=true PYTHONUTF8=1
 APP=getheckled
@@ -33,7 +33,7 @@ if [[ "$MODE" != "--web-only" ]]; then
   (cd "$ROOT/infra/aws" && pnpm exec cdk deploy Heckle --require-approval never --outputs-file cdk-outputs.json \
     -c authIssuer="$AUTH_ISSUER" -c webOrigin="$WEB_ORIGIN" \
     -c fastModel="$FAST_MODEL" -c smartModel="$SMART_MODEL" \
-    -c telephonyMode="${TELEPHONY_MODE:-simulated}" -c billingDefaultPlan="${BILLING_DEFAULT_PLAN:-free}")
+    -c telephonyMode="${TELEPHONY_MODE:-simulated}" -c billingDefaultPlan="${BILLING_DEFAULT_PLAN:-free}" -c bedrockAuth="${BEDROCK_AUTH:-apiKey}")
 fi
 
 API_URL="$(aws cloudformation describe-stacks --stack-name Heckle \

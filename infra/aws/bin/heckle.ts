@@ -14,6 +14,8 @@ function required(name: string): string {
 const telephonyMode = app.node.tryGetContext("telephonyMode") ?? "simulated";
 const billingDefaultPlan = app.node.tryGetContext("billingDefaultPlan") ?? "free";
 if (!["simulated", "twilio"].includes(telephonyMode)) throw new Error("telephonyMode must be simulated or twilio");
+const bedrockAuth = app.node.tryGetContext("bedrockAuth") ?? "iam";
+if (!["iam", "apiKey"].includes(bedrockAuth)) throw new Error("bedrockAuth must be iam or apiKey");
 if (!["free", "pro", "team"].includes(billingDefaultPlan)) throw new Error("billingDefaultPlan must be free, pro or team");
 
 const config: HeckleConfig = {
@@ -23,6 +25,7 @@ const config: HeckleConfig = {
   smartModel: required("smartModel"),
   telephonyMode,
   billingDefaultPlan,
+  bedrockAuth,
 };
 
 new HeckleStack(app, "Heckle", config, {
