@@ -1,10 +1,6 @@
 import { createClient } from "@aws-amplifygen3/backend-client-js";
 import { expect, test, type Page } from "@playwright/test";
 
-/** Clerk test emails (`+clerk_test`) never send mail; the verification code is always 424242. */
-const CODE = "424242";
-const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
-
 const AMPLIFY_URL = process.env.AMPLIFY_BACKEND_URL ?? "";
 const AMPLIFY_KEY = process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "";
 const API_URL = (process.env.E2E_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");

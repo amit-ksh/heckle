@@ -3,6 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 
 const SHOTS = "test-results/screenshots";
 
+async function setPlan(page: Page, plan: "Free" | "Pro" | "Team") {
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitemradio", { name: plan }).click();
+  await page.keyboard.press("Escape");
+}
+
 async function setRole(page: Page, role: "Admin" | "Tester" | "Viewer") {
   await page.getByRole("button", { name: "Account menu" }).click();
   await page.getByRole("menuitemradio", { name: role }).click();
@@ -76,19 +82,42 @@ test.describe("heckler builder", () => {
 });
 
 test.describe("team and roles", () => {
-  test("settings lists members; admins can open Invite and manage", async ({ page }) => {
+  test("settings lists members; admins of a shared workspace can invite, change roles and remove", async ({ page }) => {
     await page.goto("/settings");
+    // The personal workspace holds only you, and has nobody to invite.
+    await expect(page.getByRole("table", { name: "Members" }).getByRole("row")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: /^Workspace: Personal workspace/ }).click();
+    await page.getByRole("menuitemradio", { name: /Acme Voice/ }).click();
     const table = page.getByRole("table", { name: "Members" });
     await expect(table.getByRole("row")).toHaveCount(4);
     await expect(table.getByText("Tess Tester")).toBeVisible();
     await expect(page.getByTestId("my-role")).toHaveText("Admin");
-    await page.getByRole("button", { name: "Invite and manage" }).click();
-    const dialog = page.getByRole("dialog", { name: "Invite and manage" });
+
+    // Roles and invites are a Team plan feature.
+    await expect(page.getByText(/Invites and role changes are on the Team plan/)).toBeVisible();
+    await setPlan(page, "Team");
+
+    await table.getByLabel("Role for Tess Tester").selectOption("viewer");
+    await expect(table.getByLabel("Role for Tess Tester")).toHaveValue("viewer");
+    await table.getByLabel("Role for Dev User").selectOption("tester");
+    await expect(page.getByTestId("members-error")).toContainText("at least one admin");
+
+    await page.getByRole("button", { name: "Invite people" }).click();
+    const dialog = page.getByRole("dialog", { name: "Invite people" });
     await dialog.getByLabel("Email address").fill("new@heckle.local");
-    await dialog.getByRole("button", { name: "Send invitation" }).click();
-    await expect(dialog.getByText("new@heckle.local (Tester)")).toBeVisible();
+    await dialog.getByRole("button", { name: "Create invite link" }).click();
+    await expect(dialog.getByLabel("Invite link")).toHaveValue(/\/invite\/inv_/);
+    await expect(dialog.getByRole("list", { name: "Pending invites" }).getByText("new@heckle.local")).toBeVisible();
+    await dialog.getByRole("button", { name: "Revoke invite for new@heckle.local" }).click();
+    await expect(dialog.getByText("No pending invites.")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
+
+    await table.getByRole("button", { name: "Remove Vic Viewer" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await expect(table.getByText("Vic Viewer")).toHaveCount(0);
   });
 
   test("a viewer is read-only; the role survives a reload", async ({ page }) => {
@@ -105,7 +134,7 @@ test.describe("team and roles", () => {
     await expect(page.getByRole("link", { name: "New heckler" })).toHaveCount(0);
     await page.goto("/settings");
     await expect(page.getByTestId("my-role")).toHaveText("Viewer");
-    await expect(page.getByRole("button", { name: "Invite and manage" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Invite people" })).toHaveCount(0);
     await setRole(page, "Admin");
   });
 
@@ -121,15 +150,20 @@ test.describe("team and roles", () => {
     await setRole(page, "Admin");
   });
 
-  test("the workspace switcher lists workspaces and can create an organisation", async ({ page }) => {
+  test("the workspace switcher lists workspaces and can create a workspace", async ({ page }) => {
     await page.goto("/agents");
     const switcher = page.getByRole("button", { name: /^Workspace: Personal workspace/ });
     await switcher.click();
     await page.getByRole("menuitemradio", { name: /Acme Voice/ }).click();
     await expect(page.getByRole("button", { name: /^Workspace: Acme Voice/ })).toBeVisible();
     await page.getByRole("button", { name: /^Workspace: Acme Voice/ }).click();
-    await page.getByRole("menuitem", { name: "Create organisation" }).click();
-    await expect(page.getByRole("button", { name: /^Workspace: New organisation 2/ })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Create workspace" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create workspace" });
+    await dialog.getByLabel("Workspace name").fill("Night shift");
+    await dialog.getByRole("button", { name: "Create workspace" }).click();
+    await expect(page.getByRole("button", { name: /^Workspace: Night shift/ })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("button", { name: /^Workspace: Night shift/ })).toBeVisible();
   });
 
   for (const theme of ["light", "dark"] as const) {

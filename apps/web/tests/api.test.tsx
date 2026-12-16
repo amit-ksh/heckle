@@ -78,7 +78,7 @@ describe("client", () => {
     expect(normaliseError(400, null).code).toBe("request_failed");
   });
 
-  it("attaches the Clerk token as a bearer header", async () => {
+  it("attaches the session token as a bearer header", async () => {
     let auth: string | null = null;
     server.use(
       http.get(`${API_URL}/agents`, ({ request }) => {

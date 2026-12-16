@@ -1,5 +1,5 @@
-import { getSessionCookie } from "@aws-amplifygen3/auth-js/server";
 import { NextResponse, type NextRequest } from "next/server";
+import { hasSessionCookie } from "@/lib/auth/session-cookie";
 import { AMPLIFY_URL, AUTH_CONFIGURED, DEV_BYPASS, MOCK_COOKIE, MOCK_SIGNED_OUT, SIGN_IN_PATH, isAppPath } from "@/lib/auth/config";
 
 function toSignIn(req: NextRequest) {
@@ -16,11 +16,12 @@ function mockGuard(req: NextRequest) {
 }
 
 /**
- * A UX guard only: it checks that the browser client's session cookie exists, not that it is valid.
+ * A UX guard only: it checks that the browser client's session cookie exists, not that it is valid
+ * (see lib/auth/session-cookie.ts for why this doesn't call the SDK's getSessionCookie).
  * The API verifies the JWT on every call.
  */
 function sessionGuard(req: NextRequest) {
-  if (isAppPath(req.nextUrl.pathname) && !getSessionCookie(req, { baseUrl: `${AMPLIFY_URL}/auth` })) return toSignIn(req);
+  if (isAppPath(req.nextUrl.pathname) && !hasSessionCookie(req.cookies, AMPLIFY_URL)) return toSignIn(req);
   return NextResponse.next();
 }
 
