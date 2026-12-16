@@ -19,14 +19,10 @@ MODE="${1:-all}"
 : "${FAST_MODEL:?Set FAST_MODEL to the Bedrock model id for live turns}"
 : "${SMART_MODEL:?Set SMART_MODEL to the Bedrock model id for judging and generation}"
 
-amplify_value() {
-  aws amplifygen3 deployment get --app "$APP" -e "$ENV_NAME" \
-    --query "EnvironmentVariables[?Key=='$1'].Value | [0]" --output text
-}
-
-AUTH_ISSUER="$(amplify_value AMPLIFY_BACKEND_URL)"
-WEB_ORIGIN="$(amplify_value AMPLIFY_APP_URL)"
-if [[ -z "$AUTH_ISSUER" || "$AUTH_ISSUER" == "None" || -z "$WEB_ORIGIN" || "$WEB_ORIGIN" == "None" ]]; then
+# Both come from the environment itself, so they work before its first successful web deploy.
+AUTH_ISSUER="$(aws amplifygen3 backend info --app "$APP" -e "$ENV_NAME" --query BackendUrl --output text)"
+WEB_ORIGIN="$(aws amplifygen3 app get --app "$APP" --query "Environments[?name=='$ENV_NAME'].url | [0]" --output text)"
+if [[ -z "$AUTH_ISSUER" || "$AUTH_ISSUER" == "None" || -z "$WEB_ORIGIN" || "$WEB_ORIGIN" == "None" || "$WEB_ORIGIN" == "-" ]]; then
   echo "Deploy the Amplify app to $ENV_NAME first (aws amplifygen3 deploy --filter apps/web -e $ENV_NAME)." >&2
   exit 1
 fi

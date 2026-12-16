@@ -20,7 +20,7 @@ These rules apply to every coding agent (Codex, Claude) working here.
 ## Backend conventions (apps/api)
 - Python 3.12, `uv`. Run: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy heckle`.
 - FastAPI + Pydantic v2, SQLAlchemy 2 async, Alembic, arq on Redis.
-- LLM calls only through `heckle.llm.LLMClient` (provider-agnostic). Default provider is **Google Gemini** (`google-genai` SDK, `GEMINI_API_KEY`); model ids come from settings `LLM_FAST_MODEL` (live heckler turns) and `LLM_SMART_MODEL` (generation, Claim Check, verdicts) — never hardcode a model id. Keep the Anthropic client as a second implementation behind the same interface.
+- LLM calls only through `heckle.llm.LLMClient` (provider-agnostic). The only provider is **Amazon Bedrock** (boto3 Converse API, IAM credentials; no API keys). Model ids come from settings `LLM_FAST_MODEL` (live heckler turns) and `LLM_SMART_MODEL` (generation, Claim Check, verdicts) — never hardcode a model id. Claude models are not enabled on the account; current picks are Qwen3-235B (fast) and DeepSeek V3.2 (smart).
 - Regenerate the contract after API changes: `uv run python -m heckle.tools.export_openapi` → `contracts/openapi.json`.
 - Tests must not need the internet. Twilio and Bedrock are faked in tests.
 
