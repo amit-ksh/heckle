@@ -1,208 +1,93 @@
 "use client";
 
-import { useSignIn, useSignUp } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
-import { CLERK_KEY, MOCK_CODE, SSO_CALLBACK_PATH } from "./config";
-import { setMockSignedOut } from "./use-app-auth";
+import { MIN_PASSWORD_LENGTH } from "./config";
+import { AuthActionError, requestPasswordReset, resetPassword, signIn, signUp } from "./actions";
+import { describeAuthError } from "./errors";
 
-export type AuthMode = "sign-in" | "sign-up";
-export type AuthStep = "email" | "code";
-
-export interface AuthFlow {
-  step: AuthStep;
-  email: string;
-  busy: boolean;
-  /** Field-level error under the current input. */
-  error: string | null;
-  /** Non-error status line (e.g. "Code sent again"). */
-  notice: string | null;
-  submitEmail: (email: string) => Promise<void>;
-  submitCode: (code: string) => Promise<void>;
-  resend: () => Promise<void>;
-  back: () => void;
-  google: () => Promise<void>;
-}
+export type AuthMode = "sign-in" | "sign-up" | "forgot" | "reset";
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-export const CODE_RE = /^\d{6}$/;
 
-const EMAIL_ERROR = "Enter a valid email address.";
-const CODE_ERROR = "Enter the 6-digit code from your email.";
+export interface AuthValues {
+  name: string;
+  email: string;
+  password: string;
+  confirm: string;
+}
 
-/** Plain-language messages for the Clerk errors people actually hit. Matches on the stable `code`. */
-export function describeError(err: unknown): string {
-  const e = err as { code?: unknown; longMessage?: unknown; message?: unknown } | null;
-  switch (e?.code) {
-    case "form_code_incorrect":
-      return "That code isn't right. Check it and try again.";
-    case "verification_expired":
-      return "That code has expired. Send a new one.";
-    case "form_identifier_not_found":
-      return "No account uses that email. Create one instead.";
-    case "form_identifier_exists":
-      return "An account already uses that email. Sign in instead.";
-    case "too_many_requests":
-      return "Too many attempts. Wait a minute and try again.";
+export type FieldErrors = Partial<Record<keyof AuthValues, string>>;
+
+/** Client-side checks that mirror what the backend enforces, so people get an answer without a round trip. */
+export function validate(mode: AuthMode, v: AuthValues): FieldErrors {
+  const errors: FieldErrors = {};
+  if (mode === "sign-up" && !v.name.trim()) errors.name = "Enter your name.";
+  if (mode !== "reset" && !EMAIL_RE.test(v.email.trim())) errors.email = "Enter a valid email address.";
+  if (mode === "sign-in" && !v.password) errors.password = "Enter your password.";
+  if ((mode === "sign-up" || mode === "reset") && v.password.length < MIN_PASSWORD_LENGTH) {
+    errors.password = `Use at least ${MIN_PASSWORD_LENGTH} characters.`;
   }
-  if (typeof e?.longMessage === "string" && e.longMessage) return e.longMessage;
-  return typeof e?.message === "string" && e.message ? e.message : "Something went wrong. Try again.";
+  if (mode === "reset" && !errors.password && v.password !== v.confirm) errors.confirm = "The passwords don't match.";
+  return errors;
 }
 
-/** Where to land after a Google round trip; read back by the SSO callback page. */
-export const REDIRECT_KEY = "heckle-auth-redirect";
-
-/** Future-API calls resolve with `{ error }` instead of throwing. */
-function check(res: { error: unknown }): void {
-  if (res.error) throw res.error;
+export interface AuthFlow {
+  busy: boolean;
+  errors: FieldErrors;
+  /** Error that isn't about one field (wrong password, unreachable backend). */
+  formError: string | null;
+  /** Non-error status line shown instead of the form (e.g. "Check your email"). */
+  done: string | null;
+  submit: (values: AuthValues) => Promise<void>;
 }
 
-type Core = Pick<AuthFlow, "step" | "email" | "busy" | "error" | "notice">;
+/** Drives one auth form: validate, call the backend, then navigate or show the outcome. */
+export function useAuthFlow(mode: AuthMode, redirectTo: string, token: string | null): AuthFlow {
+  const router = useRouter();
+  const [state, setState] = useState<Pick<AuthFlow, "busy" | "errors" | "formError" | "done">>({ busy: false, errors: {}, formError: null, done: null });
 
-/** Shared state machine. `send`, `verify` and `oauth` are the provider-specific parts. */
-function useFlow(
-  io: {
-    send: (email: string, resend: boolean) => Promise<void>;
-    verify: (code: string) => Promise<void>;
-    oauth: () => Promise<void>;
-  },
-  onDone: () => void,
-): AuthFlow {
-  const [s, setS] = useState<Core>({ step: "email", email: "", busy: false, error: null, notice: null });
-
-  const run = useCallback(async (fn: () => Promise<Partial<Core> | void>) => {
-    setS((v) => ({ ...v, busy: true, error: null, notice: null }));
-    try {
-      const patch = await fn();
-      setS((v) => ({ ...v, busy: false, ...(patch ?? {}) }));
-    } catch (e) {
-      setS((v) => ({ ...v, busy: false, error: describeError(e) }));
-    }
-  }, []);
-
-  return {
-    ...s,
-    submitEmail: async (raw) => {
-      const email = raw.trim();
-      if (!EMAIL_RE.test(email)) {
-        setS((v) => ({ ...v, error: EMAIL_ERROR, notice: null }));
+  const submit = useCallback(
+    async (values: AuthValues) => {
+      const errors = validate(mode, values);
+      if (Object.keys(errors).length) {
+        setState({ busy: false, errors, formError: null, done: null });
         return;
       }
-      await run(async () => {
-        await io.send(email, false);
-        return { step: "code", email, notice: `We sent a 6-digit code to ${email}.` };
-      });
-    },
-    submitCode: async (raw) => {
-      const code = raw.replace(/\s/g, "");
-      if (!CODE_RE.test(code)) {
-        setS((v) => ({ ...v, error: CODE_ERROR, notice: null }));
+      if (mode === "reset" && !token) {
+        setState({ busy: false, errors: {}, formError: "This reset link is missing its token. Request a new one.", done: null });
         return;
       }
-      await run(async () => {
-        await io.verify(code);
-        onDone();
-      });
+      setState({ busy: true, errors: {}, formError: null, done: null });
+      try {
+        const email = values.email.trim();
+        if (mode === "sign-in") {
+          await signIn({ email, password: values.password });
+          router.push(redirectTo);
+          return;
+        }
+        if (mode === "sign-up") {
+          const outcome = await signUp({ name: values.name.trim(), email, password: values.password });
+          if (outcome === "signed-in") {
+            router.push(redirectTo);
+            return;
+          }
+          setState({ busy: false, errors: {}, formError: null, done: `Account created. Check ${email} for a verification link, then sign in.` });
+          return;
+        }
+        if (mode === "forgot") {
+          await requestPasswordReset(email);
+          setState({ busy: false, errors: {}, formError: null, done: `If an account uses ${email}, we've sent a link to reset the password.` });
+          return;
+        }
+        await resetPassword({ token: token!, newPassword: values.password });
+        setState({ busy: false, errors: {}, formError: null, done: "Your password is changed. You can sign in with it now." });
+      } catch (e) {
+        setState({ busy: false, errors: {}, formError: e instanceof AuthActionError ? e.message : describeAuthError(e), done: null });
+      }
     },
-    resend: () =>
-      run(async () => {
-        await io.send(s.email, true);
-        return { notice: `Code sent again to ${s.email}.` };
-      }),
-    back: () => setS({ step: "email", email: s.email, busy: false, error: null, notice: null }),
-    google: () => run(() => io.oauth()),
-  };
-}
-
-/* ---- mock provider (dev bypass) ---- */
-
-function useMockFlow(redirectTo: string): AuthFlow {
-  const router = useRouter();
-  return useFlow(
-    {
-      send: async () => {},
-      verify: async (code) => {
-        if (code !== MOCK_CODE) throw new Error("That code isn't right. Check it and try again.");
-        setMockSignedOut(false);
-      },
-      oauth: async () => {
-        setMockSignedOut(false);
-        router.push(redirectTo);
-      },
-    },
-    () => router.push(redirectTo),
+    [mode, redirectTo, token, router],
   );
-}
 
-/* ---- Clerk providers: email verification code and Google only, never a password ---- */
-
-type Navigate = (p: { decorateUrl: (u: string) => string }) => void;
-
-function useNavigate(redirectTo: string): Navigate {
-  const router = useRouter();
-  return ({ decorateUrl }) => {
-    const url = decorateUrl(redirectTo);
-    if (url.startsWith("http")) window.location.href = url;
-    else router.push(url);
-  };
-}
-
-function rememberRedirect(redirectTo: string) {
-  try {
-    sessionStorage.setItem(REDIRECT_KEY, redirectTo);
-  } catch {
-    /* storage unavailable: the callback falls back to the home page */
-  }
-}
-
-function useClerkSignInFlow(redirectTo: string): AuthFlow {
-  const { signIn } = useSignIn();
-  const navigate = useNavigate(redirectTo);
-  return useFlow(
-    {
-      send: async (email, resend) => {
-        if (!resend) check(await signIn.create({ identifier: email }));
-        check(await signIn.emailCode.sendCode());
-      },
-      verify: async (code) => {
-        check(await signIn.emailCode.verifyCode({ code }));
-        if (signIn.status !== "complete") throw new Error("Sign-in needs another step this app doesn't support yet.");
-        check(await signIn.finalize({ navigate }));
-      },
-      oauth: async () => {
-        rememberRedirect(redirectTo);
-        check(await signIn.sso({ strategy: "oauth_google", redirectUrl: redirectTo, redirectCallbackUrl: SSO_CALLBACK_PATH }));
-      },
-    },
-    () => {},
-  );
-}
-
-function useClerkSignUpFlow(redirectTo: string): AuthFlow {
-  const { signUp } = useSignUp();
-  const navigate = useNavigate(redirectTo);
-  return useFlow(
-    {
-      send: async (email, resend) => {
-        if (!resend) check(await signUp.create({ emailAddress: email }));
-        check(await signUp.verifications.sendEmailCode());
-      },
-      verify: async (code) => {
-        check(await signUp.verifications.verifyEmailCode({ code }));
-        if (signUp.status !== "complete") throw new Error("Sign-up needs another step this app doesn't support yet.");
-        check(await signUp.finalize({ navigate }));
-      },
-      oauth: async () => {
-        rememberRedirect(redirectTo);
-        check(await signUp.sso({ strategy: "oauth_google", redirectUrl: redirectTo, redirectCallbackUrl: SSO_CALLBACK_PATH }));
-      },
-    },
-    () => {},
-  );
-}
-
-/** The mode is fixed per build, so choosing the hook here keeps hook order stable. */
-export function useAuthFlow(mode: AuthMode, redirectTo: string): AuthFlow {
-  const hook = !CLERK_KEY ? useMockFlow : mode === "sign-in" ? useClerkSignInFlow : useClerkSignUpFlow;
-  return hook(redirectTo);
+  return { ...state, submit };
 }

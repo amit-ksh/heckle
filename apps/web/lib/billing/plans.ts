@@ -28,6 +28,9 @@ export const PLAN_RETENTION_DAYS: Record<Plan, number> = { free: 7, pro: 30, tea
 
 export const UPGRADE_PATH = "/pricing";
 
+/** Where upgrade requests go until there is a checkout. A placeholder, not a monitored address. */
+export const CONTACT_EMAIL = "hello@heckle.example";
+
 export interface PlanInfo {
   id: Plan;
   name: string;

@@ -24,43 +24,70 @@ test.describe("auth", () => {
     await expect(page).toHaveURL(/\/get-heckled/);
   });
 
-  test("sign-in validates the email, then walks the code step", async ({ page, context }) => {
+  test("sign-in validates, shows a friendly error, then signs in with email and password", async ({ page, context }) => {
     await signOutMock(context);
     await page.goto("/sign-in");
-    await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
-    await expect(page.getByLabel("Password")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /google/i })).toHaveCount(0);
+    await expect(page.getByLabel("Password")).toHaveAttribute("type", "password");
 
     await page.getByLabel("Email").fill("not-an-email");
-    await page.getByRole("button", { name: "Email me a code" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+    await expect(page.getByText("Enter your password.")).toBeVisible();
 
     await page.getByLabel("Email").fill("ada@example.com");
-    await page.getByRole("button", { name: "Email me a code" }).click();
-    await expect(page.getByText("We sent a 6-digit code to ada@example.com.")).toBeVisible();
-
-    await page.getByLabel("6-digit code").fill("123");
+    await page.getByLabel("Password").fill("wrong-password");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByText("Enter the 6-digit code from your email.")).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "email and password don't match" })).toBeVisible();
 
-    await page.getByLabel("6-digit code").fill("111111");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByText("That code isn't right.")).toBeVisible();
-
-    await page.getByRole("button", { name: "Resend code" }).click();
-    await expect(page.getByText("Code sent again to ada@example.com.")).toBeVisible();
-
-    await page.getByLabel("6-digit code").fill("424242");
+    await page.getByLabel("Password").fill("correct-horse-battery");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page).toHaveURL(/\/runs$/);
   });
 
-  test("code step can go back to change the email", async ({ page, context }) => {
+  test("sign-up needs a name and a 10-character password, then lands in the app", async ({ page, context }) => {
     await signOutMock(context);
     await page.goto("/sign-up");
+    await page.getByLabel("Name").fill("Ada");
     await page.getByLabel("Email").fill("ada@example.com");
-    await page.getByRole("button", { name: "Email me a code" }).click();
-    await page.getByRole("button", { name: "Use a different email" }).click();
-    await expect(page.getByLabel("Email")).toHaveValue("ada@example.com");
+    await page.getByLabel("Password").fill("short");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText("Use at least 10 characters.")).toBeVisible();
+    await page.getByLabel(/^Password/).fill("long-enough-password");
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/runs$/);
+  });
+
+  test("forgot and reset password pages work", async ({ page, context }) => {
+    await signOutMock(context);
+    await page.goto("/sign-in");
+    await page.getByRole("link", { name: "Forgot your password?" }).click();
+    await expect(page).toHaveURL(/\/forgot-password$/);
+    await page.getByLabel("Email").fill("ada@example.com");
+    await page.getByRole("button", { name: "Send reset link" }).click();
+    await expect(page.getByText(/If an account uses ada@example.com/)).toBeVisible();
+
+    await page.goto("/reset-password?token=tok_123");
+    await page.getByLabel("New password").fill("long-enough-password");
+    await page.getByLabel("Confirm new password").fill("a-different-password");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByText("The passwords don't match.")).toBeVisible();
+    await page.getByLabel(/^Confirm new password/).fill("long-enough-password");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByText(/password is changed/)).toBeVisible();
+  });
+
+  test("the account menu shows the session user and renames them", async ({ page }) => {
+    await page.goto("/runs");
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await expect(page.getByText("dev@heckle.local")).toBeVisible();
+    await page.getByRole("menuitem", { name: "Account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Account" });
+    await dialog.getByLabel("Name").fill("Ada Lovelace");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await expect(page.getByText("Ada Lovelace")).toBeVisible();
   });
 
   test("already signed in shows a continue panel", async ({ page }) => {
@@ -78,7 +105,7 @@ test.describe("auth", () => {
     await expect(page).toHaveURL(/\/sign-in/);
   });
 
-  for (const path of ["/sign-in", "/sign-up"]) {
+  for (const path of ["/sign-in", "/sign-up", "/forgot-password", "/reset-password?token=t"]) {
     test(`${path} has no axe violations`, async ({ page, context }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await signOutMock(context);
@@ -261,10 +288,9 @@ for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as 
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.screenshot({ path: `${SHOTS}/sign-in-${name}.png`, fullPage: true });
 
-    await page.getByLabel("Email").fill("ada@example.com");
-    await page.getByRole("button", { name: "Email me a code" }).click();
-    await expect(page.getByLabel("6-digit code")).toBeVisible();
-    await page.screenshot({ path: `${SHOTS}/sign-in-code-${name}.png`, fullPage: true });
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByText("Enter your password.")).toBeVisible();
+    await page.screenshot({ path: `${SHOTS}/sign-in-errors-${name}.png`, fullPage: true });
 
     await context.clearCookies();
     await page.goto("/runs");

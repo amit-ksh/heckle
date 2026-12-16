@@ -15,6 +15,6 @@ export default defineConfig({
     maxWorkers: 4,
     testTimeout: 15_000,
     hookTimeout: 15_000,
-    env: { NEXT_PUBLIC_USE_MOCKS: "true", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "" },
+    env: { NEXT_PUBLIC_USE_MOCKS: "true", NEXT_PUBLIC_AMPLIFY_BACKEND_URL: "", NEXT_PUBLIC_AMPLIFY_BACKEND_PUBLISHABLE_KEY: "" },
   },
 });

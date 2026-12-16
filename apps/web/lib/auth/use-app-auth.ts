@@ -1,12 +1,14 @@
 "use client";
 
-import { useClerk, useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { useCallback, useSyncExternalStore } from "react";
-import { clerkAppearance } from "@/components/auth/appearance";
-import { CLERK_KEY, MOCK_COOKIE, MOCK_SIGNED_OUT, SIGN_IN_PATH } from "./config";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { signOutEverywhere } from "./actions";
+import { getBackend } from "./backend";
+import { AUTH_CONFIGURED, MOCK_SIGNED_OUT, SIGN_IN_PATH } from "./config";
+import { MOCK_EVENT, MOCK_USER_ID, getAccessToken, getMockName, readMockCookie, setMockSignedOut } from "./session";
 
 export interface AppUser {
+  id: string;
   name: string;
   email: string;
   imageUrl?: string;
@@ -16,58 +18,62 @@ export interface AppAuth {
   isLoaded: boolean;
   isSignedIn: boolean;
   user: AppUser | null;
+  /** The bearer token for the API (the SDK refreshes it), or null when signed out. */
+  getToken: () => Promise<string | null>;
   signOut: () => Promise<void>;
-  /** Opens the Clerk account page; the dev bypass has no account to manage, so it goes to Settings. */
-  manageAccount: () => void;
 }
-
-const MOCK_USER: AppUser = { name: "Dev User", email: "dev@heckle.local" };
-const EVENT = "heckle-mock-auth";
 
 /* ---- mock (dev bypass) ---- */
 
-function readMockCookie(): string {
-  return document.cookie.split("; ").find((c) => c.startsWith(`${MOCK_COOKIE}=`))?.split("=")[1] ?? "";
-}
-
-export function setMockSignedOut(signedOut: boolean): void {
-  document.cookie = signedOut ? `${MOCK_COOKIE}=${MOCK_SIGNED_OUT}; path=/; SameSite=Lax` : `${MOCK_COOKIE}=; path=/; max-age=0; SameSite=Lax`;
-  window.dispatchEvent(new Event(EVENT));
-}
-
 function subscribeMock(cb: () => void) {
-  window.addEventListener(EVENT, cb);
-  return () => window.removeEventListener(EVENT, cb);
+  window.addEventListener(MOCK_EVENT, cb);
+  return () => window.removeEventListener(MOCK_EVENT, cb);
 }
+// A string snapshot (cookie + name) keeps useSyncExternalStore's snapshot stable between renders.
+const mockSnapshot = () => `${readMockCookie()}|${getMockName()}`;
 
 function useMockAuth(): AppAuth {
   const router = useRouter();
-  const cookie = useSyncExternalStore(subscribeMock, readMockCookie, () => "");
+  const snap = useSyncExternalStore(subscribeMock, mockSnapshot, () => "|");
+  const [cookie, name] = [snap.slice(0, snap.indexOf("|")), snap.slice(snap.indexOf("|") + 1)];
   const signedIn = cookie !== MOCK_SIGNED_OUT;
   const signOut = useCallback(async () => {
     setMockSignedOut(true);
     router.push(SIGN_IN_PATH);
   }, [router]);
-  const manageAccount = useCallback(() => router.push("/settings"), [router]);
-  return { isLoaded: true, isSignedIn: signedIn, user: signedIn ? MOCK_USER : null, signOut, manageAccount };
-}
-
-/* ---- clerk ---- */
-
-function useClerkAuth(): AppAuth {
-  const { isLoaded, isSignedIn, user } = useUser();
-  const clerk = useClerk();
-  const signOut = useCallback(() => clerk.signOut({ redirectUrl: SIGN_IN_PATH }), [clerk]);
   return {
-    isLoaded,
-    isSignedIn: !!isSignedIn,
-    user: user
-      ? { name: user.fullName || user.primaryEmailAddress?.emailAddress || "Signed in", email: user.primaryEmailAddress?.emailAddress ?? "", imageUrl: user.imageUrl }
-      : null,
+    isLoaded: true,
+    isSignedIn: signedIn,
+    user: signedIn ? { id: MOCK_USER_ID, name: name || "Dev User", email: "dev@heckle.local" } : null,
+    getToken: getAccessToken,
     signOut,
-    manageAccount: () => clerk.openUserProfile({ appearance: clerkAppearance }),
   };
 }
 
-/** One shape for "who is signed in", whether Clerk or the dev bypass. The mode is fixed per build. */
-export const useAppAuth: () => AppAuth = CLERK_KEY ? useClerkAuth : useMockAuth;
+/* ---- Amplify Gen 3 ---- */
+
+const PENDING = { data: null, isPending: true, isRefetching: false, error: null, likelySignedIn: null } as const;
+
+function useAmplifyAuth(): AppAuth {
+  const subscribe = useCallback((cb: () => void) => getBackend().auth.$store.subscribe(cb), []);
+  const state = useSyncExternalStore(
+    subscribe,
+    () => getBackend().auth.$store.get(),
+    () => PENDING,
+  );
+  useEffect(() => {
+    if (getBackend().auth.$store.get().isPending) void getBackend().auth.refetch();
+  }, []);
+  const user = state.data?.user;
+  return {
+    isLoaded: !state.isPending,
+    isSignedIn: !!state.data?.session,
+    user: user ? { id: user.id, name: user.name || user.email || "Signed in", email: user.email ?? "", imageUrl: user.image || undefined } : null,
+    getToken: getAccessToken,
+    signOut: signOutEverywhere,
+  };
+}
+
+/** One shape for "who is signed in", whether Amplify or the dev bypass. The mode is fixed per build. */
+export const useAppAuth: () => AppAuth = AUTH_CONFIGURED ? useAmplifyAuth : useMockAuth;
+

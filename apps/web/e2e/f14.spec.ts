@@ -72,12 +72,14 @@ test.describe("usage and billing", () => {
     await expect(page.getByTestId("feature-alerts").getByTestId("plan-badge-team")).toBeVisible();
   });
 
-  test("the in-app pricing table switches plan in mock mode", async ({ page }) => {
+  test("the in-app pricing table marks the current plan and offers Contact us for the rest", async ({ page }) => {
     await page.goto("/settings");
-    await page.getByRole("button", { name: "Switch to Free" }).click();
-    await expect(page.getByTestId("billing-plan")).toHaveText("Free");
-    await page.getByRole("button", { name: "Upgrade to Team" }).click();
-    await expect(page.getByTestId("billing-plan")).toHaveText("Team");
+    const table = page.getByTestId("pricing-table");
+    await expect(table.getByRole("button", { name: "Pro is your current plan" })).toBeDisabled();
+    const team = table.getByRole("link", { name: "Contact us about Team" });
+    await expect(team).toHaveAttribute("href", /^mailto:.+\?subject=Upgrade%20to%20Team$/);
+    await expect(table.getByRole("link", { name: "Contact us about Free" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /checkout|subscribe/i })).toHaveCount(0);
   });
 
   for (const theme of ["light", "dark"] as const) {

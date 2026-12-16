@@ -1,20 +1,23 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthScreen } from "@/components/auth/auth-screen";
 import { EmptyState } from "@/components/shell/empty-state";
 import { activeId } from "@/components/shell/nav";
-import { MOCK_CODE, isAppPath, safeRedirect } from "@/lib/auth/config";
-import { describeError } from "@/lib/auth/use-auth-flow";
+import { MOCK_BAD_PASSWORD } from "@/lib/auth/actions";
+import { isAppPath, safeRedirect } from "@/lib/auth/config";
+import { describeAuthError } from "@/lib/auth/errors";
 
 const push = vi.fn();
+let search = "";
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: push }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(search),
   usePathname: () => "/runs",
 }));
 
 beforeEach(() => {
   push.mockClear();
+  search = "";
   document.cookie = "heckle-mock-auth=signed-out; path=/";
 });
 
@@ -29,10 +32,13 @@ describe("auth config", () => {
     for (const p of ["/agents", "/runs/run_1", "/settings", "/locked"]) expect(isAppPath(p)).toBe(true);
     for (const p of ["/", "/get-heckled", "/r/abc", "/sign-in", "/runs-extra"]) expect(isAppPath(p)).toBe(false);
   });
-  it("maps clerk error codes to plain language", () => {
-    expect(describeError({ code: "form_code_incorrect" })).toMatch(/isn't right/);
-    expect(describeError({ code: "x", longMessage: "Custom" })).toBe("Custom");
-    expect(describeError(null)).toMatch(/Something went wrong/);
+  it("maps Amplify auth error codes to plain language", () => {
+    expect(describeAuthError({ code: "INVALID_EMAIL_OR_PASSWORD", status: 401 })).toMatch(/email and password don't match/);
+    expect(describeAuthError({ code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" })).toMatch(/already uses that email/);
+    expect(describeAuthError({ code: "PASSWORD_TOO_SHORT" })).toMatch(/at least 10/);
+    expect(describeAuthError({ code: "x", status: 0 })).toMatch(/Can't reach Heckle/);
+    expect(describeAuthError({ status: 429, retryAfter: 30 })).toMatch(/in 30 seconds/);
+    expect(describeAuthError(null)).toMatch(/Something went wrong/);
   });
   it("derives the active nav id from the route", () => {
     expect(activeId("/runs/run_1")).toBe("runs");
@@ -42,39 +48,69 @@ describe("auth config", () => {
 });
 
 describe("AuthScreen (dev bypass)", () => {
-  it("offers Google and email code only, no password", () => {
+  const fill = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it("asks for email and password, with no Google or code step", () => {
     render(<AuthScreen mode="sign-in" />);
-    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeInTheDocument();
     expect(screen.getByLabelText("Email")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/password/i)).toBeNull();
+    expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+    expect(screen.queryByRole("button", { name: /google/i })).toBeNull();
+    expect(screen.queryByLabelText(/code/i)).toBeNull();
+    expect(screen.getByRole("link", { name: "Forgot your password?" })).toHaveAttribute("href", "/forgot-password");
   });
 
-  it("validates the email before sending a code", async () => {
+  it("validates before calling the backend", async () => {
     render(<AuthScreen mode="sign-in" />);
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "nope" } });
-    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
-    expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("6-digit code")).toBeNull();
-  });
-
-  it("rejects a wrong code, resends, then accepts the right one", async () => {
-    render(<AuthScreen mode="sign-in" />);
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ada@example.com" } });
-    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
-    const code = await screen.findByLabelText(/^6-digit code/);
-
-    fireEvent.change(code, { target: { value: "000000" } });
+    fill("Email", "nope");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText(/That code isn't right/)).toBeInTheDocument();
+    expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
+    expect(screen.getByText("Enter your password.")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
-    });
-    await waitFor(() => expect(screen.getByText("Code sent again to ada@example.com.")).toBeInTheDocument());
+  it("shows a friendly error for a wrong password, then signs in", async () => {
+    render(<AuthScreen mode="sign-in" />);
+    fill("Email", "ada@example.com");
+    fill("Password", MOCK_BAD_PASSWORD);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/email and password don't match/);
 
-    fireEvent.change(screen.getByLabelText(/^6-digit code/), { target: { value: MOCK_CODE } });
+    fill("Password", "correct-horse-battery");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/runs"));
+  });
+
+  it("sign-up asks for a name and a password of at least 10 characters", async () => {
+    render(<AuthScreen mode="sign-up" />);
+    fill("Name", "Ada");
+    fill("Email", "ada@example.com");
+    fill("Password", "short");
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByText("Use at least 10 characters.")).toBeInTheDocument();
+
+    fill(/^Password/, "long-enough-password");
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/runs"));
+  });
+
+  it("forgot password confirms without revealing whether the account exists", async () => {
+    render(<AuthScreen mode="forgot" />);
+    fill("Email", "ada@example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByText(/If an account uses ada@example.com/)).toBeInTheDocument();
+  });
+
+  it("reset checks the passwords match", async () => {
+    search = "token=tok_1";
+    render(<AuthScreen mode="reset" />);
+    fill("New password", "long-enough-password");
+    fill("Confirm new password", "something-else-entirely");
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("The passwords don't match.")).toBeInTheDocument();
+
+    fill(/^Confirm new password/, "long-enough-password");
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText(/password is changed/)).toBeInTheDocument();
   });
 
   it("shows the continue panel when already signed in", () => {

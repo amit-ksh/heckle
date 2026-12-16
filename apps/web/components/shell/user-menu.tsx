@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "@heckle/ui";
 import { THEME_OPTIONS, useTheme } from "@/components/theme-provider";
@@ -11,13 +12,14 @@ import { MOCK_ROLES, getMockRole, setMockRole } from "@/lib/mocks/role";
 import { ROLE_LABEL } from "@/lib/auth/permissions";
 import { MOCK_PLANS, getMockPlan, setMockPlan } from "@/lib/mocks/plan";
 import { PLAN_LABEL } from "@/lib/billing/plans";
+import { AccountDialog } from "./account-dialog";
 
 export const initialOf = (name: string | undefined | null): string => (name ?? "?").trim().slice(0, 1).toUpperCase() || "?";
 
-/** Round avatar: the Clerk photo when there is one, else the initial. */
+/** Round avatar: the profile photo when there is one, else the initial. */
 export function Avatar({ name, imageUrl, size = 34 }: { name: string; imageUrl?: string; size?: number }) {
   return imageUrl ? (
-    // eslint-disable-next-line @next/next/no-img-element -- remote Clerk avatar, no loader configured
+    // eslint-disable-next-line @next/next/no-img-element -- remote avatar, no loader configured
     <img className="usermenu__avatar" src={imageUrl} alt="" width={size} height={size} style={{ width: size, height: size }} />
   ) : (
     <span className="usermenu__avatar" aria-hidden="true" style={{ width: size, height: size, fontSize: Math.round(size * 0.41) }}>
@@ -26,7 +28,7 @@ export function Avatar({ name, imageUrl, size = 34 }: { name: string; imageUrl?:
   );
 }
 
-/** Mock mode only: act as each role to test the role-aware UI. Never rendered with real Clerk keys. */
+/** Mock mode only: act as each role to test the role-aware UI. Never rendered against a real backend. */
 function RoleSwitcher() {
   const qc = useQueryClient();
   const [role, setRole] = useState(getMockRole);
@@ -57,7 +59,7 @@ function RoleSwitcher() {
   );
 }
 
-/** Mock mode only: report each plan to test the free, pro and team gating. Never rendered with real Clerk keys. */
+/** Mock mode only: report each plan to test the free, pro and team gating. Never rendered against a real backend. */
 function PlanSwitcher() {
   const qc = useQueryClient();
   const [plan, setPlan] = useState(getMockPlan);
@@ -88,12 +90,10 @@ function PlanSwitcher() {
   );
 }
 
-/**
- * Our own account menu, in place of Clerk's UserButton popover (unreadable in dark mode).
- * Header with who is signed in, Settings, Manage account, theme choice and Sign out.
- */
+/** Account menu: who is signed in (from the session), Settings, Account (rename), theme choice and Sign out. */
 export function UserMenu() {
-  const { user, signOut, manageAccount } = useAppAuth();
+  const { user, signOut } = useAppAuth();
+  const [account, setAccount] = useState(false);
   const { preference, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -177,11 +177,11 @@ export function UserMenu() {
               className="usermenu__item"
               onClick={() => {
                 close(false);
-                manageAccount();
+                setAccount(true);
               }}
             >
               <Icon name="user" size={16} />
-              Manage account
+              Account
             </button>
             <div role="group" aria-label="Theme" className="usermenu__group">
               <span className="usermenu__grouplabel" aria-hidden="true">
@@ -211,6 +211,7 @@ export function UserMenu() {
           </div>
         </div>
       ) : null}
+      {account ? createPortal(<AccountDialog onClose={() => setAccount(false)} />, document.body) : null}
     </div>
   );
 }

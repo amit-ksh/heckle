@@ -13,6 +13,7 @@ import { API_URL } from "@/lib/api/client";
 import { categoryLabel } from "@/lib/api/map";
 import * as fx from "@/lib/mocks/fixtures";
 import { setMockRole } from "@/lib/mocks/role";
+import { setSelectedWorkspace } from "@/lib/auth/workspace-selection";
 import { server } from "@/lib/mocks/server";
 
 const push = vi.fn();
@@ -191,7 +192,10 @@ describe("roles", () => {
 });
 
 describe("settings: workspace and members", () => {
+  beforeEach(() => setSelectedWorkspace(null));
+
   it("reads the workspace and lists members in a table with role badges", async () => {
+    setSelectedWorkspace(fx.SHARED_WORKSPACE_ID);
     wrap(<SettingsView />);
     const table = await screen.findByRole("table", { name: "Members" });
     const rows = within(table).getAllByRole("row");
@@ -201,14 +205,15 @@ describe("settings: workspace and members", () => {
     expect(within(rows[1]).getByText("Admin")).toBeInTheDocument();
     expect(await screen.findByTestId("my-role")).toHaveTextContent("Admin");
     expect(screen.getByTestId("telephony-status")).toHaveTextContent("Simulated calls");
-    expect(screen.getByRole("button", { name: "Invite and manage" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Invite people" })).toBeInTheDocument();
   });
 
   it("does not offer invites to a non-admin", async () => {
     setMockRole("viewer");
+    setSelectedWorkspace(fx.SHARED_WORKSPACE_ID);
     wrap(<SettingsView />);
     await screen.findByRole("table", { name: "Members" });
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Invite and manage" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Invite people" })).toBeNull());
     expect(screen.getByText("Only admins can invite people or change roles.")).toBeInTheDocument();
   });
 });

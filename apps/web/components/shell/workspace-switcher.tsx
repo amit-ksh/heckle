@@ -1,18 +1,61 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useEffect, useId, useRef, useState } from "react";
-import { Icon } from "@heckle/ui";
+import { Button, Field, Icon } from "@heckle/ui";
+import { FormDialog } from "@/components/gauntlets/overlay";
+import { ApiError } from "@/lib/api/client";
+import { ROLE_LABEL } from "@/lib/auth/permissions";
 import { useWorkspaces } from "@/lib/auth/use-workspaces";
 
-/**
- * Switch between your personal workspace and the organisations you belong to, or create one.
- * Our own menu over Clerk's organisation list (Clerk's switcher popover can't follow Light and Dark),
- * so it looks the same with or without Clerk keys.
- */
+/** Name a new workspace; creating it switches to it. */
+function CreateWorkspaceDialog({ onClose }: { onClose: () => void }) {
+  const ws = useWorkspaces();
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) {
+      setError("Give the workspace a name.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await ws.create(name.trim());
+      onClose();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't create the workspace. Try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormDialog title="Create workspace" onClose={onClose}>
+      <form className="stack" onSubmit={submit} noValidate>
+        <p className="lede">A workspace holds its own agents, runs and members. You&apos;ll be its admin.</p>
+        <Field label="Workspace name" name="workspace-name" placeholder="Acme Voice" value={name} onChange={(e) => setName(e.target.value)} error={error ?? undefined} autoComplete="off" />
+        <div className="row">
+          <Button type="submit" variant="primary" loading={busy}>
+            Create workspace
+          </Button>
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </FormDialog>
+  );
+}
+
+/** Switch between your personal workspace and the shared ones you belong to, or create one. */
 export function WorkspaceSwitcher() {
   const ws = useWorkspaces();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -58,7 +101,7 @@ export function WorkspaceSwitcher() {
 
   async function pick(id: string) {
     close();
-    if (id === ws.current.id) return;
+    if (id === ws.current?.id) return;
     setBusy(true);
     try {
       await ws.switchTo(id);
@@ -77,23 +120,23 @@ export function WorkspaceSwitcher() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Workspace: ${ws.current.name}. Switch workspace`}
+        aria-label={`Workspace: ${ws.current?.name ?? "Loading"}. Switch workspace`}
         aria-busy={busy}
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="wsw__name">{ws.current.name}</span>
+        <span className="wsw__name">{ws.current?.name ?? "Workspace"}</span>
         <Icon name="chevron" size={14} />
       </button>
       {open ? (
         <div className="wsw__pop" id={menuId}>
           <div role="menu" aria-label="Workspaces" ref={menu} className="usermenu__list">
             {ws.options.map((o) => (
-              <button key={o.id} type="button" role="menuitemradio" aria-checked={o.id === ws.current.id} className="usermenu__item wsw__item" onClick={() => void pick(o.id)}>
+              <button key={o.id} type="button" role="menuitemradio" aria-checked={o.id === ws.current?.id} className="usermenu__item wsw__item" onClick={() => void pick(o.id)}>
                 <span className="wsw__check" aria-hidden="true">
-                  {o.id === ws.current.id ? <Icon name="check" size={14} /> : null}
+                  {o.id === ws.current?.id ? <Icon name="check" size={14} /> : null}
                 </span>
                 <span className="wsw__label">{o.name}</span>
-                <span className="wsw__kind">{o.personal ? "Personal" : "Organisation"}</span>
+                <span className="wsw__kind">{o.personal ? "Personal" : ROLE_LABEL[o.role]}</span>
               </button>
             ))}
             <button
@@ -102,15 +145,16 @@ export function WorkspaceSwitcher() {
               className="usermenu__item usermenu__item--out"
               onClick={() => {
                 close(false);
-                ws.createOrganisation();
+                setCreating(true);
               }}
             >
               <Icon name="plus" size={16} />
-              Create organisation
+              Create workspace
             </button>
           </div>
         </div>
       ) : null}
+      {creating ? createPortal(<CreateWorkspaceDialog onClose={() => setCreating(false)} />, document.body) : null}
     </div>
   );
 }

@@ -1,86 +1,130 @@
 "use client";
 
 import { useState } from "react";
-import { Badge, Button, Eyebrow, Field } from "@heckle/ui";
-import { Drawer } from "@/components/gauntlets/overlay";
+import { Badge, Button, Eyebrow, Field, Skeleton } from "@heckle/ui";
 import { SelectField } from "@/components/agents/controls";
-import { useListMembers } from "@/lib/api/hooks";
-import { CLERK_KEY } from "@/lib/auth/config";
-import { ROLE_LABEL } from "@/lib/auth/permissions";
-import { useMockProfileOpen } from "@/lib/auth/use-workspaces";
-import { MOCK_ROLES } from "@/lib/mocks/role";
-import type { Role } from "@/lib/auth/permissions";
+import { Drawer } from "@/components/gauntlets/overlay";
+import { ApiError, type Schemas } from "@/lib/api/client";
+import { useCreateInvite, useListInvites, useRevokeInvite } from "@/lib/api/hooks";
+import { ROLE_LABEL, type Role } from "@/lib/auth/permissions";
+import { EMAIL_RE } from "@/lib/auth/use-auth-flow";
 
-/**
- * Stand-in for Clerk's <OrganizationProfile> when there are no Clerk keys (mock mode). It looks like the
- * real thing (invite by email with a role, change roles) but nothing is saved. With keys, "Invite and
- * manage" opens Clerk's own profile and this renders nothing.
- */
-function MockInvite() {
-  const [open, setOpen] = useMockProfileOpen();
-  const members = useListMembers();
+const ROLES: Role[] = ["admin", "tester", "viewer"];
+const when = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+const errorText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Check your connection and try again.");
+
+/** The invite link, to copy and send yourself: Heckle doesn't send email. */
+function InviteLink({ invite }: { invite: Schemas["InviteCreated"] }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(invite.url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="invite__link" data-testid="invite-link">
+      <p className="lede">
+        Invite for <b>{invite.email}</b> created. Heckle doesn&apos;t send email, so copy this link and send it to them. It works only for that email address.
+      </p>
+      <Field label="Invite link" name="invite-url" mono readOnly value={invite.url} onFocus={(e) => e.currentTarget.select()} />
+      <div>
+        <Button variant="primary" icon={copied ? "check" : undefined} onClick={() => void copy()}>
+          {copied ? "Copied" : "Copy link"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Invite people to the current (shared) workspace by email and role, and manage the pending invites. */
+export function InviteDialog({ onClose }: { onClose: () => void }) {
+  const invites = useListInvites();
+  const create = useCreateInvite();
+  const revoke = useRevokeInvite();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("tester");
-  const [sent, setSent] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  if (!open) return null;
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [created, setCreated] = useState<Schemas["InviteCreated"] | null>(null);
 
-  function invite(e: React.FormEvent) {
+  function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
-      setError("Enter a valid email address.");
+    if (!EMAIL_RE.test(email.trim())) {
+      setFieldError("Enter a valid email address.");
       return;
     }
-    setError(null);
-    setSent((s) => [...s, `${email.trim()} (${ROLE_LABEL[role]})`]);
-    setEmail("");
+    setFieldError(null);
+    setCreated(null);
+    create.mutate(
+      { email: email.trim(), role },
+      {
+        onSuccess: (inv) => {
+          setCreated(inv);
+          setEmail("");
+        },
+      },
+    );
   }
 
   return (
-    <Drawer label="Invite and manage" onClose={() => setOpen(false)}>
-      <Eyebrow>Organisation</Eyebrow>
-      <h3>Invite and manage</h3>
-      <p className="lede">Invite people by email and choose their role. Heckle roles: Admin, Tester and Viewer.</p>
-      <form className="invite" onSubmit={invite} noValidate aria-label="Invite a member">
-        <Field label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} error={error ?? undefined} placeholder="name@company.com" autoComplete="off" />
+    <Drawer label="Invite people" onClose={onClose}>
+      <Eyebrow>Members</Eyebrow>
+      <h3>Invite people</h3>
+      <p className="lede">Choose their role. Admins manage members, testers edit and run, viewers read.</p>
+      <form className="invite" onSubmit={submit} noValidate aria-label="Invite a member">
+        <Field label="Email address" type="email" name="invite-email" value={email} onChange={(e) => setEmail(e.target.value)} error={fieldError ?? undefined} placeholder="name@company.com" autoComplete="off" />
         <SelectField label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-          {MOCK_ROLES.map((r) => (
+          {ROLES.map((r) => (
             <option key={r} value={r}>
               {ROLE_LABEL[r]}
             </option>
           ))}
         </SelectField>
+        {create.isError ? (
+          <p className="notice notice--error" role="alert" data-testid="invite-error">
+            {errorText(create.error)}
+          </p>
+        ) : null}
         <div>
-          <Button type="submit" variant="primary" icon="plus">
-            Send invitation
+          <Button type="submit" variant="primary" icon="plus" loading={create.isPending}>
+            Create invite link
           </Button>
         </div>
       </form>
-      {sent.length ? (
-        <section>
-          <h4>Pending invitations</h4>
-          <ul>
-            {sent.map((s) => (
-              <li key={s}>
-                {s} <Badge tone="warn">Pending</Badge>
+      {created ? <InviteLink invite={created} /> : null}
+      <section>
+        <h4>Pending invites</h4>
+        {invites.isPending ? (
+          <Skeleton height={48} />
+        ) : invites.isError ? (
+          <p className="set__note" role="alert">
+            {errorText(invites.error)}
+          </p>
+        ) : invites.data.length === 0 ? (
+          <p className="set__note">No pending invites.</p>
+        ) : (
+          <ul className="invite__list" aria-label="Pending invites">
+            {invites.data.map((inv) => (
+              <li key={inv.id}>
+                <span>
+                  <b>{inv.email}</b> <Badge>{ROLE_LABEL[inv.role]}</Badge> <span className="muted">expires {when(inv.expires_at)}</span>
+                </span>
+                <Button variant="ghost" size="s" loading={revoke.isPending && revoke.variables === inv.id} aria-label={`Revoke invite for ${inv.email}`} onClick={() => revoke.mutate(inv.id)}>
+                  Revoke
+                </Button>
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-      <section>
-        <h4>Members</h4>
-        <ul>
-          {(members.data ?? []).map((m) => (
-            <li key={m.id}>
-              <b>{m.name}</b> <span className="muted">{m.email}</span> <Badge>{ROLE_LABEL[m.role]}</Badge>
-            </li>
-          ))}
-        </ul>
+        )}
+        {revoke.isError ? (
+          <p className="set__note" role="alert">
+            {errorText(revoke.error)}
+          </p>
+        ) : null}
       </section>
-      <p className="live-note">Mock mode: invitations and role changes aren&apos;t saved. With Clerk keys this is Clerk&apos;s organisation profile.</p>
     </Drawer>
   );
 }
-
-export const InviteDialog: () => React.ReactElement | null = CLERK_KEY ? () => null : MockInvite;

@@ -90,7 +90,7 @@ export const backoffDelay = (attempt: number) => Math.min(BACKOFF.max, BACKOFF.b
 
 /**
  * Subscribes to GET /runs/{id}/events and feeds the query cache.
- * Uses fetch streaming rather than EventSource so the Clerk bearer token can be sent.
+ * Uses fetch streaming rather than EventSource so the bearer token and workspace header can be sent.
  * Reconnects with exponential backoff and Last-Event-ID until `run.done`.
  */
 export function useRunEvents(runId: string | undefined, opts: { enabled?: boolean } = {}): RunEventsState {

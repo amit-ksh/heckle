@@ -29,6 +29,7 @@
 .auth__form { display: flex; flex-direction: column; gap: var(--space-4); }
 .auth__form .hk-btn { justify-content: center; }
 .auth__form .hk-row .hk-btn { justify-content: flex-start; }
+.auth__error { margin: 0; display: flex; gap: var(--space-2); align-items: flex-start; font-size: 14px; line-height: 20px; color: var(--fail); }
 .auth__or { display: flex; align-items: center; gap: var(--space-3); color: var(--ink-faint); font: 500 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
 .auth__or::before, .auth__or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .auth__other { margin: var(--space-2) 0 0; font-size: 14px; color: var(--ink-muted); }
@@ -96,7 +97,7 @@
 @media (max-width: 1023px) { .cards--3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 639px) { .cards, .cards--3 { grid-template-columns: 1fr; } }
 
-/* User menu (dev bypass) and Clerk UserButton restyle */
+/* User menu */
 .usermenu { position: relative; }
 .usermenu__btn { display: inline-flex; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--paper-raised); cursor: pointer; }
 .usermenu__btn:hover { border-color: var(--ink); }
@@ -120,23 +121,6 @@
 .usermenu__opt[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
 .usermenu__opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; box-shadow: 0 0 0 1px var(--ink); }
 @media (max-width: 639px) { .shell__theme { display: none; } }
-.hk-clerk-avatar { border-radius: var(--radius-pill); box-shadow: 0 0 0 1px var(--line-strong); }
-.hk-clerk-card { border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-raised); color: var(--ink); box-shadow: var(--shadow-pop); }
-.hk-clerk-action { color: var(--ink); font-family: var(--font-sans); }
-/* Clerk's account modal (UserProfile): force readable text and hover states in both themes, whether or not the CSS variables in `variables` resolve inside it. */
-.cl-modalBackdrop { background: color-mix(in srgb, var(--night) 60%, transparent); }
-.cl-modalContent, .cl-cardBox, .cl-card, .cl-navbar, .cl-pageScrollBox, .cl-scrollBox { background: var(--paper-raised); color: var(--ink); }
-.cl-cardBox { border: 1px solid var(--line-strong); box-shadow: var(--shadow-pop); }
-.cl-navbar { border-right: 1px solid var(--line); }
-.cl-headerTitle, .cl-profileSectionTitleText, .cl-profileSectionContent, .cl-formFieldLabel, .cl-userPreviewMainIdentifier, .cl-badge, .cl-accordionTriggerButton, .cl-menuItem { color: var(--ink); }
-.cl-headerSubtitle, .cl-userPreviewSecondaryIdentifier, .cl-formFieldHintText, .cl-profileSectionSubtitle, .cl-footerActionText { color: var(--ink-muted); }
-.cl-navbarButton, .cl-profileSectionPrimaryButton, .cl-menuButton { color: var(--ink); }
-.cl-navbarButton:hover, .cl-navbarButton:focus-visible, .cl-profileSectionPrimaryButton:hover, .cl-profileSectionPrimaryButton:focus-visible, .cl-menuButton:hover, .cl-menuItem:hover, .cl-menuItem:focus-visible, .cl-accordionTriggerButton:hover { background: var(--lime-soft); color: var(--ink); }
-.cl-navbarButton[data-active="true"], .cl-navbarButton[aria-current="page"] { background: var(--paper-sunken); color: var(--ink); }
-.cl-formFieldInput { background: var(--paper); color: var(--ink); border-color: var(--line-strong); }
-.cl-modalCloseButton { color: var(--ink); }
-.cl-modalCloseButton:hover { background: var(--lime-soft); }
-.hk-clerk-footer { display: none; }
 
 /* Workspace switcher (replaces the design system's static workspace box in the sidebar footer) */
 .shell__nav .hk-side__ws { display: none; }

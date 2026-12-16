@@ -29,3 +29,8 @@
 .set__table tbody th { font-weight: 600; }
 .invite { display: flex; flex-direction: column; gap: var(--space-4); }
 .set__anchor { scroll-margin-top: var(--space-6); }
+.set__note--error { color: var(--fail); }
+.set__rolesel { min-width: 120px; }
+.invite__link { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-sunken); }
+.invite__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.invite__list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
