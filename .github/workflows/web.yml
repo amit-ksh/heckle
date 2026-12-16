@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       NEXT_PUBLIC_USE_MOCKS: "true"
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ""
-      CLERK_SECRET_KEY: ""
+      AMPLIFY_BACKEND_URL: ""
+      AMPLIFY_BACKEND_PUBLISHABLE_KEY: ""
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
