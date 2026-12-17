@@ -265,6 +265,7 @@ def project_call(
         id=call.id,
         run_id=call.run_id,
         scenario_id=call.scenario_id,
+        channel=call.scenario_snapshot.get("channel", "voice"),
         scenario_title=call.scenario_snapshot.get("title", "Scenario"),
         heckler_name=call.scenario_snapshot.get("heckler_name", "Heckler"),
         status=call.status,

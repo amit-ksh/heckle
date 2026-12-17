@@ -38,10 +38,11 @@ def check_can_dial(ctx: AdmissionContext, agent: Agent, run: DialPlan) -> Refusa
         or not agent.authorisation_attested_by
     ):
         return Refusal.NOT_AUTHORISED_NUMBER
-    try:
-        normalise_number(agent.phone_number)
-    except NumberError:
-        return Refusal.BLOCKED_NUMBER
+    if agent.channel == "voice":
+        try:
+            normalise_number(agent.phone_number or "")
+        except NumberError:
+            return Refusal.BLOCKED_NUMBER
     if ctx.active_calls + run.calls > ctx.concurrent_calls:
         return Refusal.CONCURRENCY_LIMIT
     if run.credits_needed > ctx.credits_remaining:

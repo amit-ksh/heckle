@@ -125,7 +125,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     )
                     return
                 try:
-                    phone = normalise_number(agent.phone_number)
+                    phone = normalise_number(agent.phone_number or "")
                 except NumberError:
                     phone = ""
                 authorised = agent.authorisation_attested_by and agent.authorisation_kind in (

@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import httpx
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import func, select, tuple_
 
@@ -18,13 +19,70 @@ from heckle.api.common import (
     safe_phone,
 )
 from heckle.api.dependencies import Session
-from heckle.api.errors import ApiError, errors, missing
+from heckle.api.errors import RATE_LIMIT_RESPONSE, ApiError, RateLimited, errors, missing
 from heckle.api.runs import calls_by_run, pass_rate, verdict_counts
 from heckle.core.config import Settings
+from heckle.core.ids import new_id
+from heckle.core.outbound import UnsafeTarget, resolve_target
+from heckle.core.secrets import SecretsUnavailable, decrypt_secret, encrypt_secret
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
+from heckle.telephony.chatclient import ChatEndpoint, ChatError, send_chat
 
 router = APIRouter(tags=["agents"], responses=errors(401, 404, 409, 422, 503))
+
+
+def chat_view(agent: m.Agent) -> s.ChatTarget | None:
+    if agent.channel != "chat" or agent.chat_url is None or agent.chat_format is None:
+        return None
+    return s.ChatTarget(
+        url=agent.chat_url,
+        format=cast(s.ChatFormat, agent.chat_format),
+        model=agent.chat_model,
+        has_auth=agent.chat_auth_encrypted is not None,
+    )
+
+
+def chat_endpoint(settings: Settings, agent: m.Agent) -> ChatEndpoint:
+    """The chatbot target with its saved key decrypted. Never log or return the result."""
+    assert agent.chat_url is not None and agent.chat_format is not None
+    auth = (
+        decrypt_secret(settings, agent.chat_auth_encrypted) if agent.chat_auth_encrypted else None
+    )
+    return ChatEndpoint(agent.chat_url, agent.chat_format, agent.chat_model, auth)
+
+
+def origin(url: str) -> tuple[str, str]:
+    parsed = httpx.URL(url)
+    return parsed.scheme, parsed.netloc.decode("ascii").lower()
+
+
+async def chat_fields(
+    settings: Settings, target: s.ChatTargetInput, current: m.Agent | None = None
+) -> dict[str, Any]:
+    try:
+        url, _ = await resolve_target(
+            target.url, settings, subject="chatbot endpoint", https_only=True
+        )
+    except UnsafeTarget as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+    fields: dict[str, Any] = {
+        "chat_url": str(url),
+        "chat_format": target.format,
+        "chat_model": target.model or None,
+    }
+    if "auth_header" in target.model_fields_set:
+        header = target.auth_header.get_secret_value().strip() if target.auth_header else ""
+        try:
+            fields["chat_auth_encrypted"] = encrypt_secret(settings, header) if header else None
+        except SecretsUnavailable as exc:
+            raise ApiError(422, "validation_error", str(exc)) from exc
+    elif current is not None and (
+        current.chat_url is None or origin(current.chat_url) != origin(str(url))
+    ):
+        # A saved key must never be sent to a different host.
+        fields["chat_auth_encrypted"] = None
+    return fields
 
 
 def agent_view(
@@ -42,7 +100,9 @@ def agent_view(
         id=agent.id,
         project_id=agent.project_id,
         name=agent.name,
+        channel=cast(s.Channel, agent.channel),
         phone_number=agent.phone_number,
+        chat=chat_view(agent),
         description=agent.description,
         language=agent.language,
         prompt=agent.prompt,
@@ -146,8 +206,15 @@ async def list_agents(
     responses=errors(403),
     status_code=201,
 )
-async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s.Agent:
-    phone = safe_phone(body.phone_number, body.phone_region)
+async def create_agent(
+    body: s.AgentCreate, request: Request, session: Session, ctx: Context
+) -> s.Agent:
+    target: dict[str, Any] = {}
+    if body.chat is not None:
+        target = await chat_fields(request.app.state.settings, body.chat)
+    else:
+        assert body.phone_number is not None
+        target = {"phone_number": safe_phone(body.phone_number, body.phone_region)}
     project_repo = WorkspaceScopedRepository(session, ctx.workspace_id, m.Project)
     if body.project_id:
         project = await require(project_repo, body.project_id)
@@ -158,12 +225,13 @@ async def create_agent(body: s.AgentCreate, session: Session, ctx: Context) -> s
     agent = await AgentRepository(session, ctx.workspace_id).add(
         project_id=project.id,
         name=body.name,
-        phone_number=phone,
+        channel=body.channel,
         description=body.description,
         language=body.language,
         prompt=body.prompt,
         simulated_agent_bug=body.simulated_agent_bug,
         simulated_security_bug=body.simulated_security_bug,
+        **target,
     )
     version = await WorkspaceScopedRepository(session, ctx.workspace_id, m.AgentVersion).add(
         agent_id=agent.id,
@@ -186,14 +254,30 @@ async def get_agent(id: s.Id, session: Session, ctx: Context) -> s.Agent:
     dependencies=[Depends(permit("test"))],
     responses=errors(403),
 )
-async def update_agent(id: s.Id, body: s.AgentUpdate, session: Session, ctx: Context) -> s.Agent:
+async def update_agent(
+    id: s.Id, body: s.AgentUpdate, request: Request, session: Session, ctx: Context
+) -> s.Agent:
     await lock_workspace(session, ctx)
     repo = AgentRepository(session, ctx.workspace_id)
     agent = await require(repo, id)
-    values = body.model_dump(exclude_unset=True, exclude={"phone_region", "phone_number"})
+    if (body.chat is not None and agent.channel != "chat") or (
+        body.phone_number is not None and agent.channel != "voice"
+    ):
+        raise ApiError(422, "validation_error", "The channel of an agent can't be changed")
+    values = body.model_dump(exclude_unset=True, exclude={"phone_region", "phone_number", "chat"})
     changes: dict[str, Any] = {
         key: value for key, value in values.items() if value is not None or key == "prompt"
     }
+    if body.chat is not None:
+        fields = await chat_fields(request.app.state.settings, body.chat, agent)
+        changes.update(fields)
+        if fields["chat_url"] != agent.chat_url:
+            changes.update(
+                authorisation_kind=None,
+                authorisation_attested_by=None,
+                authorisation_evidence=None,
+                authorisation_verified_at=None,
+            )
     if body.phone_number is not None:
         phone = safe_phone(body.phone_number, body.phone_region)
         if phone != agent.phone_number:
@@ -225,10 +309,11 @@ async def authorise_agent(
     await lock_workspace(session, ctx)
     repo = AgentRepository(session, ctx.workspace_id)
     agent = await require(repo, id)
-    safe_phone(agent.phone_number, "US")
     settings: Settings = request.app.state.settings
-    if ctx.plan == "free" and settings.telephony_mode == "twilio":
-        await require_free_agent_slot(session, agent)
+    if agent.channel == "voice":
+        safe_phone(agent.phone_number or "", "US")
+        if ctx.plan == "free" and settings.telephony_mode == "twilio":
+            await require_free_agent_slot(session, agent)
     evidence = {"note": body.evidence} if body.evidence else None
     updated = await repo.update(
         id,
@@ -244,7 +329,9 @@ async def authorise_agent(
         target=id,
         details={
             "kind": body.kind.value,
+            "channel": agent.channel,
             "phone_number": agent.phone_number,
+            "chat_url": agent.chat_url,
             "attested_at": datetime.now(UTC).isoformat(),
             "evidence": evidence,
         },
@@ -344,3 +431,38 @@ async def create_version(
         prompt=agent.prompt,
     )
     return s.AgentVersion.model_validate(version)
+
+
+@router.post(
+    "/agents/{id}/chat-message",
+    operation_id="sendAgentChatMessage",
+    dependencies=[Depends(permit("test"))],
+    responses={**errors(403, 502), 429: RATE_LIMIT_RESPONSE},
+)
+async def send_chat_message(
+    id: s.Id, body: s.ChatMessageRequest, request: Request, session: Session, ctx: Context
+) -> s.ChatMessageReply:
+    agent = await require(AgentRepository(session, ctx.workspace_id), id)
+    if agent.channel != "chat":
+        raise ApiError(422, "validation_error", "Only chatbot agents can receive messages")
+    if (
+        agent.authorisation_kind not in (m.AuthorisationKind.OWNED, m.AuthorisationKind.PERMISSION)
+        or not agent.authorisation_attested_by
+    ):
+        raise ApiError(
+            403, "not_authorised_number", "Attest ownership or permission before testing"
+        )
+    settings: Settings = request.app.state.settings
+    key = f"{settings.redis_key_prefix}heckle:chat-message:{ctx.workspace_id}"
+    async with request.app.state.redis.pipeline() as pipe:
+        count, _, ttl = await pipe.incr(key).expire(key, 60, nx=True).ttl(key).execute()
+    if count > 20:
+        raise RateLimited("Chat message limit exceeded for this workspace", max(1, ttl))
+    endpoint = chat_endpoint(settings, agent)
+    try:
+        reply = await send_chat(
+            settings, endpoint, [message.model_dump() for message in body.messages], new_id("cht")
+        )
+    except ChatError as exc:
+        raise ApiError(502, "chat_agent_error", exc.message) from None
+    return s.ChatMessageReply(reply=reply.text, latency_ms=reply.latency_ms)
