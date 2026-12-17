@@ -38,7 +38,7 @@ def check_can_dial(ctx: AdmissionContext, agent: Agent, run: DialPlan) -> Refusa
         or not agent.authorisation_attested_by
     ):
         return Refusal.NOT_AUTHORISED_NUMBER
-    if agent.channel == "voice":
+    if agent.channel != "chat":
         try:
             normalise_number(agent.phone_number or "")
         except NumberError:
