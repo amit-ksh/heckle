@@ -126,6 +126,8 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
   const { can, why } = usePermissions();
   const mayEdit = can("tester");
   const chat = a.channel === "chat";
+  // Sections are numbered in the order they appear.
+  const no = chat ? { versions: "004", compare: "005", gauntlets: "006", imports: "", runs: "007" } : { versions: "002", compare: "003", gauntlets: "004", imports: "005", runs: "006" };
   return (
           <>
             <PageHeader
@@ -160,13 +162,13 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
               {chat ? (
                 <>
                   <Frame className="step" ticks={false}>
-                    <Eyebrow index="007">Try it yourself</Eyebrow>
+                    <Eyebrow index="002">Try it yourself</Eyebrow>
                     <div style={{ marginTop: "var(--space-4)" }}>
                       <ChatPanel agent={a} enabled={mayEdit && !!a.authorisation} why={!mayEdit ? why("tester") : undefined} />
                     </div>
                   </Frame>
                   <Frame className="step" ticks={false}>
-                    <Eyebrow index="008">Chatbot settings</Eyebrow>
+                    <Eyebrow index="003">Chatbot settings</Eyebrow>
                     <div style={{ marginTop: "var(--space-4)" }}>
                       {mayEdit ? <ChatSettings key={`${a.chat?.url}|${a.chat?.format}|${a.chat?.model}|${a.chat?.has_auth}`} agent={a} /> : <p className="muted">Only testers and admins can change these.</p>}
                     </div>
@@ -174,7 +176,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                 </>
               ) : null}
               <Frame className="step" ticks={false}>
-                <Eyebrow index="002">Versions</Eyebrow>
+                <Eyebrow index={no.versions}>Versions</Eyebrow>
                 <div className="stack" style={{ marginTop: "var(--space-4)" }}>
                   {versions.isPending ? (
                     <p className="muted" role="status">Loading versions…</p>
@@ -196,13 +198,13 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                 </div>
               </Frame>
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
-                <Eyebrow index="005">Compare versions</Eyebrow>
+                <Eyebrow index={no.compare}>Compare versions</Eyebrow>
                 <div style={{ marginTop: "var(--space-4)" }}>
                   <VersionCompare agent={a} />
                 </div>
               </Frame>
               <Frame className="step" ticks={false}>
-                <Eyebrow index="003">Gauntlets</Eyebrow>
+                <Eyebrow index={no.gauntlets}>Gauntlets</Eyebrow>
                 <div className="stack" style={{ marginTop: "var(--space-4)" }}>
                   {gauntlets.isPending ? (
                     <p className="muted" role="status">Loading gauntlets…</p>
@@ -218,19 +220,19 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                   ) : (
                     <p className="muted">No gauntlets for this agent yet.</p>
                   )}
-                  {mayEdit ? <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" /> : null}
+                  {mayEdit ? <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" chat={chat} /> : null}
                 </div>
               </Frame>
               {chat ? null : (
               <Frame className="step" ticks={false}>
-                <Eyebrow index="006">Imported calls</Eyebrow>
+                <Eyebrow index={no.imports}>Imported calls</Eyebrow>
                 <div style={{ marginTop: "var(--space-4)" }}>
                   <ImportsList agentId={a.id} />
                 </div>
               </Frame>
               )}
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
-                <Eyebrow index="004">Recent runs</Eyebrow>
+                <Eyebrow index={no.runs}>Recent runs</Eyebrow>
                 <div style={{ marginTop: "var(--space-4)" }}>
                   {runs.isPending ? (
                     <p className="muted" role="status">Loading runs…</p>

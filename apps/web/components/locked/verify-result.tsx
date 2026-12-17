@@ -76,7 +76,7 @@ export function VerifyResult({ id, versionLabel }: { id: string; versionLabel: s
           <Verdict outcome="couldnt-connect" size="l">
             Couldn&apos;t connect
           </Verdict>
-          <p className="fx-result__line">The verification call never connected, so nothing was judged. That is a connection problem, not a failure of {versionLabel}. Verify again to retry.</p>
+          <p className="fx-result__line">The verification run never connected, so nothing was judged. That is a connection problem, not a failure of {versionLabel}. Verify again to retry.</p>
         </div>
       </div>
     );

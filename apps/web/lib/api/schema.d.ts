@@ -1906,7 +1906,7 @@ export interface components {
         /** HealthResponse */
         HealthResponse: {
             /** Llm Provider */
-            llm_provider?: ("bedrock" | "fake") | null;
+            llm_provider?: ("bedrock" | "openai" | "fake") | null;
             /** Queue Depth */
             queue_depth?: number | null;
             /**

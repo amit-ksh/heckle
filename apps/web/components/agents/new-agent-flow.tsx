@@ -359,8 +359,8 @@ function TestCallStep({ agentId, phone, chat, testCall }: { agentId: string; pho
           </Button>
         </div>
       ) : null}
-      {finished && answered ? <GenerateGauntlet agentId={agentId} /> : null}
-      {finished && !answered ? <GenerateGauntlet agentId={agentId} variant="secondary" label="Generate a gauntlet anyway" /> : null}
+      {finished && answered ? <GenerateGauntlet agentId={agentId} chat={chat} /> : null}
+      {finished && !answered ? <GenerateGauntlet agentId={agentId} variant="secondary" label="Generate a gauntlet anyway" chat={chat} /> : null}
     </div>
   );
 }

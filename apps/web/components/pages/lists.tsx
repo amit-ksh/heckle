@@ -82,7 +82,7 @@ export function RunsView() {
     <QueryState query={q}>
       {({ items }) =>
         items.length === 0 ? (
-          <EmptyState icon="list" title="No runs yet" body="Run a gauntlet against an agent and every call shows up here with its verdict." />
+          <EmptyState icon="list" title="No runs yet" body="Run a gauntlet against an agent and every call and conversation shows up here with its verdict." />
         ) : (
           <RunTable
             rows={items.map(
@@ -107,7 +107,7 @@ export function FindingsView() {
     <QueryState query={q}>
       {({ items }) =>
         items.length === 0 ? (
-          <EmptyState icon="flag" title="No findings yet" body="When a call goes wrong, the failure appears here with the receipt that proves it." />
+          <EmptyState icon="flag" title="No findings yet" body="When a call or conversation goes wrong, the failure appears here with the receipt that proves it." />
         ) : (
           <ul className="cards" aria-label="Findings">
             {items.map((f, i) => (

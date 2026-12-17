@@ -40,7 +40,7 @@ export interface SideNavProps { groups?: { label: string; items: NavItem[] }[]; 
 export interface HighlightProps { tone?: 'fail' | 'lime'; sweep?: boolean; delay?: number; children?: React.ReactNode }
 export interface TranscriptTurnProps { speaker: 'agent' | 'heckler'; name?: string; time: string; flagged?: boolean; note?: string; noteKind?: 'finding' | 'truth'; className?: string; children?: React.ReactNode }
 export interface EvidenceRow { time: string; who: string; text: string }
-export interface ReceiptProps { index?: string; eyebrow?: string; outcome: Outcome; severity?: SeverityProps['level']; claim: React.ReactNode; speaker?: string; time?: string; reason?: React.ReactNode; evidence?: EvidenceRow[]; audio?: WaveformProps; actions?: React.ReactNode; animate?: boolean; className?: string }
+export interface ReceiptProps { index?: string; eyebrow?: string; outcome: Outcome; severity?: SeverityProps['level']; claim: React.ReactNode; speaker?: string; speakerIcon?: IconName; time?: string; reason?: React.ReactNode; evidence?: EvidenceRow[]; audio?: WaveformProps; actions?: React.ReactNode; animate?: boolean; className?: string }
 export interface WaveformMarker { at: number; tone?: 'fail' | 'lime'; label?: string }
 export interface WaveformProps { bars?: number; values?: number[]; seed?: number; height?: number; progress?: number; markers?: WaveformMarker[]; controls?: boolean; duration?: number; dual?: boolean; playing?: boolean; speed?: number; label?: string }
 export interface VoiceOrbProps { size?: number; state?: 'idle' | 'dialing' | 'listening' | 'speaking'; tone?: 'paper' | 'night'; disc?: boolean; label?: string; className?: string }

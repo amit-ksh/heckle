@@ -100,6 +100,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked, c
         animate={animate}
         claim={claim.text}
         speaker={who(turn?.speaker)}
+        speakerIcon={chat ? "chat" : "mic"}
         time={clock(claim.offset_ms)}
         reason={claim.reasoning}
         evidence={evidence}
@@ -119,7 +120,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked, c
             label="Why isn't this a bug?"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. The caller really did ask for 3 PM"
+            placeholder={`e.g. The ${chat ? "user" : "caller"} really did ask for 3 PM`}
             error={touched && !reason.trim() ? "A reason is required." : undefined}
           />
           <div className="hk-row">

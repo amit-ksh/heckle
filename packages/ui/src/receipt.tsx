@@ -6,7 +6,7 @@ import { Verdict } from "./verdict";
 import { Waveform } from "./waveform";
 import { cx } from "./utils";
 
-export function Receipt({ index, eyebrow, outcome, severity, claim, speaker, time, reason, evidence, audio, actions, animate, className }: ReceiptProps) {
+export function Receipt({ index, eyebrow, outcome, severity, claim, speaker, speakerIcon = "mic", time, reason, evidence, audio, actions, animate, className }: ReceiptProps) {
   const contradicted = outcome === "contradicted" || outcome === "fail";
   return (
     <article className={cx("hk-receipt", className)}>
@@ -25,7 +25,7 @@ export function Receipt({ index, eyebrow, outcome, severity, claim, speaker, tim
         {"”"}
       </blockquote>
       <div className="hk-receipt__at">
-        <Icon name="mic" size={14} />
+        <Icon name={speakerIcon} size={14} />
         {`${speaker || "Agent"} · ${time || ""}`}
       </div>
       {reason ? <p className="hk-receipt__reason">{reason}</p> : null}

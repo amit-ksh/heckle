@@ -26,7 +26,7 @@ export function errorText(e: unknown, fallback = "Something went wrong. Try agai
 }
 
 /** "Generate a gauntlet": runs generateGauntlet with visible progress, then opens the editor. */
-export function GenerateGauntlet({ agentId, variant = "primary", label = "Generate a gauntlet" }: { agentId: string; variant?: "primary" | "secondary"; label?: string }) {
+export function GenerateGauntlet({ agentId, variant = "primary", label = "Generate a gauntlet", chat = false }: { agentId: string; variant?: "primary" | "secondary"; label?: string; chat?: boolean }) {
   const router = useRouter();
   const gen = useGenerateGauntlet(agentId);
   const [stage, setStage] = useState(0);
@@ -58,7 +58,7 @@ export function GenerateGauntlet({ agentId, variant = "primary", label = "Genera
 
   return (
     <div className="stack">
-      <SelectField label="Focus" value={focus} onChange={(e) => setFocus(e.target.value as Focus)} hint={FOCUS_HINT[focus]}>
+      <SelectField label="Focus" value={focus} onChange={(e) => setFocus(e.target.value as Focus)} hint={chat && focus === "behaviour" ? "Mind changes, vague requests, pushback: does the chatbot keep up?" : FOCUS_HINT[focus]}>
         <option value="behaviour">Behaviour</option>
         <option value="security">{secOk ? "Security" : "Security (Pro)"}</option>
         <option value="mixed">{secOk ? "Mixed" : "Mixed (Pro)"}</option>
