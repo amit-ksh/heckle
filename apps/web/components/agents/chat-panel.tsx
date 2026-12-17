@@ -26,7 +26,7 @@ export function ChatPanel({ agent, enabled, why }: { agent: Schemas["Agent"]; en
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const log = useRef<HTMLUListElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -71,24 +71,24 @@ export function ChatPanel({ agent, enabled, why }: { agent: Schemas["Agent"]; en
       </p>
       {/* Scrollable, so it must be reachable by keyboard. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-      <ul ref={log} className="chat-log" role="log" aria-label="Conversation with your chatbot" tabIndex={0}>
-        {msgs.length === 0 && !send.isPending ? <li className="muted" style={{ fontSize: 14 }}>No messages yet. Say something below.</li> : null}
+      <div ref={log} className="chat-log" role="log" aria-label="Conversation with your chatbot" tabIndex={0}>
+        {msgs.length === 0 && !send.isPending ? <div className="muted" style={{ fontSize: 14 }}>No messages yet. Say something below.</div> : null}
         {msgs.map((m, i) => (
-          <li key={i} className={`chat-msg chat-msg--${m.role}`}>
+          <div key={i} className={`chat-msg chat-msg--${m.role}`}>
             <span className="chat-msg__who">
               {m.role === "user" ? "You" : "Chatbot"}
               {m.ms != null ? ` · reply time ${formatMs(m.ms)}` : ""}
             </span>
             <p className="chat-msg__text">{m.content}</p>
-          </li>
+          </div>
         ))}
         {send.isPending ? (
-          <li className="chat-msg muted" aria-label="Waiting for the chatbot">
+          <div className="chat-msg muted">
             <span className="chat-msg__who">Chatbot</span>
             <p className="chat-msg__text">Waiting for a reply…</p>
-          </li>
+          </div>
         ) : null}
-      </ul>
+      </div>
       {error ? (
         <div className="notice notice--error" role="alert" data-testid="chat-error">
           <Icon name="alert" size={16} />
@@ -102,7 +102,7 @@ export function ChatPanel({ agent, enabled, why }: { agent: Schemas["Agent"]; en
       ) : null}
       <form
         className="chat-form"
-        aria-label="Send a message"
+        aria-label="Type to your chatbot"
         onSubmit={(e) => {
           e.preventDefault();
           submit();

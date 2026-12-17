@@ -223,6 +223,7 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
                   open={openReceipt === c.receipt.id}
                   lockedId={locked[c.receipt.id]}
                   onLocked={onLocked(c)}
+                  chat={chat}
                 />
               ))}
             </div>

@@ -211,7 +211,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                       {gauntletList.map((g) => (
                         <li key={g.id}>
                           <Link href={`/gauntlets/${g.id}`}>{g.name}</Link>
-                          <span className="muted">{g.scenarios.length} scenarios</span>
+                          <span className="muted">{g.scenarios.length} {g.scenarios.length === 1 ? "scenario" : "scenarios"}</span>
                         </li>
                       ))}
                     </ul>

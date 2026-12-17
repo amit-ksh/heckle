@@ -36,7 +36,9 @@
 /* New agent flow */
 .steps { display: flex; flex-direction: column; gap: var(--space-5); }
 .step.hk-frame { padding: var(--space-5); }
-.step.is-locked { opacity: .55; }
+/* Locked steps read as inactive without fading the text: opacity drops it below contrast limits. */
+.step.is-locked.hk-frame { background: var(--paper-sunken); border-style: dashed; }
+.step.is-locked .hk-eyebrow, .step.is-locked .hk-eyebrow__n { color: var(--ink-muted); }
 .step__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .step__body { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); }
 .choice { display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-3); align-items: start; padding: var(--space-3) var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-raised); cursor: pointer; }
