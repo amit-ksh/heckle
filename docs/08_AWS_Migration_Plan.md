@@ -1,6 +1,6 @@
 # AWS migration plan
 
-Heckle moves to one AWS account (637113187540, profile `heckle`) in **ap-southeast-2 (Sydney)**. The organisation's service control policy denies Amplify, ECS and RDS in every other region, so everything runs in Sydney.
+Heckle moves to one AWS account (652086271768, profile `actionbox`) in **ap-southeast-2 (Sydney)**. The organisation's service control policy denies Amplify, ECS and RDS in every other region, so everything runs in Sydney.
 
 Removed: Render (`render.yaml`), Neon, Cloudflare R2, Google Gemini, the direct Anthropic client, Clerk (auth, organizations, billing, webhooks) and the Vercel deployment.
 

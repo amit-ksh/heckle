@@ -59,7 +59,7 @@ Heckle points AI callers (**hecklers**) at a voice agent's phone number. They ho
 - Running tests automatically on every code change (roadmap).
 - Compliance certifications.
 - Training custom speech models.
-- Chat or text agent testing.
+- Text chatbots with no HTTP API (embedded widgets, Slack and WhatsApp bots). Chatbots behind an HTTPS endpoint are supported: see [B23 and F17](tasks/B23-F17-chat-agents.md).
 
 ### 2.4 Hackathon constraints that shape the product (requirements, not design)
 

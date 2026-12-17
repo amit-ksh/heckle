@@ -1,6 +1,6 @@
 # Deploy Heckle (AWS, ap-southeast-2)
 
-Everything runs in AWS account 637113187540, region **ap-southeast-2** (the organisation's policy blocks Amplify, ECS and RDS in other regions). Architecture and reasoning: [08_AWS_Migration_Plan.md](08_AWS_Migration_Plan.md).
+Everything runs in AWS account 652086271768, region **ap-southeast-2** (the organisation's policy blocks Amplify, ECS and RDS in other regions). Architecture and reasoning: [08_AWS_Migration_Plan.md](08_AWS_Migration_Plan.md).
 
 | Piece | Service | Defined in |
 |---|---|---|
@@ -11,17 +11,27 @@ Everything runs in AWS account 637113187540, region **ap-southeast-2** (the orga
 
 ## Prerequisites
 
-- AWS CLI v2 (recent enough to have `aws amplifygen3`), profile `heckle`.
+- AWS CLI v2 (recent enough to have `aws amplifygen3`), profile `actionbox`.
 - Docker running (CDK builds the API image locally, `linux/amd64`).
 - `pnpm install` at the repo root (installs the CDK toolchain in `infra/aws`).
-- CDK bootstrapped once: `cd infra/aws && pnpm exec cdk bootstrap aws://637113187540/ap-southeast-2 -c authIssuer=x -c webOrigin=x -c fastModel=x -c smartModel=x`.
+- CDK bootstrapped once: `cd infra/aws && pnpm exec cdk bootstrap aws://652086271768/ap-southeast-2 -c authIssuer=x -c webOrigin=x -c fastModel=x -c smartModel=x`.
+
+## Check before deploying
+
+Seen on account 652086271768 on 17 December 2026. Check each one first, because the deploy fails or runs without AI until it is cleared.
+
+| Check | How | If it fails |
+|---|---|---|
+| Bedrock runs a model | `aws bedrock-runtime converse --model-id qwen.qwen3-235b-a22b-2507-v1:0 --messages '[{"role":"user","content":[{"text":"ok"}]}]'` | "Error 002: Access to Bedrock models is not allowed for this account" needs an AWS Support case |
+| Amplify has a free backend | `aws service-quotas list-service-quotas --service-code amplifygen3` ("Max backends per account", 5) | Request an increase (quota `L-738850BC`) |
+| No spend limit stops resources | CloudTrail `StopDBInstance` events from `AWSServiceRoleForBudgetsSpendLimitMember` | The limit is set in the organisation's management account. It stopped the database on 16 December. Heckle needs about $110 a month |
 
 ## First deploy
 
 1. **Amplify app and its auth backend.** From the repo root:
 
    ```sh
-   export AWS_PROFILE=heckle AWS_REGION=ap-southeast-2
+   export AWS_PROFILE=actionbox AWS_REGION=ap-southeast-2
    aws amplifygen3 deploy --filter apps/web -e production --app getheckled --yes
    ```
 
@@ -35,7 +45,7 @@ Everything runs in AWS account 637113187540, region **ap-southeast-2** (the orga
 
    The script reads `AMPLIFY_BACKEND_URL` and `AMPLIFY_APP_URL` from the live Amplify deployment, runs `cdk deploy` (VPC, RDS, Valkey, S3, secrets, ECS services, ALB, CloudFront), sets `NEXT_PUBLIC_API_URL` on the Amplify environment and redeploys the web app. The API task runs `alembic upgrade head` on start (`MIGRATE_ON_START=true`, guarded by a Postgres advisory lock).
 
-   **Bedrock access.** This account's IAM roles are blocked from Bedrock ("Operation not allowed"), so the stack defaults to `BEDROCK_AUTH=apiKey`: put a Bedrock API key in the `heckle/bedrock-api-key` secret (`aws secretsmanager put-secret-value --secret-id heckle/bedrock-api-key --secret-string <key>`) and force a new ECS deployment. The tasks get it as `AWS_BEARER_TOKEN_BEDROCK`, which boto3 uses for Bedrock. Use `BEDROCK_AUTH=iam` in an account where the task role can call Bedrock.
+   **Bedrock access.** The stack defaults to `BEDROCK_AUTH=iam`: the ECS task role calls Bedrock. To use a key from another account instead, deploy with `BEDROCK_AUTH=apiKey`, put the key in the `heckle/bedrock-api-key` secret and force a new ECS deployment. The tasks get it as `AWS_BEARER_TOKEN_BEDROCK`.
 
 3. **Smoke check** (prints at the end of the script):
 
@@ -79,4 +89,4 @@ Local dev is unchanged except for auth and the LLM:
 
 - Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
 - Sign-in: run the Amplify local stack from `apps/web` (`aws amplifygen3 local run --port 3901`), set `AUTH_ISSUER=http://localhost:3901` for the API and `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY=hpk_v1.local` for the web app. Or use mock mode (`NEXT_PUBLIC_USE_MOCKS=true`).
-- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=heckle`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.
+- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=actionbox`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.
