@@ -326,6 +326,7 @@ async def run_views(session: AsyncSession, workspace_id: str, runs: list[m.Run])
         items.append(
             s.Run(
                 id=run.id,
+                channel=cast(s.Channel, agent.channel),
                 number=run.number,
                 status=cast(s.RunStatus, run.status),
                 agent_version_id=version.id,

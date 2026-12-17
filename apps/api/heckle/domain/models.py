@@ -208,13 +208,23 @@ class Agent(WorkspaceRecord, UpdatedRecord):
         UniqueConstraint("id", "workspace_id"),
         workspace_fk("project_id", "projects"),
         CheckConstraint("phone_number ~ '^\\+[1-9][0-9]{1,14}$'", name="phone_e164"),
+        CheckConstraint(
+            "(channel = 'voice' AND phone_number IS NOT NULL AND chat_url IS NULL)"
+            " OR (channel = 'chat' AND phone_number IS NULL AND chat_url IS NOT NULL)",
+            name="channel_target",
+        ),
     )
 
     id: Mapped[str] = entity_id("agt")
     project_id: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(server_default="Agent")
     prompt: Mapped[str | None]
-    phone_number: Mapped[str] = mapped_column(String(16))
+    channel: Mapped[str] = mapped_column(server_default="voice")
+    phone_number: Mapped[str | None] = mapped_column(String(16))
+    chat_url: Mapped[str | None]
+    chat_format: Mapped[str | None]
+    chat_model: Mapped[str | None]
+    chat_auth_encrypted: Mapped[str | None]
     description: Mapped[str]
     language: Mapped[str] = mapped_column(server_default="en")
     simulated_agent_bug: Mapped[bool] = mapped_column(server_default=text("false"))

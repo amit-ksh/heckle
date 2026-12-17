@@ -4,9 +4,7 @@ import asyncio
 import hashlib
 import hmac
 import json
-import socket
 from datetime import UTC, datetime
-from ipaddress import IPv4Address, IPv6Address, ip_address
 from time import time
 from typing import Any, Literal
 
@@ -20,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from heckle.api.auth import workspace_entitlements
 from heckle.api.errors import ApiError
 from heckle.core.config import Settings
+from heckle.core.outbound import UnsafeTarget, pinned_post, resolve_target
 from heckle.domain import models as m
 from heckle.domain.credits import current_grant, usage
 from heckle.domain.repo import WorkspaceScopedRepository
@@ -30,53 +29,9 @@ type AlertEvent = Literal["run.failed", "locked_test.regressed", "ci_check.faile
 MAX_ATTEMPTS = 5
 
 
-class UnsafeTarget(ValueError):
-    pass
-
-
-def public_address(address: IPv4Address | IPv6Address) -> bool:
-    if isinstance(address, IPv6Address):
-        if address.ipv4_mapped is not None:
-            return public_address(address.ipv4_mapped)
-        if address.is_site_local or address.sixtofour is not None or address.teredo is not None:
-            return False
-    return address.is_global and not address.is_multicast and not address.is_reserved
-
-
-async def resolve_target(target: str, settings: Settings) -> tuple[httpx.URL, list[str]]:
-    try:
-        url = httpx.URL(target)
-    except httpx.InvalidURL as exc:
-        raise UnsafeTarget("Enter a valid HTTP or HTTPS URL") from exc
-    if url.scheme not in ("http", "https") or not url.host or url.userinfo or url.fragment:
-        raise UnsafeTarget("Enter an HTTP or HTTPS URL without credentials or a fragment")
-    if settings.environment == "dev":
-        return url, []
-    if url.host.lower().rstrip(".") in ("localhost", "localhost.localdomain"):
-        raise UnsafeTarget("Alert targets must resolve to public addresses")
-    try:
-        async with asyncio.timeout(5):
-            records = await asyncio.get_running_loop().getaddrinfo(
-                url.raw_host.decode("ascii"),
-                url.port or (443 if url.scheme == "https" else 80),
-                type=socket.SOCK_STREAM,
-            )
-    except (OSError, TimeoutError, UnicodeError) as exc:
-        raise UnsafeTarget("The alert target could not be resolved") from exc
-    addresses = list(dict.fromkeys(str(record[4][0]) for record in records))
-    if not addresses or any(not public_address(ip_address(address)) for address in addresses):
-        raise UnsafeTarget("Alert targets must resolve to public addresses")
-    return url, addresses
-
-
 async def post_alert(channel: m.AlertChannel, payload: dict[str, Any], settings: Settings) -> int:
     url, addresses = await resolve_target(channel.target_url, settings)
     headers = {"Content-Type": "application/json"}
-    extensions = {}
-    if addresses:
-        # Pin the connection to a checked address while preserving the HTTP and TLS hostname.
-        headers["Host"] = url.netloc.decode("ascii")
-        extensions["sni_hostname"] = url.raw_host.decode("ascii")
     if channel.kind == "slack":
         fields = [
             str(payload[field]) for field in ("agent", "receipt_headline") if payload.get(field)
@@ -114,18 +69,8 @@ async def post_alert(channel: m.AlertChannel, payload: dict[str, Any], settings:
         ).hexdigest()
         headers["X-Heckle-Signature"] = f"t={ts},v1={signature}"
 
-    async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
-        for address in addresses or [url.host]:
-            target = url.copy_with(host=address) if addresses else url
-            try:
-                async with client.stream(
-                    "POST", target, content=body, headers=headers, extensions=extensions
-                ) as response:
-                    return response.status_code
-            except (httpx.ConnectError, httpx.ConnectTimeout):
-                if address == (addresses or [url.host])[-1]:
-                    raise
-    raise AssertionError("No alert destination")
+    status, _ = await pinned_post(url, addresses, body, headers, timeout=5)
+    return status
 
 
 async def queue_delivery(
