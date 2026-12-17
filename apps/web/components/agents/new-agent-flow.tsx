@@ -170,7 +170,7 @@ export function NewAgentFlow() {
               <label className="choice kind-card">
                 <input type="radio" name="channel" checked={chat} onChange={() => setChannel("chat")} />
                 <span className="choice__t">Chatbot</span>
-                <span className="choice__d">Heckle types to it over HTTPS. No phone number needed.</span>
+                <span className="choice__d">Heckle types to it over HTTPS.</span>
               </label>
             </div>
             {agentId ? <span className="muted" style={{ fontSize: 14 }}>The type can&apos;t be changed after saving.</span> : null}

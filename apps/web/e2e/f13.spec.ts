@@ -122,7 +122,7 @@ test.describe("team and roles", () => {
 
   test("a viewer is read-only; the role survives a reload", async ({ page }) => {
     await page.goto("/agents");
-    await expect(page.getByRole("link", { name: "Start a run" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Start a run" }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Add an agent" }).first()).toBeVisible();
     await setRole(page, "Viewer");
     await expect(page.getByRole("link", { name: "Start a run" })).toHaveCount(0);

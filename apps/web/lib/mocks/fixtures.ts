@@ -842,7 +842,7 @@ export const CHAT_FINDING: S["Finding"] = {
   call_id: CHAT_CALL_ID,
   scenario_id: CHAT_SCENARIO.id,
   agent_version_id: CHAT_VERSION_ID,
-  title: "Confirmed the old time",
+  title: "Confirmed 3 PM after the change",
   likely_cause: "The booking reply used the original time after the correction.",
   receipts: [CHAT_RECEIPT],
 };

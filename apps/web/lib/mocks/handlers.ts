@@ -472,7 +472,7 @@ export const handlers = [
     if (!a) return notFound("Agent");
     const body = (await request.json()) as S["AuthorisationRequest"];
     // Free allows one authorised real agent.
-    if (getMockPlan() === "free" && !a.authorisation && allAgents().some((x) => x.id !== a.id && x.authorisation)) {
+    if (getMockPlan() === "free" && !a.authorisation && allAgents().some((x) => x.id !== a.id && x.id !== fx.CHAT_AGENT_ID && x.authorisation)) {
       return json(fx.errorBody("real_agent_limit", "The Free plan allows one authorized real agent", { limit: 1, upgrade_url: UPGRADE_PATH } as never), 403);
     }
     const authorisation = { kind: body.kind, evidence: body.evidence ?? null, attested_by: "usr_mock", verified_at: null };
