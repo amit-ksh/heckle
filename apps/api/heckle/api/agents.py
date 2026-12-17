@@ -24,10 +24,10 @@ from heckle.api.runs import calls_by_run, pass_rate, verdict_counts
 from heckle.core.config import Settings
 from heckle.core.ids import new_id
 from heckle.core.outbound import UnsafeTarget, resolve_target
-from heckle.core.secrets import SecretsUnavailable, decrypt_secret, encrypt_secret
+from heckle.core.secrets import SecretsUnavailable, encrypt_secret
 from heckle.domain import models as m
 from heckle.domain.repo import AgentRepository, WorkspaceScopedRepository
-from heckle.telephony.chatclient import ChatEndpoint, ChatError, send_chat
+from heckle.telephony.chatclient import ChatError, chat_endpoint, send_chat
 
 router = APIRouter(tags=["agents"], responses=errors(401, 404, 409, 422, 503))
 
@@ -41,15 +41,6 @@ def chat_view(agent: m.Agent) -> s.ChatTarget | None:
         model=agent.chat_model,
         has_auth=agent.chat_auth_encrypted is not None,
     )
-
-
-def chat_endpoint(settings: Settings, agent: m.Agent) -> ChatEndpoint:
-    """The chatbot target with its saved key decrypted. Never log or return the result."""
-    assert agent.chat_url is not None and agent.chat_format is not None
-    auth = (
-        decrypt_secret(settings, agent.chat_auth_encrypted) if agent.chat_auth_encrypted else None
-    )
-    return ChatEndpoint(agent.chat_url, agent.chat_format, agent.chat_model, auth)
 
 
 def origin(url: str) -> tuple[str, str]:

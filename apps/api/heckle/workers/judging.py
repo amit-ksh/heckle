@@ -218,7 +218,10 @@ async def judge(ctx: dict[str, Any], workspace_id: str, id: str, importing: bool
         return
     connection_check = scenario.get("connection_check")
     expects_recording = (
-        settings.telephony_mode == "twilio" and not connection_check and not imported
+        settings.telephony_mode == "twilio"
+        and scenario.get("channel", "voice") == "voice"
+        and not connection_check
+        and not imported
     )
     waiting = (
         ended_at is not None

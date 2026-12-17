@@ -89,6 +89,7 @@ async def get_call(id: s.Id, request: Request, session: Session, ctx: Context) -
         and not row.imported
         and row.status != m.CallStatus.VOICEMAIL
         and settings.telephony_mode == "twilio"
+        and row.scenario_snapshot.get("channel", "voice") == "voice"
         and (settings.recordings_bucket or settings.environment == "dev")
     ):
         callbacks = await WorkspaceScopedRepository(session, ctx.workspace_id, m.CallEvent).page(
@@ -538,7 +539,7 @@ async def verify_locked_test(
         raise ApiError(422, "validation_error", "Choose a different version of the same agent")
     agent = await require(AgentRepository(session, workspace.id), version.agent_id)
     scenario, snapshot, duration = await locked_replay(session, ctx, locked, before)
-    estimate = estimate_run(settings, [duration], body.budget_cents)
+    estimate = estimate_run(settings, [duration], body.budget_cents, agent.channel)
     await admit(session, workspace, agent, estimate, settings, ctx.plan, [duration])
     run = await queue_run(
         session,

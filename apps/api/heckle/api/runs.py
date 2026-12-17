@@ -99,10 +99,11 @@ def estimate_run(
     settings: Settings,
     durations_ms: list[int],
     budget_cents: int,
+    channel: str = "voice",
 ) -> s.RunEstimate:
     duration = sum(durations_ms)
     cents = (duration * settings.estimated_cents_per_minute + 59_999) // 60_000
-    if settings.telephony_mode == "twilio":
+    if settings.telephony_mode == "twilio" and channel == "voice":
         minutes = sum((ms + 59_999) // 60_000 for ms in durations_ms)
         cents = max(cents, minutes * settings.telephony_price_per_minute_cents)
     return s.RunEstimate(
@@ -142,7 +143,7 @@ async def admit(
         )
     ).one()
     needed = remaining = 0
-    if settings.telephony_mode == "twilio":
+    if settings.telephony_mode == "twilio" and agent.channel == "voice":
         grant = await current_grant(session, workspace.id, plan)
         used, _ = await usage(session, grant)
         needed = sum((duration + 59_999) // 60_000 for duration in durations_ms)
@@ -186,7 +187,7 @@ async def admit(
         raise ApiError(
             429, "plan_limit", "The run would exceed the workspace plan limit", reason=refusal.value
         )
-    if plan == "free" and settings.telephony_mode == "twilio":
+    if plan == "free" and settings.telephony_mode == "twilio" and agent.channel == "voice":
         await require_free_agent_slot(session, agent)
 
 
@@ -235,8 +236,14 @@ async def queue_run(
             cast(int, snapshot["max_call_duration_ms"]),
             max_duration_ms,
         )
-        snapshot["target_number"] = agent.phone_number
-        snapshot["credit_billable"] = request.app.state.settings.telephony_mode == "twilio"
+        snapshot["channel"] = agent.channel
+        if agent.channel == "chat":
+            snapshot["target_url"] = agent.chat_url
+        else:
+            snapshot["target_number"] = agent.phone_number
+        snapshot["credit_billable"] = (
+            agent.channel == "voice" and request.app.state.settings.telephony_mode == "twilio"
+        )
         snapshot["simulated_agent_bug"] = agent.simulated_agent_bug
         snapshot["simulated_security_bug"] = agent.simulated_security_bug
         call = await calls.add(run_id=run.id, scenario_id=scenario.id, scenario_snapshot=snapshot)
@@ -376,7 +383,7 @@ async def create_run(
     scenarios *= body.repeat
     cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
     durations = [min(cap_ms, scenario.max_length_seconds * 1000) for scenario in scenarios]
-    estimate = estimate_run(settings, durations, body.budget_cents)
+    estimate = estimate_run(settings, durations, body.budget_cents, agent.channel)
     if workspace is None:
         return estimate
     await admit(session, workspace, agent, estimate, settings, ctx.plan, durations)
@@ -433,6 +440,7 @@ async def cancel_run(id: s.Id, request: Request, session: Session, ctx: Context)
             if call.status not in TERMINAL:
                 if (
                     settings.telephony_mode == "twilio"
+                    and call.scenario_snapshot.get("channel", "voice") == "voice"
                     and call.status in ACTIVE
                     and call.twilio_call_sid
                 ):
@@ -562,7 +570,7 @@ async def test_agent_call(
     workspace = await lock_workspace(session, ctx)
     agent = await require(AgentRepository(session, ctx.workspace_id), id)
     cap_ms = min(body.max_call_duration_ms, MAX_CALL_SECONDS * 1000)
-    estimate = estimate_run(settings, [cap_ms], body.budget_cents)
+    estimate = estimate_run(settings, [cap_ms], body.budget_cents, agent.channel)
     await admit(session, workspace, agent, estimate, settings, ctx.plan, [cap_ms])
     versions = await WorkspaceScopedRepository(session, workspace.id, m.AgentVersion).list(
         m.AgentVersion.agent_id == id

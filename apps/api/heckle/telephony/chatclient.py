@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Literal
 
@@ -10,6 +10,8 @@ import httpx
 
 from heckle.core.config import Settings
 from heckle.core.outbound import ResponseTooLarge, UnsafeTarget, pinned_post, resolve_target
+from heckle.core.secrets import decrypt_secret
+from heckle.domain import models as m
 
 CHAT_TIMEOUT_SECONDS = 20
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -23,7 +25,7 @@ class ChatEndpoint:
     url: str
     format: str
     model: str | None = None
-    auth_header: str | None = None
+    auth_header: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,15 @@ class ChatError(Exception):
     @property
     def retryable(self) -> bool:
         return self.kind == "connect" or (self.status is not None and self.status >= 500)
+
+
+def chat_endpoint(settings: Settings, agent: m.Agent) -> ChatEndpoint:
+    """The chatbot target with its saved key decrypted. Never log or return the result."""
+    assert agent.chat_url is not None and agent.chat_format is not None
+    auth = (
+        decrypt_secret(settings, agent.chat_auth_encrypted) if agent.chat_auth_encrypted else None
+    )
+    return ChatEndpoint(agent.chat_url, agent.chat_format, agent.chat_model, auth)
 
 
 def request_body(

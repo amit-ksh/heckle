@@ -283,7 +283,11 @@ async def record_provider_status(
             queue=queue,
             settings=settings,
         )
-        if settings.telephony_mode == "twilio" and call.ended_at is not None:
+        if (
+            settings.telephony_mode == "twilio"
+            and call.scenario_snapshot.get("channel", "voice") == "voice"
+            and call.ended_at is not None
+        ):
             await meter_telephony(session, redis, call, settings)
 
 
