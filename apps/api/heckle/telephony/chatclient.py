@@ -92,7 +92,12 @@ async def send_chat(
     session_id: str,
 ) -> ChatReply:
     body = json.dumps(request_body(endpoint, messages, session_id)).encode()
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        # A compressed reply could expand past the size limit in one chunk.
+        "Accept-Encoding": "identity",
+    }
     if endpoint.auth_header:
         headers["Authorization"] = endpoint.auth_header
     started = perf_counter()

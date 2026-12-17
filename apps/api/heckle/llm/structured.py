@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Awaitable, Callable
 from math import ceil, floor, isfinite
 from typing import Any
 
@@ -16,6 +17,8 @@ _ENUM_DEFAULTS = {
     VerdictOutcome.__name__: VerdictOutcome.INCONCLUSIVE.value,
 }
 _SCHEMA_DEPTH = 6
+_ID = re.compile(r"\b([a-z]{2,4})_[0-9A-HJKMNP-TV-Z]{26}\b")
+_MAX_REPORTED_ERRORS = 5
 _FENCE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
 
 
@@ -117,3 +120,54 @@ def validate_output[T: BaseModel](schema: type[T], value: object) -> T:
         return schema.model_validate(repair_output(value, schema.model_json_schema()))
     except ValidationError as exc:
         raise LLMRefusal("invalid_output") from exc
+
+
+def shorten_ids(prompt: str) -> tuple[str, dict[str, str]]:
+    """Swap 26-character ids for short ones: models miscopy long ids, above all runs of zeros."""
+    short: dict[str, str] = {}
+
+    def replace(match: re.Match[str]) -> str:
+        return short.setdefault(match[0], f"{match[1]}_{len(short) + 1}")
+
+    prompt = _ID.sub(replace, prompt)
+    return prompt, {alias: full for full, alias in short.items()}
+
+
+def restore_ids(value: object, ids: dict[str, str]) -> object:
+    if isinstance(value, str):
+        if value in ids:
+            return ids[value]
+        if value[:1] in ("[", "{"):
+            try:
+                return restore_ids(json.loads(value), ids)
+            except json.JSONDecodeError:
+                return value
+        return value
+    if isinstance(value, list):
+        return [restore_ids(item, ids) for item in value]
+    if isinstance(value, dict):
+        return {key: restore_ids(item, ids) for key, item in value.items()}
+    return value
+
+
+def _problems(error: ValidationError) -> str:
+    # Field paths and rules only: the rejected values stay out of the follow-up.
+    return "; ".join(
+        f"{'.'.join(map(str, item['loc'])) or 'result'}: {item['msg']}"
+        for item in error.errors(include_input=False, include_url=False)[:_MAX_REPORTED_ERRORS]
+    )
+
+
+async def request_output[T: BaseModel](
+    schema: type[T], prompt: str, ask: Callable[[str], Awaitable[object]]
+) -> T:
+    """Ask for a structured result, allowing one corrected attempt if it breaks the schema."""
+    prompt, ids = shorten_ids(prompt)
+    try:
+        return validate_output(schema, restore_ids(await ask(prompt), ids))
+    except LLMRefusal as exc:
+        if not isinstance(exc.__cause__, ValidationError):
+            raise
+        problems = _problems(exc.__cause__)
+    follow_up = f"{prompt}\n\nYour last answer was rejected. Fix these problems: {problems}"
+    return validate_output(schema, restore_ids(await ask(follow_up), ids))

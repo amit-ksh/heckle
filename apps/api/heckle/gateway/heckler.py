@@ -371,6 +371,15 @@ class ProfileHeckler(Heckler):
         )
         self.legacy_fake = self.legacy and isinstance(llm, FakeLLMClient)
 
+    async def _turn(
+        self, speaker: str, text: str, start_ms: int, end_ms: int, *, beat: str | None = None
+    ) -> None:
+        # A typed message happens when it is sent. Counting the time spent composing it would
+        # start it at the same instant as the reply before it, which makes citations ambiguous.
+        await super()._turn(
+            speaker, text, end_ms if self.channel == "chat" else start_ms, end_ms, beat=beat
+        )
+
     # ---- beat planning (program-owned) -------------------------------------------------
 
     def _unapplied(self) -> list[TruthFact]:

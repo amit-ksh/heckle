@@ -144,6 +144,15 @@ async def test_private_addresses_refused_when_saved_and_when_sent(api, chatbot, 
     assert chatbot.seen == []
 
 
+@pytest.mark.parametrize("header", ["Bearer a\nX-Evil: 1", "Bearer caf\u00e9"])
+async def test_auth_header_must_be_one_plain_line(api, chatbot, header):
+    client, headers, *_ = api
+    response = await client.post("/agents", headers=headers(), json=chat_agent(auth_header=header))
+    assert response.status_code == 422
+    assert "plain characters" in response.json()["error"]["message"]
+    assert "Bearer" not in response.text
+
+
 async def test_auth_header_is_write_only(api, chatbot, sessions):
     client, headers, _, settings = api
     auth = headers()
@@ -676,6 +685,8 @@ async def test_chat_session_speaks_first_with_chat_wording_and_no_interruptions(
     assert sid.startswith("chat_")
     await asyncio.wait_for(provider.sessions[sid], 20)
     assert statuses == ["initiated", "in-progress", "completed"]
+    turns = [event.data for event in events if event.type == "turn"]
+    assert turns and all(turn["start_ms"] == turn["end_ms"] for turn in turns)
     turns = [e.data for e in events if e.type == "turn"]
     assert turns[0]["speaker"] == "heckler"
     assert turns[0]["text"] == "Hi, I'd like a cleaning on Tuesday at 3 PM."

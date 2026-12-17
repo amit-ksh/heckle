@@ -166,6 +166,33 @@ async def test_structured_decodes_nested_values_sent_as_json_text(provider):
     assert len(sent) == 1
 
 
+async def test_structured_uses_short_ids_and_restores_them(provider):
+    class Pick(BaseModel):
+        heckler_id: str
+        others: list[str]
+
+    first, second = "hkl_" + "0" * 25 + "1", "trn_" + "0" * 25 + "2"
+    client, sent = provider(
+        message(arguments=json.dumps({"heckler_id": "hkl_1", "others": '["trn_2", "new"]'}))
+    )
+    picked = await client.structured(f"Use {first}, not {second}; repeat {first}", Pick)
+    assert (picked.heckler_id, picked.others) == (first, [second, "new"])
+    assert body(sent[0])["messages"][-1]["content"] == "Use hkl_1, not trn_2; repeat hkl_1"
+
+
+async def test_structured_gets_one_corrected_attempt(provider):
+    bad = message(arguments='{"result": "private words"}')
+    client, sent = provider(bad, message(arguments='{"result": 5}'))
+    assert (await client.structured("Check", Result)).result == 5
+    follow_up = body(sent[1])["messages"][-1]["content"]
+    assert "result: " in follow_up and "private words" not in follow_up
+
+    client, sent = provider(bad, bad)
+    with pytest.raises(LLMRefusal):
+        await client.structured("Check", Result)
+    assert len(sent) == 2
+
+
 async def test_structured_rejects_unusable_output(provider):
     client, _ = provider(message(content="sorry"), message(content="still no"))
     with pytest.raises(LLMRefusal) as refusal:

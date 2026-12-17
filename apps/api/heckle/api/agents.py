@@ -64,6 +64,12 @@ async def chat_fields(
     }
     if "auth_header" in target.model_fields_set:
         header = target.auth_header.get_secret_value().strip() if target.auth_header else ""
+        if not (header.isascii() and header.isprintable()):
+            raise ApiError(
+                422,
+                "validation_error",
+                "The Authorization header can only use plain characters, on one line",
+            )
         try:
             fields["chat_auth_encrypted"] = encrypt_secret(settings, header) if header else None
         except SecretsUnavailable as exc:

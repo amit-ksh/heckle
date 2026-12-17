@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
-from heckle.llm.structured import json_from_text, serving_schema, validate_output
+from heckle.llm.structured import json_from_text, request_output, serving_schema
 from heckle.llm.usage import TokenUsage, llm_request
 
 _BLOCKED_STOPS = {"content_filtered", "guardrail_intervened"}
@@ -162,26 +162,30 @@ class BedrockLLMClient:
             ],
             "toolChoice": {"tool": {"name": _TOOL_NAME}},
         }
-        with llm_request("bedrock", model, "smart") as usage:
-            tool_input: object | None = None
-            try:
-                response = await self._converse(_request(model, prompt, system, tool_config), usage)
-                for block in _blocks(response):
-                    if isinstance(block.get("toolUse"), dict):
-                        tool_input = block["toolUse"].get("input")
-                        break
-            except ClientError as exc:
-                if not _is_validation_error(exc):
-                    raise
-            if tool_input is None:
-                text = await self._complete(
-                    f"{prompt}\n\nReturn only JSON matching this schema:\n"
-                    f"{json.dumps(full_schema)}",
+
+        async def ask(text: str) -> object:
+            with llm_request("bedrock", model, "smart") as usage:
+                try:
+                    response = await self._converse(
+                        _request(model, text, system, tool_config), usage
+                    )
+                    for block in _blocks(response):
+                        if isinstance(block.get("toolUse"), dict):
+                            if (tool_input := block["toolUse"].get("input")) is not None:
+                                return tool_input
+                            break
+                except ClientError as exc:
+                    if not _is_validation_error(exc):
+                        raise
+                reply = await self._complete(
+                    f"{text}\n\nReturn only JSON matching this schema:\n"
+                    f"{json.dumps(serving_schema(full_schema))}",
                     system,
                     usage,
                 )
                 try:
-                    tool_input = json_from_text(text)
+                    return json_from_text(reply)
                 except json.JSONDecodeError as exc:
                     raise LLMRefusal("invalid_output") from exc
-        return validate_output(schema, tool_input)
+
+        return await request_output(schema, prompt, ask)

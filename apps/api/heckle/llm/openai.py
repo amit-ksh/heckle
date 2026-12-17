@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
-from heckle.llm.structured import json_from_text, serving_schema, validate_output
+from heckle.llm.structured import json_from_text, request_output, serving_schema
 from heckle.llm.usage import TokenUsage, llm_request
 
 _TOOL_NAME = "submit_result"
@@ -153,33 +153,36 @@ class OpenAILLMClient:
                 "parameters": serving_schema(full_schema),
             },
         }
-        with llm_request("openai", self.settings.llm_smart_model, "smart") as usage:
-            output: object | None = None
-            try:
-                message = await self._message(
-                    prompt,
-                    system,
-                    usage,
-                    tools=[tool],
-                    tool_choice={"type": "function", "function": {"name": _TOOL_NAME}},
-                )
-                calls = message.get("tool_calls") or []
-                raw = calls[0]["function"]["arguments"] if calls else message.get("content")
-                output = json_from_text(raw) if isinstance(raw, str) else raw
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code not in _UNSUPPORTED:
-                    raise
-            except json.JSONDecodeError:
-                pass
-            if output is None:
-                text = await self._complete(
-                    f"{prompt}\n\nReturn only JSON matching this schema:\n"
-                    f"{json.dumps(full_schema)}",
+
+        async def ask(text: str) -> object:
+            with llm_request("openai", self.settings.llm_smart_model, "smart") as usage:
+                try:
+                    message = await self._message(
+                        text,
+                        system,
+                        usage,
+                        tools=[tool],
+                        tool_choice={"type": "function", "function": {"name": _TOOL_NAME}},
+                    )
+                    calls = message.get("tool_calls") or []
+                    raw = calls[0]["function"]["arguments"] if calls else message.get("content")
+                    output: object = json_from_text(raw) if isinstance(raw, str) else raw
+                    if output is not None:
+                        return output
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in _UNSUPPORTED:
+                        raise
+                except json.JSONDecodeError:
+                    pass
+                reply = await self._complete(
+                    f"{text}\n\nReturn only JSON matching this schema:\n"
+                    f"{json.dumps(serving_schema(full_schema))}",
                     system,
                     usage,
                 )
                 try:
-                    output = json_from_text(text)
+                    return json_from_text(reply)
                 except json.JSONDecodeError as exc:
                     raise LLMRefusal("invalid_output") from exc
-        return validate_output(schema, output)
+
+        return await request_output(schema, prompt, ask)
