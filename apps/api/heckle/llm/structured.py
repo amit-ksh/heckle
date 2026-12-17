@@ -69,6 +69,12 @@ def repair_output(value: object, schema: dict[str, Any]) -> object:
             non_null = [option for option in options if option.get("type") != "null"]
             if value is not None and len(non_null) == 1 and len(options) != 1:
                 return repair(value, non_null[0] | {"default": node.get("default")})
+        # Some models send a nested list or object as a JSON string.
+        if isinstance(value, str) and node.get("type") in ("array", "object"):
+            try:
+                value = json.loads(value)
+            except json.JSONDecodeError:
+                return value
         if options := node.get("enum", [node["const"]] if "const" in node else []):
             if isinstance(value, str) and value not in options:
                 return node.get("default", _ENUM_DEFAULTS.get(node.get("title", ""), value))

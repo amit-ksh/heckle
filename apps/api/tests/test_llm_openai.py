@@ -157,6 +157,15 @@ async def test_structured_falls_back_to_json_text(provider, first):
     assert "matching this schema" in body(sent[1])["messages"][-1]["content"]
 
 
+async def test_structured_decodes_nested_values_sent_as_json_text(provider):
+    class Nested(BaseModel):
+        items: list[Result]
+
+    client, sent = provider(message(arguments=json.dumps({"items": '[{"result": 4}]'})))
+    assert (await client.structured("Check", Nested)).items[0].result == 4
+    assert len(sent) == 1
+
+
 async def test_structured_rejects_unusable_output(provider):
     client, _ = provider(message(content="sorry"), message(content="still no"))
     with pytest.raises(LLMRefusal) as refusal:
