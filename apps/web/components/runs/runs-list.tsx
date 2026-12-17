@@ -10,6 +10,7 @@ import { QueryState } from "@/components/shell/query-state";
 import type { Schemas } from "@/lib/api/client";
 import { useGetWorkspaceStats, useListGauntlets, useListRuns } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
+import { ChannelLabel } from "@/components/shell/channel-label";
 import { runLabel, startedLabel } from "./format";
 
 type S = Schemas;
@@ -128,7 +129,9 @@ function Table({ runs }: { runs: S["RunSummary"][] }) {
                     <td className="hk-table__num">
                       <Link href={`/runs/${r.id}`} className="hk-link" onClick={(e) => e.stopPropagation()}>{runLabel(r.number)}</Link>
                     </td>
-                    <td className="hk-table__scn">{r.agent_name}</td>
+                    <td className="hk-table__scn">
+                      {r.agent_name} <ChannelLabel channel={r.channel} />
+                    </td>
                     <td>
                       <Badge tone="lime">{r.agent_version_label}</Badge>
                     </td>

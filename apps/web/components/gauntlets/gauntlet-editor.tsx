@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Field, Icon } from "@heckle/ui";
 import { usePermissions } from "@/lib/auth/permissions";
 import { api, ApiError, unwrap, type Schemas } from "@/lib/api/client";
-import { qk, useCreateScenario, useDeleteScenario, useGetGauntlet, useListHecklers, useUpdateGauntlet } from "@/lib/api/hooks";
+import { qk, useCreateScenario, useDeleteScenario, useGetAgent, useGetGauntlet, useListHecklers, useUpdateGauntlet } from "@/lib/api/hooks";
 import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
 import { EmptyState } from "@/components/shell/empty-state";
@@ -70,6 +70,7 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
   const createScenario = useCreateScenario(gauntlet.id);
   const deleteScenario = useDeleteScenario();
   const updateGauntlet = useUpdateGauntlet(gauntlet.id);
+  const agent = useGetAgent(gauntlet.agent_id);
 
   const [base, setBase] = useState<Gauntlet>(gauntlet);
   const [draft, setDraft] = useState<Draft>(() => toDraft(gauntlet));
@@ -292,6 +293,7 @@ function Editor({ gauntlet }: { gauntlet: Gauntlet }) {
               canRegenerate={!isNew(s) && !changed.has(s.id) && !saving}
               onRegenerated={regenerated}
               readOnly={!mayEdit}
+              chat={agent.data?.channel === "chat"}
             />
           ))}
         </ul>

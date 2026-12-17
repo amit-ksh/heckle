@@ -13,6 +13,7 @@ import { useCancelRun, useCreateReportCard, useGetGauntlet, useGetRun } from "@/
 import { callState, claimsLabel, formatDuration, runState } from "@/lib/api/map";
 import { formatMs, isFinished, money, startedTime } from "./format";
 import { useMediaQuery } from "./use-media-query";
+import { ChannelLabel } from "@/components/shell/channel-label";
 
 type S = Schemas;
 const OPEN = new Set<S["Run"]["status"]>(["queued", "running", "judging"]);
@@ -35,6 +36,8 @@ function RunBody({ run }: { run: S["Run"] }) {
   const [picked, setPicked] = useState<string | undefined>();
 
   const calls = run.calls;
+  const chat = run.channel === "chat";
+  const unit = chat ? "conversation" : "call";
   const total = calls.length;
   const finished = calls.filter(isFinished).length;
   // Run aggregates come from the API, never derived from the calls on screen.
@@ -50,7 +53,7 @@ function RunBody({ run }: { run: S["Run"] }) {
     run.status === "judging"
       ? `Judging ${finished} of ${total}`
       : run.status === "running"
-        ? `Calling ${finished} of ${total} finished`
+        ? `${chat ? "Chatting" : "Calling"} ${finished} of ${total} finished`
         : run.status === "queued"
           ? "Queued"
           : undefined;
@@ -84,13 +87,14 @@ function RunBody({ run }: { run: S["Run"] }) {
           <div className="rv__titlerow">
             <h1 className="rv__title">{run.agent_name}</h1>
             <Badge tone="lime">{run.agent_version_label}</Badge>
+            <ChannelLabel channel={run.channel} />
           </div>
           <div className="rv__sub">
             <LiveStatus state={state}>{statusText}</LiveStatus>
             <span className="hk-mono">
               {[
                 gauntlet.data ? `Gauntlet: ${gauntlet.data.name}` : run.gauntlet_id ? "Gauntlet" : "Single scenario",
-                `${total} ${total === 1 ? "call" : "calls"}`,
+                `${total} ${total === 1 ? unit : `${unit}s`}`,
                 `started ${startedTime(run.created_at)}`,
                 `cost ${money(run.actual_cost_cents)} of ${money(run.budget_cents)}`,
               ].join(" · ")}
@@ -115,7 +119,7 @@ function RunBody({ run }: { run: S["Run"] }) {
       <p className="hk-mono live-note" role="status">
         {live
           ? stream.state === "open"
-            ? `Live · ${stream.progress ? `${stream.progress.completed} of ${stream.progress.total}` : `${finished} of ${total}`} calls finished`
+            ? `Live · ${stream.progress ? `${stream.progress.completed} of ${stream.progress.total}` : `${finished} of ${total}`} ${chat ? "conversations" : "calls"} finished`
             : stream.state === "reconnecting"
               ? "Reconnecting to the live stream…"
               : "Connecting to the live stream…"
@@ -136,7 +140,7 @@ function RunBody({ run }: { run: S["Run"] }) {
           value={rate ?? "—"}
           unit={rate != null ? "%" : undefined}
           countUp
-          delta={judged ? `${passed} of ${judged} judged calls` : "Waiting for verdicts"}
+          delta={judged ? `${passed} of ${judged} judged ${unit}s` : "Waiting for verdicts"}
           deltaTone={rate != null && rate >= 50 ? "pass" : undefined}
         />
         <StatTile
@@ -144,7 +148,7 @@ function RunBody({ run }: { run: S["Run"] }) {
           index="002"
           value={contradicted}
           countUp
-          delta={contradicted ? `${failedCount} failing ${failedCount === 1 ? "call" : "calls"}` : "None so far"}
+          delta={contradicted ? `${failedCount} failing ${failedCount === 1 ? unit : `${unit}s`}` : "None so far"}
           deltaTone={contradicted ? "fail" : undefined}
         />
         <StatTile
@@ -156,7 +160,7 @@ function RunBody({ run }: { run: S["Run"] }) {
           delta={run.fixes_verified_count ? "Locked failures now passing" : "Lock a failure, fix it, then verify"}
         />
         <StatTile
-          label="Agent latency p50"
+          label={chat ? "Reply time p50" : "Agent latency p50"}
           index="004"
           value={p50 == null ? "—" : p50 < 100 ? "<0.1" : Number((p50 / 1000).toFixed(1))}
           unit={p50 != null ? "s" : undefined}
@@ -169,9 +173,9 @@ function RunBody({ run }: { run: S["Run"] }) {
       <div className="rv__split">
         <div className="rv__calls">
           <div className="rv__panelhead">
-            <h2 className="rv__h">Calls</h2>
+            <h2 className="rv__h">{chat ? "Conversations" : "Calls"}</h2>
             <Tabs
-              label="Filter calls"
+              label={chat ? "Filter conversations" : "Filter calls"}
               value={filter}
               onChange={setFilter}
               items={[
@@ -192,12 +196,12 @@ function RunBody({ run }: { run: S["Run"] }) {
             />
           ) : (
             <Frame bare className="empty">
-              <p className="rv__none">No failed calls.</p>
+              <p className="rv__none">{chat ? "No failed conversations." : "No failed calls."}</p>
             </Frame>
           )}
         </div>
         {wide && selectedId ? (
-          <aside className="rv__side" aria-label="Call detail">
+          <aside className="rv__side" aria-label={chat ? "Conversation detail" : "Call detail"}>
             <CallDetail key={selectedId} callId={selectedId} embedded />
           </aside>
         ) : null}

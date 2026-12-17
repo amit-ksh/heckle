@@ -4,6 +4,8 @@ import { runLabel } from "@/components/runs/format";
 import { useRouter } from "next/navigation";
 import { Badge, HecklerCard, NumberedCard, RunTable, Severity, type RunRow } from "@heckle/ui";
 import { runState } from "@/lib/api/map";
+import { agentTarget } from "@/lib/chat";
+import { ChannelLabel } from "@/components/shell/channel-label";
 import { useListAgents, useListFindings, useListHecklers, useListRuns } from "@/lib/api/hooks";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
@@ -16,7 +18,7 @@ export function AgentsView() {
     <QueryState query={q}>
       {({ items }) =>
         items.length === 0 ? (
-          <EmptyState icon="phone" title="No agents yet" body="Add the voice agent you want heckled: its phone number and what it should do." />
+          <EmptyState icon="phone" title="No agents yet" body="Add the voice agent or chatbot you want heckled, and what it should do." />
         ) : (
           <ul className="cards" aria-label="Agents">
             {items.map((a, i) => (
@@ -28,7 +30,8 @@ export function AgentsView() {
                   title={a.name}
                   meta={
                     <>
-                      <span className="hk-mono">{a.phone_number}</span>
+                      <ChannelLabel channel={a.channel} />
+                      <span className="hk-mono">{agentTarget(a)}</span>
                       {a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : null}
                     </>
                   }

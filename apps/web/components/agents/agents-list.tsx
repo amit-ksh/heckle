@@ -5,6 +5,8 @@ import { Badge, Button, LiveStatus } from "@heckle/ui";
 import { usePermissions } from "@/lib/auth/permissions";
 import { useListAgents } from "@/lib/api/hooks";
 import { runState } from "@/lib/api/map";
+import { agentTarget } from "@/lib/chat";
+import { ChannelLabel } from "@/components/shell/channel-label";
 import { EmptyState } from "@/components/shell/empty-state";
 import { QueryState } from "@/components/shell/query-state";
 import "./agents.css";
@@ -27,7 +29,7 @@ export function AgentsList() {
     <QueryState query={agents}>
       {({ items }) =>
         items.length === 0 ? (
-          <EmptyState icon="phone" title="No agents yet" body="Add the voice agent you want heckled: its phone number and what it should do." action={{ label: "Add an agent", href: "/agents/new" }} />
+          <EmptyState icon="phone" title="No agents yet" body="Add the voice agent or chatbot you want heckled, and what it should do." action={{ label: "Add an agent", href: "/agents/new" }} />
         ) : (
           <ul className="agents-list" aria-label="Agents">
             {items.map((a) => {
@@ -40,7 +42,10 @@ export function AgentsList() {
                     </h2>
                     <p className="agent-row__desc">{a.description}</p>
                   </div>
-                  <span className="hk-mono">{a.phone_number}</span>
+                  <span className="agent-row__target">
+                    <ChannelLabel channel={a.channel} />
+                    <span className="hk-mono">{agentTarget(a)}</span>
+                  </span>
                   <span>{a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : <Badge>No version</Badge>}</span>
                   <span aria-label="Latest run">{last ? (
                       <Link href={`/runs/${last.id}`} className="agent-row__last">
