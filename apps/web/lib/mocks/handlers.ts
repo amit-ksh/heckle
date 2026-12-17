@@ -323,14 +323,31 @@ const currentWorkspace = (request: Request): S["WorkspaceView"] => ({
 });
 
 /** B22 mock state: workspaces, members and invites created in the app. */
-let createdWorkspaces: { id: string; name: string; personal: boolean }[] = [];
+/** Kept for the browser session, so a workspace you create survives a reload. */
+const MOCK_WORKSPACES_KEY = "heckle-mock-workspaces";
+type MockWorkspace = { id: string; name: string; personal: boolean };
+function loadWorkspaces(): MockWorkspace[] {
+  try {
+    return JSON.parse(globalThis.sessionStorage?.getItem(MOCK_WORKSPACES_KEY) ?? "[]") as MockWorkspace[];
+  } catch {
+    return [];
+  }
+}
+function saveWorkspaces(list: MockWorkspace[]): void {
+  createdWorkspaces = list;
+  try {
+    globalThis.sessionStorage?.setItem(MOCK_WORKSPACES_KEY, JSON.stringify(list));
+  } catch {
+    // storage blocked: kept in memory only
+  }
+}
+let createdWorkspaces = loadWorkspaces();
 let memberRoles = new Map<string, S["Role"]>();
 let removedMembers = new Set<string>();
 let invites: S["InviteView"][] = [];
 let revokedInvites = new Set<string>();
 let acceptedInvites = new Set<string>();
 let inviteCount = 0;
-let workspaceCount = 0;
 
 const workspaces = () => [...fx.WORKSPACES, ...createdWorkspaces];
 const summary = (w: { id: string; name: string; personal: boolean }): S["WorkspaceSummary"] => ({ ...w, role: getMockRole(), plan: getMockPlan() });
@@ -363,14 +380,13 @@ const inviteView = (token: string): S["InviteView"] | undefined => invites.find(
 
 /** Test helper: back to the initial state. */
 export const resetMockState = () => {
-  createdWorkspaces = [];
+  saveWorkspaces([]);
   memberRoles = new Map();
   removedMembers = new Set();
   invites = [];
   revokedInvites = new Set();
   acceptedInvites = new Set();
   inviteCount = 0;
-  workspaceCount = 0;
   customHecklers = [];
   heckleCount = 0;
   deletedAgents = new Set();
@@ -729,9 +745,8 @@ export const handlers = [
   http.post(`${B}/workspaces`, async ({ request }) => {
     const body = (await request.json()) as S["WorkspaceCreate"];
     if (!body.name?.trim()) return invalid("Give the workspace a name.", "name");
-    workspaceCount += 1;
-    const created = { id: fx.fixtureId("wsp", 100 + workspaceCount), name: body.name.trim(), personal: false };
-    createdWorkspaces = [...createdWorkspaces, created];
+    const created = { id: fx.fixtureId("wsp", 101 + createdWorkspaces.length), name: body.name.trim(), personal: false };
+    saveWorkspaces([...createdWorkspaces, created]);
     return json(summary(created), 201);
   }),
   http.patch(`${B}/workspace`, async ({ request }) => {
