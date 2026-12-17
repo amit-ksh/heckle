@@ -78,6 +78,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
   const [repeat, setRepeat] = useState(1);
 
   const version = agent.data?.latest_version ?? null;
+  const chat = agent.data?.channel === "chat";
   const budgetCents = Math.round(Number(budget) * 100);
   const maxMs = useMemo(() => Math.max(60_000, ...gauntlet.scenarios.filter((s) => picked.has(s.id)).map((s) => s.max_call_duration_ms)), [gauntlet.scenarios, picked]);
   const valid = !!version && picked.size > 0 && Number.isFinite(budgetCents) && budgetCents > 0;
@@ -173,7 +174,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
                     </option>
                   ))}
                 </select>
-                <span className="hk-field__hint">Calls per scenario. More passes show how consistent the agent is.</span>
+                <span className="hk-field__hint">{chat ? "Conversations" : "Calls"} per scenario. More passes show how consistent the agent is.</span>
               </div>
               <Field
                 label="Budget (USD)"
@@ -231,7 +232,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
                   <dd>{money(est.estimated_cost_cents)}</dd>
                 </div>
                 <div>
-                  <dt>Calls</dt>
+                  <dt>{chat ? "Conversations" : "Calls"}</dt>
                   <dd>{est.call_count}</dd>
                 </div>
                 <div>
@@ -256,7 +257,7 @@ function Form({ gauntlet }: { gauntlet: S["Gauntlet"] }) {
             Cancel
           </Button>
         </div>
-        <Eyebrow>Heckle only calls numbers you own or have permission to test.</Eyebrow>
+        <Eyebrow>{chat ? "Heckle only messages endpoints you own or have permission to test." : "Heckle only calls numbers you own or have permission to test."}</Eyebrow>
       </aside>
     </div>
   );

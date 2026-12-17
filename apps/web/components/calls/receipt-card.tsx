@@ -21,10 +21,13 @@ interface Props {
   open?: boolean;
   lockedId?: string;
   onLocked: (test: S["LockedTest"]) => void;
+  /** A chatbot conversation: speakers read "Chatbot" and "User". */
+  chat?: boolean;
 }
 
 /** One claim as a Receipt, with Not a bug (reason required) and Lock it. */
-export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }: Props) {
+export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked, chat = false }: Props) {
+  const who = (s: "agent" | "heckler" | null | undefined) => (chat ? (s === "heckler" ? "User" : "Chatbot") : speakerLabel(s));
   const turn = turns.find((t) => t.id === claim.turn_id);
   const contradicted = claim.outcome === "contradicted";
   const security = isSecurityCategory(claim.type);
@@ -47,7 +50,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
 
   const evidence = claim.receipt.evidence.map((e) => {
     const t = turns.find((x) => x.id === e.turn_id);
-    return { time: clock(e.offset_ms), who: speakerLabel(e.speaker ?? t?.speaker), text: e.quote };
+    return { time: clock(e.offset_ms), who: who(e.speaker ?? t?.speaker), text: e.quote };
   });
 
   function submitNotABug() {
@@ -96,7 +99,7 @@ export function ReceiptCard({ claim, turns, finding, open, lockedId, onLocked }:
         severity={claim.severity ?? undefined}
         animate={animate}
         claim={claim.text}
-        speaker={speakerLabel(turn?.speaker)}
+        speaker={who(turn?.speaker)}
         time={clock(claim.offset_ms)}
         reason={claim.reasoning}
         evidence={evidence}

@@ -14,6 +14,10 @@ import { PageHeader } from "@/components/shell/page-header";
 import { QueryState } from "@/components/shell/query-state";
 import { ImportsList } from "@/components/imports/imports-list";
 import { VersionCompare } from "@/components/locked/version-compare";
+import { ChannelLabel } from "@/components/shell/channel-label";
+import { agentTarget } from "@/lib/chat";
+import { ChatPanel } from "./chat-panel";
+import { ChatSettings } from "./chat-settings";
 import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
 
@@ -121,6 +125,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
   const latestGauntlet = gauntletList.find((g) => g.generation_status === "ready")?.id;
   const { can, why } = usePermissions();
   const mayEdit = can("tester");
+  const chat = a.channel === "chat";
   return (
           <>
             <PageHeader
@@ -130,7 +135,8 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
               description={a.description}
               actions={
                 <>
-                  <span className="hk-mono">{a.phone_number}</span>
+                  <ChannelLabel channel={a.channel} />
+                  <span className="hk-mono">{agentTarget(a)}</span>
                   {a.latest_version ? <Badge tone="lime">{a.latest_version.label}</Badge> : null}
                   {mayEdit ? (
                     <Button as={Link} href={latestGauntlet ? `/runs/new?gauntlet=${latestGauntlet}` : `/runs/new?agent=${a.id}`} variant="primary" arrow>
@@ -143,7 +149,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
             />
             {!a.authorisation ? (
               <div className="notice" role="status">
-                <p>This number isn&apos;t authorised for test calls yet. Finish the Authorise step before starting a run.</p>
+                <p>{chat ? "This endpoint isn't authorised for test messages yet. Finish the Authorise step before starting a run." : "This number isn't authorised for test calls yet. Finish the Authorise step before starting a run."}</p>
               </div>
             ) : (
               <p className="live-note">
@@ -151,6 +157,22 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
               </p>
             )}
             <div className="detail">
+              {chat ? (
+                <>
+                  <Frame className="step" ticks={false}>
+                    <Eyebrow index="007">Try it yourself</Eyebrow>
+                    <div style={{ marginTop: "var(--space-4)" }}>
+                      <ChatPanel agent={a} enabled={mayEdit && !!a.authorisation} why={!mayEdit ? why("tester") : undefined} />
+                    </div>
+                  </Frame>
+                  <Frame className="step" ticks={false}>
+                    <Eyebrow index="008">Chatbot settings</Eyebrow>
+                    <div style={{ marginTop: "var(--space-4)" }}>
+                      {mayEdit ? <ChatSettings key={`${a.chat?.url}|${a.chat?.format}|${a.chat?.model}|${a.chat?.has_auth}`} agent={a} /> : <p className="muted">Only testers and admins can change these.</p>}
+                    </div>
+                  </Frame>
+                </>
+              ) : null}
               <Frame className="step" ticks={false}>
                 <Eyebrow index="002">Versions</Eyebrow>
                 <div className="stack" style={{ marginTop: "var(--space-4)" }}>
@@ -189,7 +211,7 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                       {gauntletList.map((g) => (
                         <li key={g.id}>
                           <Link href={`/gauntlets/${g.id}`}>{g.name}</Link>
-                          <span className="muted">{g.scenarios.length} scenarios</span>
+                          <span className="muted">{g.scenarios.length} {g.scenarios.length === 1 ? "scenario" : "scenarios"}</span>
                         </li>
                       ))}
                     </ul>
@@ -199,12 +221,14 @@ function Body({ agent: a, agentRuns, runs }: { agent: Schemas["Agent"]; agentRun
                   {mayEdit ? <GenerateGauntlet agentId={a.id} variant="secondary" label="Generate a gauntlet" /> : null}
                 </div>
               </Frame>
+              {chat ? null : (
               <Frame className="step" ticks={false}>
                 <Eyebrow index="006">Imported calls</Eyebrow>
                 <div style={{ marginTop: "var(--space-4)" }}>
                   <ImportsList agentId={a.id} />
                 </div>
               </Frame>
+              )}
               <Frame className="step" ticks={false} style={{ gridColumn: "1 / -1" }}>
                 <Eyebrow index="004">Recent runs</Eyebrow>
                 <div style={{ marginTop: "var(--space-4)" }}>

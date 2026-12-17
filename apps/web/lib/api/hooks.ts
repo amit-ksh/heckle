@@ -259,6 +259,13 @@ export function useTestAgentCall(agentId: string) {
   });
 }
 
+export function useSendAgentChatMessage(agentId: string) {
+  // Nothing is cached: the conversation lives only in the chat panel's state.
+  return useMutation({
+    mutationFn: (body: S["ChatMessageRequest"]) => unwrap(api.POST("/agents/{id}/chat-message", { ...idParam(agentId), body })),
+  });
+}
+
 export function useUpdateGauntlet(id: string) {
   const qc = useQueryClient();
   return useMutation({

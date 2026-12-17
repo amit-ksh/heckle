@@ -11,7 +11,7 @@ export default function AgentsPage() {
         index="001"
         eyebrow="Test"
         title="Agents"
-        description="The voice agents you point Heckle at."
+        description="The voice agents and chatbots you point Heckle at."
         actions={<AddAgentButton />}
       />
       <AgentsList />

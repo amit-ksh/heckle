@@ -9,7 +9,7 @@ import { SiteNav } from "@/components/marketing/site-nav";
 import "./landing.css";
 
 const TITLE = "Heckle — Get heckled before your customers do";
-const DESCRIPTION = "Heckle sends AI callers to break your voice agent, then proves every failure with receipts.";
+const DESCRIPTION = "Heckle sends AI callers to break your voice agents and chatbots, then proves every failure with receipts.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
 };
 
 const STEPS = [
-  { index: "001", eyebrow: "Point", icon: "phone", title: "Point at a number", body: "Your agent's phone number and what it should do. No SDK." },
+  { index: "001", eyebrow: "Point", icon: "phone", title: "Point at a number or endpoint", body: "A phone number or a chatbot URL, and what it should do. No SDK." },
   { index: "002", eyebrow: "Heckle", icon: "users", title: "Callers that break it", body: "Hecklers interrupt, change their minds and push back." },
   { index: "003", eyebrow: "Receipt", icon: "report", title: "Proof from the call", body: "Every claim checked against what the caller really said." },
   { index: "004", eyebrow: "Lock", icon: "lock", title: "Lock it", body: "One click turns a failure into a regression test." },
@@ -40,7 +40,7 @@ export default function LandingPage() {
                 Get heckled <span className="hk-serif">before</span> your customers do.
               </h1>
               <p className="lp-sub">
-                AI callers that interrupt, change their minds and push back on your voice agent, then show you the receipts for every claim it got wrong.
+                AI callers that interrupt, change their minds and push back on your voice agent or chatbot, then show you the receipts for every claim it got wrong.
               </p>
               <div className="hk-row">
                 <Button as={Link} href="/get-heckled" variant="primary" size="l" arrow>
@@ -61,7 +61,7 @@ export default function LandingPage() {
               </div>
               <div className="lp-mod">
                 <b>Works with</b>
-                <span>Twilio · Vapi · Retell · LiveKit · Pipecat · any phone number</span>
+                <span>Twilio · Vapi · Retell · LiveKit · Pipecat · any phone number · any chatbot API</span>
               </div>
               <div className="lp-mod">
                 <LiveStatus state="in-call">
@@ -70,7 +70,7 @@ export default function LandingPage() {
               </div>
               <div className="lp-mod">
                 <Icon name="lock" size={14} />
-                Owned numbers only
+                Owned numbers and endpoints only
               </div>
             </div>
           </Frame>

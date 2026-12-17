@@ -11,7 +11,7 @@ const mono = Geist_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: 
 
 export const metadata: Metadata = {
   title: { default: "Heckle", template: "%s · Heckle" },
-  description: "Heckle sends AI callers to break your voice agent, then proves every failure with receipts.",
+  description: "Heckle sends AI callers to break your voice agents and chatbots, then proves every failure with receipts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Eyebrow, Frame, Highlight, Severity, Tabs, TranscriptTurn, Verdict, type Outcome } from "@heckle/ui";
 import { useGetCall, useListFindings } from "@/lib/api/hooks";
 import type { Schemas } from "@/lib/api/client";
+import { ChannelLabel } from "@/components/shell/channel-label";
 import { QueryState } from "@/components/shell/query-state";
 import { clock, formatMs, money, severityRank } from "@/components/runs/format";
 import { Player, type MarkerLink } from "./player";
@@ -15,6 +16,7 @@ import { qk } from "@/lib/api/hooks";
 
 type S = Schemas;
 type TabId = "receipts" | "transcript" | "timeline" | "audio";
+const NOUN = { voice: "Call", chat: "Conversation" } as const;
 
 interface Props {
   callId: string;
@@ -164,17 +166,20 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
   );
 
   const counts = call.claim_counts;
+  const chat = call.channel === "chat";
+  const noun = NOUN[call.channel];
   return (
-    <section className={`cd${embedded ? " cd--embedded" : ""}`} aria-label={`Call: ${call.scenario_title}`}>
+    <section className={`cd${embedded ? " cd--embedded" : ""}`} aria-label={`${noun}: ${call.scenario_title}`}>
       <header className="cd__head">
         <Eyebrow>{call.heckler_name}</Eyebrow>
+        <ChannelLabel channel={call.channel} />
         {embedded ? <h2 className="cd__title">{call.scenario_title}</h2> : <h1 className="cd__title cd__title--page">{call.scenario_title}</h1>}
         <div className="cd__meta">
           {call.verdict ? <Verdict outcome={call.verdict as Outcome} /> : <Badge>{call.status.replace(/_/g, " ")}</Badge>}
           <span className="hk-mono">{`${counts.contradicted} contradicted · ${counts.unverified} unverified · ${counts.consistent} consistent`}</span>
           {embedded ? (
             <Link className="hk-link cd__open" href={`/runs/${call.run_id}/calls/${call.id}`}>
-              Open full call
+              {chat ? "Open full conversation" : "Open full call"}
             </Link>
           ) : null}
         </div>
@@ -182,14 +187,14 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
       </header>
 
       <Tabs
-        label="Call detail"
+        label={`${noun} detail`}
         value={tab}
         onChange={(id) => setTab(id as TabId)}
         items={[
           { id: "receipts", label: "Receipts", count: call.claims.length },
           { id: "transcript", label: "Transcript" },
           { id: "timeline", label: "Timeline" },
-          { id: "audio", label: "Audio" },
+          ...(chat ? [] : [{ id: "audio", label: "Audio" }]),
         ]}
       />
 
@@ -218,19 +223,20 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
                   open={openReceipt === c.receipt.id}
                   lockedId={locked[c.receipt.id]}
                   onLocked={onLocked(c)}
+                  chat={chat}
                 />
               ))}
             </div>
           ) : (
             <Frame bare className="cd__empty">
-              <p>{call.status === "done" ? "No claims were checked in this call." : "Receipts appear once the call has been judged."}</p>
+              <p>{call.status === "done" ? `No claims were checked in this ${noun.toLowerCase()}.` : `Receipts appear once the ${noun.toLowerCase()} has been judged.`}</p>
             </Frame>
           )
         ) : null}
 
         {tab === "transcript" ? (
           <div className="cd__stack">
-            {player}
+            {chat ? null : player}
             {call.turns.length ? (
               <div className="cd__transcript" role="list" aria-label="Transcript">
                 {call.turns.map((t) => (
@@ -254,7 +260,7 @@ function CallBody({ call, initialReceiptId, embedded }: { call: S["Call"]; initi
 
         {tab === "timeline" ? <Timeline call={call} durationMs={durationMs} /> : null}
 
-        {tab === "audio" ? (
+        {tab === "audio" && !chat ? (
           <div className="cd__stack">
             {player}
             <p className="cd__muted">Click a marker to jump to its receipt or transcript turn. Click the waveform or use the arrow keys to seek.</p>
@@ -282,6 +288,7 @@ function highlighted(text: string, needle: string, tone: "fail" | "lime"): React
 function TurnRow({ turn, call, focused, onSeek }: { turn: S["TranscriptTurn"]; call: S["Call"]; focused: boolean; onSeek: () => void }) {
   const contradicted = call.claims.find((c) => c.turn_id === turn.id && c.outcome === "contradicted");
   const truth = call.truth_ledger.find((t) => t.turn_id === turn.id);
+  const chat = call.channel === "chat";
   const note = contradicted
     ? `Contradicted: ${contradicted.reasoning}`
     : truth
@@ -294,21 +301,25 @@ function TurnRow({ turn, call, focused, onSeek }: { turn: S["TranscriptTurn"]; c
       className={`cd__turn${focused ? " is-focused" : ""}`}
     >
       <div
-        role="button"
-        tabIndex={0}
-        aria-label={`Seek audio to ${clock(turn.start_ms)}`}
+        {...(chat
+          ? {}
+          : {
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `Seek audio to ${clock(turn.start_ms)}`,
+              onClick: onSeek,
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSeek();
+                }
+              },
+            })}
         className="cd__turn-btn"
-        onClick={onSeek}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            onSeek();
-          }
-        }}
       >
         <TranscriptTurn
           speaker={turn.speaker}
-          name={turn.speaker === "heckler" ? call.heckler_name.replace(/^The /, "") : undefined}
+          name={turn.speaker === "heckler" ? call.heckler_name.replace(/^The /, "") : chat ? "Chatbot" : undefined}
           time={clock(turn.start_ms)}
           flagged={!!contradicted}
           note={note}
@@ -325,7 +336,16 @@ const ms = (v: number | null): string => (v != null ? formatMs(v) : "n/a");
 
 function Timeline({ call, durationMs }: { call: S["Call"]; durationMs: number }) {
   const m = call.metrics;
-  const rows: [string, string][] = [
+  const chat = call.channel === "chat";
+  const rows: [string, string][] = chat
+    ? [
+        ["Reply time p50", ms(m.latency_p50_ms)],
+        ["Reply time p95", ms(m.latency_p95_ms)],
+        ["Length", clock(durationMs)],
+        ["Cost", call.actual_cost_cents != null ? money(call.actual_cost_cents) : "n/a"],
+        ["Messages", String(call.turns.length)],
+      ]
+    : [
     ["Latency p50", ms(m.latency_p50_ms)],
     ["Latency p95", ms(m.latency_p95_ms)],
     [
@@ -340,7 +360,7 @@ function Timeline({ call, durationMs }: { call: S["Call"]; durationMs: number })
     ["Turns", String(call.turns.length)],
   ];
   const events = [
-    ...call.turns.map((t) => ({ at: t.start_ms, text: `${t.speaker === "agent" ? "Agent" : "Heckler"}: ${t.text}`, kind: "turn" })),
+    ...call.turns.map((t) => ({ at: t.start_ms, text: `${t.speaker === "agent" ? (chat ? "Chatbot" : "Agent") : "Heckler"}: ${t.text}`, kind: "turn" })),
     ...call.truth_ledger.map((t) => ({ at: t.offset_ms, text: `Truth change: ${t.field} ${t.before ?? "none"} → ${t.after}`, kind: "truth" })),
     ...call.claims.filter((c) => c.outcome !== "consistent").map((c) => ({ at: c.offset_ms, text: `${c.outcome === "contradicted" ? "Contradicted" : "Unverified"} claim: ${c.text}`, kind: "claim" })),
   ].sort((a, b) => a.at - b.at);

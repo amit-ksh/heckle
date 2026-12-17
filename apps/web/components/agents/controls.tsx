@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { forwardRef, useId } from "react";
 import { Icon } from "@heckle/ui";
 
 interface Shared {
@@ -29,11 +29,15 @@ function Wrap({ label, hint, error, id, children }: Shared & { id: string; child
 }
 
 /** Textarea styled like @heckle/ui's Field (the library has no multi-line field). */
-export function TextAreaField({ label, hint, error, rows = 4, ...rest }: Shared & React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export const TextAreaField = forwardRef<HTMLTextAreaElement, Shared & React.TextareaHTMLAttributes<HTMLTextAreaElement>>(function TextAreaField(
+  { label, hint, error, rows = 4, ...rest },
+  ref,
+) {
   const id = useId();
   return (
     <Wrap label={label} hint={hint} error={error} id={id}>
       <textarea
+        ref={ref}
         id={id}
         rows={rows}
         className="hk-input hk-textarea"
@@ -43,7 +47,7 @@ export function TextAreaField({ label, hint, error, rows = 4, ...rest }: Shared 
       />
     </Wrap>
   );
-}
+});
 
 export function SelectField({ label, hint, error, children, ...rest }: Shared & React.SelectHTMLAttributes<HTMLSelectElement>) {
   const id = useId();

@@ -60,9 +60,11 @@ interface Props {
   /** Viewers see the scenario but can't change it. */
   readOnly?: boolean;
   onRegenerated?: (next: Scenario) => void;
+  /** For a chatbot, interruptions have no effect, and the card says so. */
+  chat?: boolean;
 }
 
-export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete, canRegenerate = false, onRegenerated, readOnly = false }: Props) {
+export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, errors = {}, onChange, onToggleEdit, onDelete, canRegenerate = false, onRegenerated, readOnly = false, chat = false }: Props) {
   const heckler = hecklers.find((h) => h.id === s.heckler_id);
   const set = <K extends keyof Scenario>(k: K, v: Scenario[K]) => onChange({ ...s, [k]: v });
   const n = String(index + 1).padStart(3, "0");
@@ -135,7 +137,7 @@ export function ScenarioCard({ scenario: s, index, hecklers, editing, dirty, err
           <div className="stack">
             <Field label="Title" value={s.title} onChange={(e) => set("title", e.target.value)} error={errors.title} />
             <div className="grid-2">
-              <SelectField label="Heckler" value={s.heckler_id} onChange={(e) => set("heckler_id", e.target.value)}>
+              <SelectField label="Heckler" hint={chat ? "Interruptions have no effect in a chatbot conversation." : undefined} value={s.heckler_id} onChange={(e) => set("heckler_id", e.target.value)}>
                 {hecklers.map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name}

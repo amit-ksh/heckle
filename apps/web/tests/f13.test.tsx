@@ -153,11 +153,13 @@ describe("security receipts", () => {
 describe("roles", () => {
   it("hides Start a run from a viewer", async () => {
     wrap(<AgentsList />);
-    expect(await screen.findByRole("link", { name: "Start a run" })).toBeInTheDocument();
+    // One "Start a run" per agent (the mock workspace has a voice agent and a chatbot).
+    const perAgent = (await screen.findAllByRole("link", { name: "Start a run" })).length;
+    expect(perAgent).toBeGreaterThan(0);
     setMockRole("viewer");
     wrap(<AgentsList />);
     await waitFor(() => expect(screen.getAllByRole("link", { name: "Clinic booking line" }).length).toBeGreaterThan(1));
-    await waitFor(() => expect(screen.getAllByRole("link", { name: "Start a run" })).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "Start a run" })).toHaveLength(perAgent));
   });
 
   it("tells a tester to ask an admin when authorising", async () => {

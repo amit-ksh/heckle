@@ -3,17 +3,19 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Badge, Button, CallLoader, Eyebrow, Field, Frame, Icon, Verdict } from "@heckle/ui";
-import { ApiError } from "@/lib/api/client";
+import { ApiError, type Schemas } from "@/lib/api/client";
 import { ForbiddenNotice, requiredRole, usePermissions } from "@/lib/auth/permissions";
 import { useAuthoriseAgent, useCreateAgent, useGetAgentTestCall, useTestAgentCall, useUpdateAgent } from "@/lib/api/hooks";
 import { toE164 } from "@/lib/phone";
 import { RefusalPrompt } from "@/components/billing/upgrade-prompt";
 import { billingRefusal } from "@/lib/billing/refusal";
 import { SelectField, TextAreaField } from "./controls";
+import { ChatTargetFields, validUrl, type ChatFormat } from "./chat-target-fields";
 import { GenerateGauntlet } from "./generate-gauntlet";
 import "./agents.css";
 
 type Kind = "owned" | "permission";
+type Channel = "voice" | "chat";
 const TERMINAL = ["done", "no_answer", "couldnt_connect", "timed_out", "cancelled", "interrupted_by_infra"];
 
 /** Maps contract error codes to the field or notice they belong to. */
@@ -40,12 +42,22 @@ export function NewAgentFlow() {
   const perms = usePermissions();
   const mayAuthorise = perms.can("admin");
 
+  const [channel, setChannel] = useState<Channel>("voice");
+  const chat = channel === "chat";
+  const thing = chat ? "endpoint" : "number";
+
   // Step 1
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [description, setDescription] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [errors, setErrors] = useState<{ name?: string; phone?: string; description?: string }>({});
+  const [chatUrl, setChatUrl] = useState("");
+  const [chatFormat, setChatFormat] = useState<ChatFormat>("openai");
+  const [chatModel, setChatModel] = useState("");
+  // Write-only: lives in form state until the agent is saved, then is cleared. Never shown again.
+  const [authHeader, setAuthHeader] = useState("");
+  const [keySaved, setKeySaved] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; phone?: string; url?: string; description?: string }>({});
   const [step1Error, setStep1Error] = useState<{ code: string; message: string } | null>(null);
   // Step 2
   const [kind, setKind] = useState<Kind>("owned");
@@ -65,7 +77,10 @@ export function NewAgentFlow() {
   function validatePoint() {
     const next: typeof errors = {};
     if (!name.trim()) next.name = "Give the agent a name.";
-    if (!phone.trim()) next.phone = "Enter the agent's phone number.";
+    if (channel === "chat") {
+      if (!chatUrl.trim()) next.url = "Enter the chatbot's endpoint URL.";
+      else if (!validUrl(chatUrl.trim())) next.url = "Use a full URL that starts with https://, e.g. https://bot.example.com/chat.";
+    } else if (!phone.trim()) next.phone = "Enter the agent's phone number.";
     else if (!toE164(phone)) next.phone = "Use international format: a + then the country code and number, e.g. +14155550142.";
     if (!description.trim()) next.description = "Say what the agent does so scenarios can be written for it.";
     setErrors(next);
@@ -76,33 +91,54 @@ export function NewAgentFlow() {
     e.preventDefault();
     setStep1Error(null);
     if (!validatePoint()) return;
-    const body = { name: name.trim(), phone_number: toE164(phone)!, description: description.trim(), prompt: prompt.trim() || null };
-    const done = () => setStep((s) => (s === 1 ? 2 : s));
+    const base = { name: name.trim(), description: description.trim(), prompt: prompt.trim() || null };
+    const chatInput = (): Schemas["ChatTargetInput"] => ({
+      url: chatUrl.trim(),
+      format: chatFormat,
+      model: chatModel.trim() || null,
+      // Omitted when empty so a saved key is kept.
+      ...(authHeader.trim() ? { auth_header: authHeader.trim() } : {}),
+    });
+    // The key is cleared from form state as soon as the request is sent, and the mutation's copy is dropped on success.
+    const sent = () => {
+      if (authHeader.trim()) setKeySaved(true);
+      setAuthHeader("");
+    };
+    const done = (reset: () => void) => () => {
+      reset();
+      setStep((s) => (s === 1 ? 2 : s));
+    };
     const fail = (err: unknown) => {
       const m = codeMessage(err);
-      if (m.code === "blocked_number" || m.code === "validation_error") setErrors((p) => ({ ...p, phone: m.message }));
+      if (m.code === "blocked_number" || m.code === "validation_error") setErrors((p) => (channel === "chat" ? { ...p, url: m.message } : { ...p, phone: m.message }));
       setStep1Error(m);
+      if (channel === "chat" && !agentId) setKeySaved(false);
     };
-    if (agentId) update.mutate({ ...body, phone_region: "US" }, { onSuccess: done, onError: fail });
-    else
+    const chatBody = channel === "chat";
+    if (agentId) {
+      update.mutate(chatBody ? { ...base, chat: chatInput() } : { ...base, phone_number: toE164(phone)!, phone_region: "US" }, { onSuccess: done(update.reset), onError: fail });
+      if (chatBody) sent();
+    } else {
       create.mutate(
-        { ...body, language: "en", phone_region: "US" },
+        chatBody ? { ...base, channel: "chat", chat: chatInput(), language: "en" } : { ...base, channel: "voice", phone_number: toE164(phone)!, language: "en", phone_region: "US" },
         {
           onSuccess: (a) => {
             setAgentId(a.id);
-            done();
+            done(create.reset)();
           },
           onError: fail,
         },
       );
+      if (chatBody) sent();
+    }
   }
 
   function submitAuthorise(e: React.FormEvent) {
     e.preventDefault();
     setStep2Error(null);
     const next: typeof authErrors = {};
-    if (kind === "permission" && !grantor.trim()) next.grantor = "Say who gave you permission to test this number.";
-    if (!ack) next.ack = "Confirm you understand test calls are recorded.";
+    if (kind === "permission" && !grantor.trim()) next.grantor = `Say who gave you permission to test this ${thing}.`;
+    if (!ack) next.ack = chat ? "Confirm you are responsible for having the right to test this endpoint." : "Confirm you understand test calls are recorded.";
     setAuthErrors(next);
     if (Object.keys(next).length) return;
     authorise.mutate(
@@ -122,22 +158,64 @@ export function NewAgentFlow() {
           <Eyebrow index="001">Point</Eyebrow>
           {agentId ? <Badge tone="pass" icon="check">Saved</Badge> : null}
         </div>
-        <form className="step__body" onSubmit={submitPoint} noValidate aria-label="Point Heckle at your agent">
+        <form className="step__body" onSubmit={submitPoint} noValidate aria-label={chat ? "Point Heckle at your chatbot" : "Point Heckle at your agent"}>
+          <fieldset className="group" disabled={!!agentId}>
+            <legend>What do you want to test?</legend>
+            <div className="kind-cards">
+              <label className="choice kind-card">
+                <input type="radio" name="channel" checked={!chat} onChange={() => setChannel("voice")} />
+                <span className="choice__t">Voice agent</span>
+                <span className="choice__d">Heckle phones it, like a customer would.</span>
+              </label>
+              <label className="choice kind-card">
+                <input type="radio" name="channel" checked={chat} onChange={() => setChannel("chat")} />
+                <span className="choice__t">Chatbot</span>
+                <span className="choice__d">Heckle types to it over HTTPS.</span>
+              </label>
+            </div>
+            {agentId ? <span className="muted" style={{ fontSize: 14 }}>The type can&apos;t be changed after saving.</span> : null}
+          </fieldset>
           <div className="grid-2">
-            <Field label="Agent name" value={name} onChange={(e) => setName(e.target.value)} error={errors.name} placeholder="Clinic booking line" autoComplete="off" />
-            <Field
-              label="Phone number"
-              mono
-              inputMode="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              error={errors.phone}
-              hint="E.164 format, e.g. +14155550142. Emergency, premium-rate and short-code numbers are always blocked."
-              placeholder="+14155550142"
-              autoComplete="off"
-            />
+            <Field label="Agent name" value={name} onChange={(e) => setName(e.target.value)} error={errors.name} placeholder={chat ? "Clinic booking chatbot" : "Clinic booking line"} autoComplete="off" />
+            {chat ? (
+              <Field
+                label="Endpoint URL"
+                mono
+                type="url"
+                inputMode="url"
+                value={chatUrl}
+                onChange={(e) => setChatUrl(e.target.value)}
+                error={errors.url}
+                hint="Where Heckle sends messages. Private addresses are blocked."
+                placeholder="https://bot.example.com/chat"
+                autoComplete="off"
+              />
+            ) : (
+              <Field
+                label="Phone number"
+                mono
+                inputMode="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                error={errors.phone}
+                hint="E.164 format, e.g. +14155550142. Emergency, premium-rate and short-code numbers are always blocked."
+                placeholder="+14155550142"
+                autoComplete="off"
+              />
+            )}
           </div>
-          <TextAreaField label="What the agent does" value={description} onChange={(e) => setDescription(e.target.value)} error={errors.description} rows={3} placeholder="Books appointments for a dental clinic." />
+          {chat ? (
+            <ChatTargetFields
+              format={chatFormat}
+              onFormat={setChatFormat}
+              model={chatModel}
+              onModel={setChatModel}
+              authHeader={authHeader}
+              onAuthHeader={setAuthHeader}
+              keySaved={keySaved}
+            />
+          ) : null}
+          <TextAreaField label="What the agent does" value={description} onChange={(e) => setDescription(e.target.value)} error={errors.description} rows={3} placeholder={chat ? "Answers questions and books appointments for a dental clinic." : "Books appointments for a dental clinic."} />
           <div className="grid-2">
             <SelectField label="Language" value="en" disabled hint="English only for now. More languages are coming." onChange={() => {}}>
               <option value="en">English</option>
@@ -166,12 +244,12 @@ export function NewAgentFlow() {
             <p className="muted" style={{ margin: "var(--space-3) 0 0" }}>Finish step 001 first.</p>
           ) : (
             <form className="step__body" onSubmit={submitAuthorise} noValidate aria-label="Authorise test calls">
-              <p className="lede">Heckle only calls numbers you own or have permission to test.</p>
+              <p className="lede">{chat ? "Heckle only sends messages to endpoints you own or have permission to test." : "Heckle only calls numbers you own or have permission to test."}</p>
               <fieldset className="group">
-                <legend>Who may authorise this number?</legend>
+                <legend>{`Who may authorise this ${thing}?`}</legend>
                 <label className="choice">
                   <input type="radio" name="kind" checked={kind === "owned"} onChange={() => setKind("owned")} />
-                    <span className="choice__t">I own this number</span>
+                    <span className="choice__t">{`I own this ${thing}`}</span>
                     <span className="choice__d">It is mine, or my company&apos;s.</span>
                 </label>
                 <label className="choice">
@@ -186,7 +264,11 @@ export function NewAgentFlow() {
               <div>
                 <label className="checkrow">
                   <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} aria-describedby={authErrors.ack ? "ack-err" : undefined} />
-                  <span>I understand test calls are recorded and transcribed, and that I am responsible for having the right to test this number.</span>
+                  <span>
+                    {chat
+                      ? "I understand test conversations are stored and transcribed, and that I am responsible for having the right to test this endpoint."
+                      : "I understand test calls are recorded and transcribed, and that I am responsible for having the right to test this number."}
+                  </span>
                 </label>
                 {authErrors.ack ? (
                   <span className="hk-field__error" id="ack-err" role="alert" style={{ marginTop: "var(--space-2)" }}>
@@ -198,7 +280,7 @@ export function NewAgentFlow() {
               {!mayAuthorise ? (
                 <div className="notice" role="status" data-testid="ask-admin">
                   <p>
-                    <b>Ask an admin.</b> Only admins can authorise a number for test calls.
+                    <b>Ask an admin.</b> {`Only admins can authorise ${chat ? "an endpoint for test messages" : "a number for test calls"}.`}
                   </p>
                 </div>
               ) : null}
@@ -216,12 +298,12 @@ export function NewAgentFlow() {
       <div ref={step3}>
         <Frame className={`step${locked3 ? " is-locked" : ""}`} ticks={false}>
           <div className="step__head">
-            <Eyebrow index="003">Test call</Eyebrow>
+            <Eyebrow index="003">{chat ? "Test message" : "Test call"}</Eyebrow>
           </div>
           {locked3 ? (
-            <p className="muted" style={{ margin: "var(--space-3) 0 0" }}>Authorise the number first.</p>
+            <p className="muted" style={{ margin: "var(--space-3) 0 0" }}>{`Authorise the ${thing} first.`}</p>
           ) : (
-            <TestCallStep agentId={agentId} phone={toE164(phone) ?? phone} testCall={testCall} />
+            <TestCallStep agentId={agentId} phone={toE164(phone) ?? phone} chat={chat} testCall={testCall} />
           )}
         </Frame>
       </div>
@@ -229,7 +311,7 @@ export function NewAgentFlow() {
   );
 }
 
-function TestCallStep({ agentId, phone, testCall }: { agentId: string; phone: string; testCall: ReturnType<typeof useTestAgentCall> }) {
+function TestCallStep({ agentId, phone, chat, testCall }: { agentId: string; phone: string; chat: boolean; testCall: ReturnType<typeof useTestAgentCall> }) {
   const callId = testCall.data?.id;
   // The POST only starts the call; the GET reports whether it was answered.
   const call = useGetAgentTestCall(agentId, callId);
@@ -241,25 +323,39 @@ function TestCallStep({ agentId, phone, testCall }: { agentId: string; phone: st
 
   return (
     <div className="step__body">
-      <p className="lede">One short call to check that the agent picks up. A call that doesn&apos;t connect is never counted as an agent failure.</p>
+      <p className="lede">
+        {chat
+          ? "One message to check that the chatbot replies. A chatbot we can't reach is never counted as an agent failure."
+          : "One short call to check that the agent picks up. A call that doesn't connect is never counted as an agent failure."}
+      </p>
       {calling ? (
-        <CallLoader number={phone} label="Calling" />
+        chat ? (
+          <p className="muted" role="status">Sending a message…</p>
+        ) : (
+          <CallLoader number={phone} label="Calling" />
+        )
       ) : finished ? (
         <div className="result" data-testid="test-call-result">
           <Verdict outcome={answered ? "pass" : status === "no_answer" ? "no-answer" : "couldnt-connect"} size="l" animate>
-            {answered ? "Answered" : status === "no_answer" ? "Not answered" : "Couldn't connect"}
+            {answered ? (chat ? "Replied" : "Answered") : status === "no_answer" ? "Not answered" : "Couldn't connect"}
           </Verdict>
           <p className="muted" style={{ margin: 0 }}>
-            {answered ? "The agent picked up. You can generate a gauntlet now." : "Nobody picked up, so there is nothing to judge yet. That is a connection problem, not an agent failure."}
+            {answered
+              ? chat
+                ? "The chatbot replied. You can generate a gauntlet now."
+                : "The agent picked up. You can generate a gauntlet now."
+              : chat
+                ? "No readable reply came back, so there is nothing to judge yet. That is a connection problem, not an agent failure."
+                : "Nobody picked up, so there is nothing to judge yet. That is a connection problem, not an agent failure."}
           </p>
         </div>
       ) : null}
       {testCall.isError ? <Notice message={codeMessage(testCall.error).message} code={codeMessage(testCall.error).code} /> : null}
-      {call.isError ? <Notice message="Couldn't read the call result. Try the test call again." /> : null}
+      {call.isError ? <Notice message={chat ? "Couldn't read the test result. Try again." : "Couldn't read the call result. Try the test call again."} /> : null}
       {!calling ? (
         <div className="row">
-          <Button variant={finished && answered ? "secondary" : "primary"} icon="phone" onClick={() => testCall.mutate({ budget_cents: 100, max_call_duration_ms: 30000 })}>
-            {finished || testCall.isError ? "Call again" : "Make a test call"}
+          <Button variant={finished && answered ? "secondary" : "primary"} icon={chat ? "chat" : "phone"} onClick={() => testCall.mutate({ budget_cents: 100, max_call_duration_ms: 30000 })}>
+            {chat ? (finished || testCall.isError ? "Send again" : "Send a test message") : finished || testCall.isError ? "Call again" : "Make a test call"}
           </Button>
         </div>
       ) : null}
