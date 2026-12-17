@@ -89,4 +89,4 @@ Local dev is unchanged except for auth and the LLM:
 
 - Postgres and Redis: `docker compose -f infra/docker-compose.yml up -d`.
 - Sign-in: run the Amplify local stack from `apps/web` (`aws amplifygen3 local run --port 3901`), set `AUTH_ISSUER=http://localhost:3901` for the API and `AMPLIFY_BACKEND_URL` / `AMPLIFY_BACKEND_PUBLISHABLE_KEY=hpk_v1.local` for the web app. Or use mock mode (`NEXT_PUBLIC_USE_MOCKS=true`).
-- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=actionbox`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.
+- LLM: `LLM_PROVIDER=bedrock`, `AWS_PROFILE=amit-admin`, `AWS_REGION=ap-southeast-2`, plus `LLM_FAST_MODEL` / `LLM_SMART_MODEL`; or `LLM_PROVIDER=fake`.
