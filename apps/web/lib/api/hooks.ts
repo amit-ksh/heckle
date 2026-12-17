@@ -488,7 +488,12 @@ export function useCreateWorkspace() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: S["WorkspaceCreate"]) => unwrap(api.POST("/workspaces", { body })),
-    onSuccess: () => invalidate(qc, qk.workspaces),
+    // List it at once: useWorkspaces drops a selection the list doesn't have, so switching to the
+    // new workspace before the refetch would fall back to the personal one.
+    onSuccess: (ws) => {
+      qc.setQueryData<S["WorkspaceSummary"][]>(qk.workspaces, (list) => (list && !list.some((w) => w.id === ws.id) ? [...list, ws] : list));
+      return invalidate(qc, qk.workspaces);
+    },
   });
 }
 

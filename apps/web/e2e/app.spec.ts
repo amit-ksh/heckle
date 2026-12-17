@@ -68,7 +68,7 @@ test.describe("auth", () => {
     await expect(page.getByText(/If an account uses ada@example.com/)).toBeVisible();
 
     await page.goto("/reset-password?token=tok_123");
-    await page.getByLabel("New password").fill("long-enough-password");
+    await page.getByLabel(/^New password/).fill("long-enough-password");
     await page.getByLabel("Confirm new password").fill("a-different-password");
     await page.getByRole("button", { name: "Change password" }).click();
     await expect(page.getByText("The passwords don't match.")).toBeVisible();
@@ -194,7 +194,7 @@ test.describe("account menu and settings", () => {
     await expect(page.getByText("dev@heckle.local")).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(menu.getByRole("menuitem", { name: "Manage account" })).toBeFocused();
+    await expect(menu.getByRole("menuitem", { name: "Account" })).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeFocused();
     await page.keyboard.press("End");
@@ -216,7 +216,7 @@ test.describe("account menu and settings", () => {
       await page.goto("/agents");
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await page.getByRole("button", { name: "Account menu" }).click();
-      const item = page.getByRole("menuitem", { name: "Manage account" });
+      const item = page.getByRole("menuitem", { name: "Account" });
       await item.hover();
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);

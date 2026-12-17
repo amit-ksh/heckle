@@ -29,6 +29,7 @@
 .set__table tbody th { font-weight: 600; }
 .invite { display: flex; flex-direction: column; gap: var(--space-4); }
 .set__anchor { scroll-margin-top: var(--space-6); }
+.set__note a { color: inherit; font-weight: 500; text-underline-offset: 3px; }
 .set__note--error { color: var(--fail); }
 .set__rolesel { min-width: 120px; }
 .invite__link { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--paper-sunken); }

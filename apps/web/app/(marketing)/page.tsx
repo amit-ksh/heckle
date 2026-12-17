@@ -19,9 +19,6 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: ["/og-placeholder.svg"] },
 };
 
-// TODO: replace with the live count from the API once it exists.
-const HECKLING_NOW = 3;
-
 const STEPS = [
   { index: "001", eyebrow: "Point", icon: "phone", title: "Point at a number", body: "Your agent's phone number and what it should do. No SDK." },
   { index: "002", eyebrow: "Heckle", icon: "users", title: "Callers that break it", body: "Hecklers interrupt, change their minds and push back." },
@@ -68,7 +65,7 @@ export default function LandingPage() {
               </div>
               <div className="lp-mod">
                 <LiveStatus state="in-call">
-                  <span style={{ color: "var(--night-ink)" }}>Heckling {HECKLING_NOW} agents now</span>
+                  <span style={{ color: "var(--night-ink)" }}>Every call on the record</span>
                 </LiveStatus>
               </div>
               <div className="lp-mod">
