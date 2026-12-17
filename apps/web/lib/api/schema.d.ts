@@ -58,6 +58,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/chat-message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Chat Message */
+        post: operations["sendAgentChatMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}/gauntlets:generate": {
         parameters: {
             query?: never;
@@ -1054,6 +1071,12 @@ export interface components {
         Agent: {
             authorisation: components["schemas"]["Authorisation"] | null;
             /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
+            chat: components["schemas"]["ChatTarget"] | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1069,7 +1092,7 @@ export interface components {
             /** Name */
             name: string;
             /** Phone Number */
-            phone_number: string;
+            phone_number: string | null;
             /** Project Id */
             project_id: string;
             /** Prompt */
@@ -1092,6 +1115,12 @@ export interface components {
         };
         /** AgentCreate */
         AgentCreate: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel?: "voice" | "chat";
+            chat?: components["schemas"]["ChatTargetInput"] | null;
             /** Description */
             description: string;
             /**
@@ -1102,7 +1131,7 @@ export interface components {
             /** Name */
             name: string;
             /** Phone Number */
-            phone_number: string;
+            phone_number?: string | null;
             /** Phone Region */
             phone_region?: string;
             /** Project Id */
@@ -1116,6 +1145,7 @@ export interface components {
         };
         /** AgentUpdate */
         AgentUpdate: {
+            chat?: components["schemas"]["ChatTargetInput"] | null;
             /** Description */
             description?: string | null;
             /** Language */
@@ -1338,6 +1368,12 @@ export interface components {
             /** Actual Cost Cents */
             actual_cost_cents?: number | null;
             audio: components["schemas"]["CallAudio"] | null;
+            /**
+             * Channel
+             * @default voice
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
             claim_counts: components["schemas"]["ClaimCounts"];
             /** Claims */
             claims: components["schemas"]["Claim"][];
@@ -1399,6 +1435,12 @@ export interface components {
             /** Agent Id */
             agent_id: string;
             audio: components["schemas"]["CallAudio"] | null;
+            /**
+             * Channel
+             * @default voice
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
             claim_counts: components["schemas"]["ClaimCounts"];
             /** Claims */
             claims: components["schemas"]["Claim"][];
@@ -1505,6 +1547,12 @@ export interface components {
         CallSummary: {
             /** Actual Cost Cents */
             actual_cost_cents?: number | null;
+            /**
+             * Channel
+             * @default voice
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
             claim_counts: components["schemas"]["ClaimCounts"];
             /** Duration Ms */
             duration_ms: number | null;
@@ -1538,6 +1586,60 @@ export interface components {
              */
             type: "call.verdict";
             verdict: components["schemas"]["VerdictOutcome"];
+        };
+        /** ChatMessage */
+        ChatMessage: {
+            /** Content */
+            content: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+        };
+        /** ChatMessageReply */
+        ChatMessageReply: {
+            /** Latency Ms */
+            latency_ms: number;
+            /** Reply */
+            reply: string;
+        };
+        /** ChatMessageRequest */
+        ChatMessageRequest: {
+            /** Messages */
+            messages: components["schemas"]["ChatMessage"][];
+        };
+        /** ChatTarget */
+        ChatTarget: {
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "openai" | "simple";
+            /** Has Auth */
+            has_auth: boolean;
+            /** Model */
+            model: string | null;
+            /** Url */
+            url: string;
+        };
+        /** ChatTargetInput */
+        ChatTargetInput: {
+            /**
+             * Auth Header
+             * @description Full Authorization header value. Write-only: omit to keep, null to clear.
+             */
+            auth_header?: string | null;
+            /**
+             * Format
+             * @default openai
+             * @enum {string}
+             */
+            format: "openai" | "simple";
+            /** Model */
+            model?: string | null;
+            /** Url */
+            url: string;
         };
         /** CiCheckCreate */
         CiCheckCreate: {
@@ -2383,6 +2485,12 @@ export interface components {
             /** Calls */
             calls: components["schemas"]["CallSummary"][];
             /**
+             * Channel
+             * @default voice
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
+            /**
              * Contradicted Count
              * @default 0
              */
@@ -2510,6 +2618,12 @@ export interface components {
             agent_version_label: string;
             /** Budget Cents */
             budget_cents: number;
+            /**
+             * Channel
+             * @default voice
+             * @enum {string}
+             */
+            channel: "voice" | "chat";
             /**
              * Contradicted Count
              * @default 0
@@ -3402,6 +3516,115 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sendAgentChatMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatMessageReply"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    /** @description Seconds until the rate limit resets. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

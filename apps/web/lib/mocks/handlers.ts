@@ -48,11 +48,13 @@ let gauntletName: string = fx.GAUNTLET.name;
 let scenarioState: S["Scenario"][] = [...fx.GAUNTLET.scenarios];
 let newScenarioCount = 0;
 let mainAgent: S["Agent"] = fx.AGENT;
+let chatAgent: S["Agent"] = fx.CHAT_AGENT;
 let deletedAgents = new Set<string>();
-const allAgents = (): S["Agent"][] => [mainAgent, ...createdAgents].filter((a) => !deletedAgents.has(a.id));
+const allAgents = (): S["Agent"][] => [mainAgent, chatAgent, ...createdAgents].filter((a) => !deletedAgents.has(a.id));
 const findAgent = (id: unknown) => allAgents().find((a) => a.id === id);
 const saveAgent = (agent: S["Agent"]) => {
   if (agent.id === fx.AGENT_ID) mainAgent = agent;
+  else if (agent.id === fx.CHAT_AGENT_ID) chatAgent = agent;
   else createdAgents = createdAgents.map((a) => (a.id === agent.id ? agent : a));
   return agent;
 };
@@ -80,7 +82,7 @@ let verifyCount = 0;
 
 const versionsOf = (a: S["Agent"]): S["AgentVersion"][] => {
   const made = extraVersions.filter((v) => v.agent_id === a.id);
-  const base = a.id === fx.AGENT_ID ? [fx.VERSION, fx.PREV_VERSION] : a.latest_version ? [a.latest_version] : [];
+  const base = a.id === fx.AGENT_ID ? [fx.VERSION, fx.PREV_VERSION] : a.id === fx.CHAT_AGENT_ID ? [fx.CHAT_VERSION] : a.latest_version ? [a.latest_version] : [];
   return [...made, ...base.filter((b) => !made.some((m) => m.id === b.id))].sort((x, y) => y.created_at.localeCompare(x.created_at));
 };
 
@@ -263,6 +265,7 @@ function buildImport(agentId: string, turns: { speaker: "agent" | "caller"; text
     : [];
   return {
     id,
+    channel: "voice",
     agent_id: agentId,
     run_id: fx.RUN_ID,
     scenario_id: fx.SCENARIOS[0].id,
@@ -386,6 +389,7 @@ export const resetMockState = () => {
   regenCount = 0;
   verifyCount = 0;
   mainAgent = fx.AGENT;
+  chatAgent = fx.CHAT_AGENT;
   runFinished = false;
   createdAgents = [];
   gauntletName = fx.GAUNTLET.name;
@@ -413,10 +417,17 @@ export const handlers = [
     const denied = deny("tester");
     if (denied) return denied;
     const body = (await request.json()) as S["AgentCreate"];
-    if (isBlockedNumber(body.phone_number)) return json(BLOCKED, 422);
+    const isChat = body.channel === "chat";
+    if (isChat && !body.chat) return json(fx.errorBody("validation_error", "A chatbot needs an endpoint URL"), 422);
+    if (!isChat && (!body.phone_number || isBlockedNumber(body.phone_number))) return json(BLOCKED, 422);
+    // The key is write-only: it is never copied into what the mock stores or returns.
+    const { chat: chatIn, ...rest } = body;
     const agent = {
       ...fx.AGENT,
-      ...body,
+      ...rest,
+      channel: isChat ? "chat" : "voice",
+      phone_number: isChat ? null : body.phone_number,
+      chat: isChat && chatIn ? { url: chatIn.url, format: chatIn.format ?? "openai", model: chatIn.model ?? null, has_auth: !!chatIn.auth_header } : null,
       id: fx.fixtureId("agt", 2 + createdAgents.length),
       latest_version: fx.VERSION,
       authorisation: null,
@@ -441,9 +452,18 @@ export const handlers = [
     if (denied) return denied;
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
-    const patch = (await request.json()) as Partial<S["Agent"]>;
+    const { chat: chatIn, ...patch } = (await request.json()) as S["AgentUpdate"];
     if (patch.phone_number && isBlockedNumber(patch.phone_number)) return json(BLOCKED, 422);
-    return json(saveAgent({ ...a, ...patch } as S["Agent"]));
+    let chat = a.chat;
+    let authorisation = a.authorisation;
+    if (chatIn && a.chat) {
+      const moved = new URL(chatIn.url).origin !== new URL(a.chat.url).origin;
+      // Omitted keeps the key, null clears it, and a different origin clears it unless a new one comes with it.
+      const has_auth = chatIn.auth_header === undefined ? a.chat.has_auth && !moved : !!chatIn.auth_header;
+      chat = { url: chatIn.url, format: chatIn.format ?? "openai", model: chatIn.model ?? null, has_auth };
+      if (chatIn.url !== a.chat.url) authorisation = null;
+    }
+    return json(saveAgent({ ...a, ...patch, chat, authorisation } as S["Agent"]));
   }),
   http.post(`${B}/agents/:id/authorise`, async ({ params, request }) => {
     const denied = deny("admin");
@@ -481,6 +501,21 @@ export const handlers = [
     const a = findAgent(params.id);
     return a ? json(page(versionsOf(a))) : notFound("Agent");
   }),
+  http.post(`${B}/agents/:id/chat-message`, async ({ params, request }) => {
+    const denied = deny("tester");
+    if (denied) return denied;
+    const a = findAgent(params.id);
+    if (!a) return notFound("Agent");
+    if (a.channel !== "chat") return json(fx.errorBody("validation_error", "This is a voice agent. Chat messages are for chatbots."), 422);
+    if (!a.authorisation) return json(fx.errorBody("not_authorised_number", "Confirm you may test this endpoint first"), 403);
+    const body = (await request.json()) as S["ChatMessageRequest"];
+    const last = body.messages[body.messages.length - 1];
+    if (!last || last.role !== "user") return json(fx.errorBody("validation_error", "The last message must be from the user"), 422);
+    await delay(150);
+    // A message that is exactly "/fail" shows the error state in mock mode.
+    if (last.content.trim() === "/fail") return json(fx.errorBody("chat_agent_error", "Couldn't connect to the chatbot. Check the endpoint URL and try again."), 502);
+    return json({ reply: fx.CHAT_REPLY, latency_ms: 420 } as S["ChatMessageReply"]);
+  }),
   http.post(`${B}/agents/:id/test-call`, ({ params }) => {
     const a = findAgent(params.id);
     if (!a) return notFound("Agent");
@@ -509,10 +544,12 @@ export const handlers = [
   // gauntlets + scenarios
   http.get(`${B}/gauntlets`, ({ request }) => {
     const agentId = new URL(request.url).searchParams.get("agent_id");
-    if (!agentId) return json(page([currentGauntlet()]));
+    if (!agentId) return json(page([currentGauntlet(), fx.CHAT_GAUNTLET]));
+    if (agentId === fx.CHAT_AGENT_ID) return json(page([fx.CHAT_GAUNTLET]));
     return json(page(agentId === fx.AGENT_ID ? [currentGauntlet()] : generatedFor.has(agentId) ? [{ ...currentGauntlet(), agent_id: agentId }] : []));
   }),
   http.get(`${B}/gauntlets/:id`, ({ params }) => {
+    if (params.id === fx.CHAT_GAUNTLET_ID) return json(fx.CHAT_GAUNTLET);
     if (params.id !== fx.GAUNTLET_ID) return notFound("Gauntlet");
     // Each read of a just-generated gauntlet counts as a poll; it turns ready after MOCK_GENERATION_POLLS.
     if (generationReads !== null) generationReads += 1;
@@ -623,7 +660,7 @@ export const handlers = [
   }),
 
   // runs
-  http.get(`${B}/runs`, () => json(page([currentSummary(), fx.RUN_PREV_SUMMARY]))),
+  http.get(`${B}/runs`, () => json(page([currentSummary(), fx.RUN_PREV_SUMMARY, fx.CHAT_RUN_SUMMARY]))),
   http.post(`${B}/runs`, async ({ request }) => {
     const denied = deny("tester");
     if (denied) return denied;
@@ -649,6 +686,7 @@ export const handlers = [
   }),
   http.get(`${B}/runs/:id`, ({ params }) => {
     if (params.id === fx.RUN_PREV_ID) return json(fx.RUN_PREV);
+    if (params.id === fx.CHAT_RUN_ID) return json(fx.CHAT_RUN);
     return params.id === fx.RUN_ID ? json(currentRun()) : notFound("Run");
   }),
   http.post(`${B}/runs/:id/cancel`, ({ params }) => deny("tester") ?? (params.id === fx.RUN_ID ? json({ ...fx.RUN, status: "cancelled" } as S["Run"]) : notFound("Run"))),
@@ -680,12 +718,13 @@ export const handlers = [
     if (params.id === fx.fixtureId("call", 901)) {
       return json({ ...Object.values(fx.CALLS)[0], id: fx.fixtureId("call", 901), status: "done" } as S["Call"]);
     }
+    if (params.id === fx.CHAT_CALL_ID) return json(fx.CHAT_CALL);
     const call = fx.CALLS[String(params.id)];
     return call ? json(call) : notFound("Call");
   }),
 
   // findings + locked tests
-  http.get(`${B}/findings`, () => json(page([currentFinding(), fx.FINDING_SECURITY]))),
+  http.get(`${B}/findings`, () => json(page([currentFinding(), fx.FINDING_SECURITY, fx.CHAT_FINDING]))),
   http.patch(`${B}/findings/:id`, async ({ params, request }) => {
     const denied = deny("tester");
     if (denied) return denied;

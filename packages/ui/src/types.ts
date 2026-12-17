@@ -1,6 +1,6 @@
 import type * as React from 'react';
 
-export type IconName = 'check' | 'cross' | 'question' | 'dash' | 'alert' | 'play' | 'pause' | 'phone' | 'arrow' | 'lock' | 'mic' | 'grid' | 'list' | 'user' | 'users' | 'report' | 'settings' | 'wave' | 'bolt' | 'flag' | 'plus' | 'chevron' | 'search' | 'share';
+export type IconName = 'check' | 'cross' | 'question' | 'dash' | 'alert' | 'play' | 'pause' | 'phone' | 'arrow' | 'lock' | 'mic' | 'grid' | 'list' | 'user' | 'users' | 'report' | 'settings' | 'wave' | 'bolt' | 'flag' | 'plus' | 'chevron' | 'search' | 'share' | 'chat';
 export type Outcome = 'pass' | 'fail' | 'inconclusive' | 'consistent' | 'contradicted' | 'unverified' | 'fix-verified' | 'still-failing' | 'new-failure' | 'no-answer' | 'couldnt-connect';
 export type CallState = 'queued' | 'dialing' | 'in-call' | 'judging' | 'done' | 'no-answer' | 'couldnt-connect' | 'timed-out' | 'cancelled';
 

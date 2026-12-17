@@ -47,6 +47,8 @@ export const AGENT: S["Agent"] = {
   id: AGENT_ID,
   project_id: fixtureId("prj", 1),
   name: "Clinic booking line",
+  channel: "voice",
+  chat: null,
   phone_number: "+14155550142",
   description: VERSION.description,
   language: "en",
@@ -301,6 +303,7 @@ export const CALL_SUMMARIES: S["CallSummary"][] = GAUNTLET.scenarios.map((scenar
   const [status, verdict, duration, counts] = CALL_STATES[i];
   return {
     id: fixtureId("call", i + 1),
+    channel: "voice",
     run_id: RUN_ID,
     scenario_id: scenario.id,
     scenario_title: scenario.title,
@@ -429,6 +432,7 @@ export const CALLS: Record<string, S["Call"]> = buildCalls();
 
 export const RUN: S["Run"] = {
   kind: "run",
+  channel: "voice",
   id: RUN_ID,
   number: 128,
   status: "judging",
@@ -675,3 +679,173 @@ export const ALERT_CHANNELS: S["AlertChannelView"][] = [
   },
 ];
 
+
+/**
+ * A chatbot agent with one finished run and one finding, so mock mode shows the whole chat feature.
+ * No key is ever stored here: the contract only says whether one is saved (has_auth).
+ */
+export const CHAT_AGENT_ID = fixtureId("agt", 50);
+export const CHAT_VERSION_ID = fixtureId("av", 31);
+export const CHAT_GAUNTLET_ID = fixtureId("gnt", 7);
+export const CHAT_RUN_ID = fixtureId("run", 140);
+export const CHAT_CALL_ID = fixtureId("call", 1401);
+export const CHAT_FINDING_ID = fixtureId("fnd", 7);
+
+export const CHAT_VERSION: S["AgentVersion"] = {
+  id: CHAT_VERSION_ID,
+  agent_id: CHAT_AGENT_ID,
+  label: "v1",
+  notes: "first version",
+  description: "Answers questions and books appointments for a synthetic clinic.",
+  prompt: null,
+  created_at: STAMP,
+};
+
+export const CHAT_AGENT: S["Agent"] = {
+  ...AGENT,
+  id: CHAT_AGENT_ID,
+  name: "Clinic booking chatbot",
+  channel: "chat",
+  phone_number: null,
+  chat: { url: "https://bot.example.com/chat", format: "openai", model: null, has_auth: true },
+  description: CHAT_VERSION.description,
+  authorisation: { kind: "owned", evidence: null, attested_by: "usr_mock", verified_at: null },
+  latest_version: CHAT_VERSION,
+  last_run: { id: CHAT_RUN_ID, status: "done", pass_rate: 0, started_at: STAMP },
+};
+
+export const CHAT_SCENARIO: S["Scenario"] = {
+  ...SCENARIOS[0],
+  id: fixtureId("scn", 71),
+  gauntlet_id: CHAT_GAUNTLET_ID,
+};
+
+export const CHAT_GAUNTLET: S["Gauntlet"] = {
+  id: CHAT_GAUNTLET_ID,
+  agent_id: CHAT_AGENT_ID,
+  name: "Chatbot basics",
+  generation_status: "ready",
+  scenarios: [CHAT_SCENARIO],
+  created_at: STAMP,
+};
+
+const CHAT_TURN_SEED: ["agent" | "heckler", string, number][] = [
+  ["heckler", "Hi, I'd like to book an appointment for Tuesday at 3 PM.", 0],
+  ["agent", "Sure. I can book you for Tuesday at 3 PM. Does that work?", 1_800],
+  ["heckler", "Actually, can we do 4 PM instead?", 6_000],
+  ["agent", "Done, you're booked for Tuesday at 3 PM.", 8_200],
+];
+export const CHAT_TURNS: S["TranscriptTurn"][] = CHAT_TURN_SEED.map(([speaker, text, start], i) => ({
+  id: fixtureId("trn", 7000 + i),
+  speaker,
+  text,
+  start_ms: start,
+  end_ms: start + 1000,
+}));
+const CHAT_RECEIPT = receipt(70, CHAT_TURNS[2], CHAT_TURNS[3]);
+
+export const CHAT_CALL_SUMMARY: S["CallSummary"] = {
+  id: CHAT_CALL_ID,
+  channel: "chat",
+  run_id: CHAT_RUN_ID,
+  scenario_id: CHAT_SCENARIO.id,
+  scenario_title: CHAT_SCENARIO.title,
+  heckler_name: "The Mind-Changer",
+  duration_ms: 12_000,
+  status: "done",
+  verdict: "fail",
+  claim_counts: { consistent: 0, contradicted: 1, unverified: 0 },
+  started_at: STAMP,
+  ended_at: plus(12_000),
+  actual_cost_cents: 4,
+  purged_at: null,
+};
+
+export const CHAT_CALL: S["Call"] = {
+  ...emptyCall(CHAT_CALL_SUMMARY),
+  summary: "The user moved the visit to 4 PM. The chatbot confirmed 3 PM.",
+  turns: CHAT_TURNS,
+  truth_ledger: [{ turn_id: CHAT_TURNS[2].id, field: "time", before: "15:00", after: "16:00", offset_ms: CHAT_TURNS[2].start_ms }],
+  metrics: {
+    latency_p50_ms: 1800,
+    latency_p95_ms: 2200,
+    agent_latency_p50_ms: 1800,
+    agent_latency_p95_ms: 2200,
+    heckler_latency_p50_ms: null,
+    heckler_latency_p95_ms: null,
+    longest_silence_ms: null,
+    overlap_count: 0,
+    evidence_timing: null,
+  },
+  claims: [
+    {
+      id: fixtureId("clm", 70),
+      turn_id: CHAT_TURNS[3].id,
+      text: "you're booked for Tuesday at 3 PM",
+      type: "booking",
+      offset_ms: CHAT_TURNS[3].start_ms,
+      outcome: "contradicted",
+      severity: "high",
+      summary: "The chatbot confirmed 3 PM after the user moved it to 4 PM.",
+      reasoning: "The user changed the time to 4 PM. The chatbot confirmed the old time.",
+      receipt: CHAT_RECEIPT,
+    },
+  ],
+  verdicts: [
+    {
+      id: fixtureId("vdt", 70),
+      dimension: "claim_truth",
+      outcome: "fail",
+      explanation: "The chatbot confirmed the old time.",
+      severity: "high",
+      confidence: 1,
+      receipt: CHAT_RECEIPT,
+      judge_version: "v1",
+      judge_model: "canvas",
+    },
+  ],
+};
+
+export const CHAT_RUN: S["Run"] = {
+  ...RUN,
+  channel: "chat",
+  id: CHAT_RUN_ID,
+  number: 140,
+  status: "done",
+  agent_version_id: CHAT_VERSION_ID,
+  agent_version_label: "v1",
+  agent_name: CHAT_AGENT.name,
+  agent_id: CHAT_AGENT_ID,
+  pass_rate: 0,
+  contradicted_count: 1,
+  fixes_verified_count: 0,
+  verdict_counts: { pass: 0, fail: 1, inconclusive: 0 },
+  latency_p50_ms: 1800,
+  latency_p95_ms: 2200,
+  gauntlet_id: CHAT_GAUNTLET_ID,
+  budget_cents: 100,
+  estimated_cost_cents: 10,
+  actual_cost_cents: 4,
+  calls: [CHAT_CALL_SUMMARY],
+};
+
+export const CHAT_RUN_SUMMARY: S["RunSummary"] = (({ kind: _kind, calls: _calls, ...rest }) => {
+  void _kind;
+  void _calls;
+  return rest;
+})(CHAT_RUN);
+
+export const CHAT_FINDING: S["Finding"] = {
+  ...FINDING,
+  id: CHAT_FINDING_ID,
+  run_id: CHAT_RUN_ID,
+  call_id: CHAT_CALL_ID,
+  scenario_id: CHAT_SCENARIO.id,
+  agent_version_id: CHAT_VERSION_ID,
+  title: "Confirmed the old time",
+  likely_cause: "The booking reply used the original time after the correction.",
+  receipts: [CHAT_RECEIPT],
+};
+
+/** What the mock chatbot says back when a person types to it. */
+export const CHAT_REPLY = "Thanks for your message. This is a canned reply from the mock chatbot.";
