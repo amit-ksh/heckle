@@ -135,6 +135,11 @@ class RelayOptions:
     heckler: HecklerConfig | None = None
     scenario_goal: str | None = None
     exchange_limit: int | None = None
+    channel: Literal["voice", "chat"] = "voice"
+
+
+class AgentError(Exception):
+    """The chatbot stopped answering; the session ends with reason agent_error."""
 
 
 def issue_call_token(
@@ -301,6 +306,7 @@ async def run_session(
             send_text,
             opts.scenario_goal,
             simulate=opts.simulated,
+            channel=opts.channel,
         )
         for key in ("day", "time", "service"):
             truth.pop(key)
@@ -315,7 +321,12 @@ async def run_session(
         ):
             async with asyncio.timeout(min(opts.max_seconds, MAX_CALL_SECONDS)):
                 exchanges = 0
-                while True:
+                ended: str | None = None
+                if opts.channel == "chat":
+                    assert isinstance(runtime, ProfileHeckler)
+                    ended = await runtime.open()
+                    reason = ended or reason
+                while ended is None:
                     try:
                         raw = await websocket.receive_json()
                         message = _INPUT.validate_python(raw)
@@ -338,9 +349,11 @@ async def run_session(
                     if end_reason:
                         reason = end_reason
                         # Relay may still be speaking the final text; it provides no playback ACK.
-                        if not opts.simulated:
+                        if not opts.simulated and opts.channel == "voice":
                             await asyncio.sleep(1.6)
                         break
+    except AgentError:
+        reason = "agent_error"
     except TimeoutError:
         reason = "time_limit"
     except WebSocketDisconnect:

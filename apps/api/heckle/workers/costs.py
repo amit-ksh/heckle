@@ -34,7 +34,7 @@ async def reserve_cost(
     estimate = (Decimal(duration_seconds) * settings.estimated_cents_per_minute / 6000).quantize(
         USD_PRECISION
     )
-    if settings.telephony_mode == "twilio":
+    if settings.telephony_mode == "twilio" and call.scenario_snapshot.get("channel") != "chat":
         minutes = (duration_seconds + 59) // 60
         estimate = max(estimate, Decimal(minutes * settings.telephony_price_per_minute_cents) / 100)
     if run.actual_cost + (reserved or 0) + estimate > run.budget:

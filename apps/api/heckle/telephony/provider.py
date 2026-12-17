@@ -19,6 +19,7 @@ from heckle.gateway.events import EventSink
 from heckle.gateway.heckler import PersonaId, speech_timeout_ms
 from heckle.gateway.relay import issue_call_token
 from heckle.llm import LLMClient
+from heckle.telephony.chatclient import ChatEndpoint
 from heckle.telephony.numbers import normalise_number
 
 
@@ -35,6 +36,7 @@ class DialCall:
     simulated_security_bug: bool = False
     heckler: HecklerConfig | None = None
     scenario_goal: str | None = None
+    chat: ChatEndpoint | None = None
 
 
 type StatusCallback = Callable[[DialCall, str, str], Awaitable[None]]

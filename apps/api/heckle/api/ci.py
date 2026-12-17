@@ -130,7 +130,7 @@ async def create_ci_check(
             snapshots.append(snapshot)
             durations.append(duration)
             replays.append((locked.id, before.id))
-        estimate = estimate_run(settings, durations, body.budget_cents or 0)
+        estimate = estimate_run(settings, durations, body.budget_cents or 0, agent.channel)
         if body.budget_cents is None:
             estimate.budget_cents = estimate.estimated_cost_cents
         try:

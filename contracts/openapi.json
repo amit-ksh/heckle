@@ -13,6 +13,24 @@
               }
             ]
           },
+          "channel": {
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -56,8 +74,15 @@
             "type": "string"
           },
           "phone_number": {
-            "title": "Phone Number",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Number"
           },
           "project_id": {
             "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
@@ -95,7 +120,9 @@
           "id",
           "project_id",
           "name",
+          "channel",
           "phone_number",
+          "chat",
           "description",
           "language",
           "prompt",
@@ -110,6 +137,25 @@
       "AgentCreate": {
         "additionalProperties": false,
         "properties": {
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
+          "chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatTargetInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "minLength": 1,
             "title": "Description",
@@ -127,9 +173,16 @@
             "type": "string"
           },
           "phone_number": {
-            "minLength": 1,
-            "title": "Phone Number",
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Number"
           },
           "phone_region": {
             "default": "US",
@@ -173,7 +226,6 @@
         },
         "required": [
           "name",
-          "phone_number",
           "description"
         ],
         "title": "AgentCreate",
@@ -182,6 +234,16 @@
       "AgentUpdate": {
         "additionalProperties": false,
         "properties": {
+          "chat": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatTargetInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "anyOf": [
               {
@@ -891,6 +953,15 @@
               }
             ]
           },
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "claim_counts": {
             "$ref": "#/components/schemas/ClaimCounts"
           },
@@ -1015,6 +1086,7 @@
         },
         "required": [
           "id",
+          "channel",
           "run_id",
           "scenario_id",
           "scenario_title",
@@ -1104,6 +1176,15 @@
                 "type": "null"
               }
             ]
+          },
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
           },
           "claim_counts": {
             "$ref": "#/components/schemas/ClaimCounts"
@@ -1246,6 +1327,7 @@
         },
         "required": [
           "id",
+          "channel",
           "run_id",
           "scenario_id",
           "scenario_title",
@@ -1568,6 +1650,15 @@
             ],
             "title": "Actual Cost Cents"
           },
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "claim_counts": {
             "$ref": "#/components/schemas/ClaimCounts"
           },
@@ -1657,6 +1748,7 @@
         },
         "required": [
           "id",
+          "channel",
           "run_id",
           "scenario_id",
           "scenario_title",
@@ -1699,6 +1791,159 @@
           "claim_counts"
         ],
         "title": "CallVerdictEvent",
+        "type": "object"
+      },
+      "ChatMessage": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage",
+        "type": "object"
+      },
+      "ChatMessageReply": {
+        "properties": {
+          "latency_ms": {
+            "title": "Latency Ms",
+            "type": "integer"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reply",
+          "latency_ms"
+        ],
+        "title": "ChatMessageReply",
+        "type": "object"
+      },
+      "ChatMessageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "ChatMessageRequest",
+        "type": "object"
+      },
+      "ChatTarget": {
+        "properties": {
+          "format": {
+            "enum": [
+              "openai",
+              "simple"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "has_auth": {
+            "title": "Has Auth",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "format",
+          "model",
+          "has_auth"
+        ],
+        "title": "ChatTarget",
+        "type": "object"
+      },
+      "ChatTargetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "auth_header": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full Authorization header value. Write-only: omit to keep, null to clear.",
+            "title": "Auth Header"
+          },
+          "format": {
+            "default": "openai",
+            "enum": [
+              "openai",
+              "simple"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "ChatTargetInput",
         "type": "object"
       },
       "CiCheckCreate": {
@@ -4305,6 +4550,15 @@
             "title": "Calls",
             "type": "array"
           },
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "contradicted_count": {
             "default": 0,
             "title": "Contradicted Count",
@@ -4435,6 +4689,7 @@
         },
         "required": [
           "id",
+          "channel",
           "number",
           "status",
           "agent_version_id",
@@ -4667,6 +4922,15 @@
             "title": "Budget Cents",
             "type": "integer"
           },
+          "channel": {
+            "default": "voice",
+            "enum": [
+              "voice",
+              "chat"
+            ],
+            "title": "Channel",
+            "type": "string"
+          },
           "contradicted_count": {
             "default": 0,
             "title": "Contradicted Count",
@@ -4791,6 +5055,7 @@
         },
         "required": [
           "id",
+          "channel",
           "number",
           "status",
           "agent_version_id",
@@ -6704,6 +6969,153 @@
           }
         ],
         "summary": "Authorise Agent",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/{id}/chat-message": {
+      "post": {
+        "operationId": "sendAgentChatMessage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z]+_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessageReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitResponse"
+                }
+              }
+            },
+            "description": "Rate limit exceeded",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the rate limit resets.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AmplifyBearer": []
+          }
+        ],
+        "summary": "Send Chat Message",
         "tags": [
           "agents"
         ]

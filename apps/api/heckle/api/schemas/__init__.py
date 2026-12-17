@@ -3,7 +3,15 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    StringConstraints,
+    model_validator,
+)
 
 from heckle.api.permissions import Role
 from heckle.domain.credits import Plan
@@ -30,6 +38,8 @@ Visibility = Literal["private", "public"]
 GenerationStatus = Literal["queued", "ready", "failed"]
 PublicHecklePhase = Literal["queued", "dialling", "heckling", "judging", "done", "failed"]
 Speaker = Literal["agent", "heckler"]
+Channel = Literal["voice", "chat"]
+ChatFormat = Literal["openai", "simple"]
 
 
 class Output(BaseModel):
@@ -60,16 +70,43 @@ class Authorisation(Output):
     verified_at: datetime | None
 
 
+class ChatTargetInput(Input):
+    url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+    format: ChatFormat = "openai"
+    model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    auth_header: Annotated[SecretStr, Field(max_length=4096)] | None = Field(
+        default=None,
+        description="Full Authorization header value. Write-only: omit to keep, null to clear.",
+    )
+
+
+class ChatTarget(Output):
+    url: str
+    format: ChatFormat
+    model: str | None
+    has_auth: bool
+
+
 class AgentCreate(Input):
     project_id: Id | None = None
     name: Text
-    phone_number: Text
+    channel: Channel = "voice"
+    phone_number: Text | None = None
     phone_region: NumberRegion = "US"
+    chat: ChatTargetInput | None = None
     description: Text
     language: Literal["en"] = "en"
     prompt: str | None = None
     simulated_agent_bug: StrictBool = False
     simulated_security_bug: StrictBool = False
+
+    @model_validator(mode="after")
+    def target_matches_channel(self) -> "AgentCreate":
+        if self.channel == "voice" and (self.phone_number is None or self.chat is not None):
+            raise ValueError("A voice agent needs phone_number and no chat target")
+        if self.channel == "chat" and (self.chat is None or self.phone_number is not None):
+            raise ValueError("A chat agent needs a chat target and no phone_number")
+        return self
 
 
 class AgentUpdate(Input):
@@ -77,6 +114,7 @@ class AgentUpdate(Input):
     description: Text | None = None
     phone_number: Text | None = None
     phone_region: NumberRegion = "US"
+    chat: ChatTargetInput | None = None
     language: Literal["en"] | None = None
     prompt: str | None = None
     simulated_agent_bug: StrictBool | None = None
@@ -111,7 +149,9 @@ class Agent(Output):
     id: Id
     project_id: Id
     name: str
-    phone_number: str
+    channel: Channel
+    phone_number: str | None
+    chat: ChatTarget | None
     description: str
     language: str
     prompt: str | None
@@ -122,6 +162,26 @@ class Agent(Output):
     simulated_security_bug: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class ChatMessage(Input):
+    role: Literal["user", "assistant"]
+    content: Annotated[str, StringConstraints(min_length=1, max_length=4000)]
+
+
+class ChatMessageRequest(Input):
+    messages: Annotated[list[ChatMessage], Field(min_length=1, max_length=20)]
+
+    @model_validator(mode="after")
+    def ends_with_user(self) -> "ChatMessageRequest":
+        if self.messages[-1].role != "user":
+            raise ValueError("The last message must be from the user")
+        return self
+
+
+class ChatMessageReply(Output):
+    reply: str
+    latency_ms: int
 
 
 class TestCallRequest(Input):
@@ -341,6 +401,7 @@ class ClaimCounts(Output):
 
 class CallSummary(Output):
     id: Id
+    channel: Channel = "voice"
     run_id: Id
     scenario_id: Id
     scenario_title: str
@@ -357,6 +418,7 @@ class CallSummary(Output):
 
 class RunSummary(Output):
     id: Id
+    channel: Channel = "voice"
     number: int | None
     status: RunStatus
     agent_version_id: Id

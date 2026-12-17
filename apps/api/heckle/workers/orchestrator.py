@@ -1,6 +1,7 @@
 """Dial queued calls, enforce capacity and hand completed calls to judging."""
 
 import asyncio
+from contextlib import suppress
 from time import monotonic
 from typing import Any
 
@@ -26,6 +27,8 @@ from heckle.gateway.relay import MAX_CALL_SECONDS
 from heckle.gateway.streams import stream_sink
 from heckle.llm import LLMClient
 from heckle.llm.usage import TokenUsage
+from heckle.telephony.chat import ChatTelephony
+from heckle.telephony.chatclient import ChatEndpoint, chat_endpoint
 from heckle.telephony.numbers import NumberError, normalise_number
 from heckle.telephony.provider import DialCall, TwilioTelephony, create_provider
 from heckle.workers.costs import record_costs, reserve_cost
@@ -80,7 +83,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
     redis: ArqRedis = ctx["redis"]
     llm: LLMClient = ctx["llm"]
-    leased_phone: str | None = None
+    leased_target: str | None = None
     sid: str | None = None
     request: DialCall | None = None
 
@@ -100,9 +103,9 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     settings=settings,
                 )
 
-    provider = create_provider(
-        settings, callback, stream_sink(redis, settings.redis_key_prefix), llm
-    )
+    sink = stream_sink(redis, settings.redis_key_prefix)
+    provider = create_provider(settings, callback, sink, llm)
+    chat_provider = ChatTelephony(settings, llm, callback, sink)
     try:
         async with sessions.begin() as session:
             workspace = await session.scalar(
@@ -124,10 +127,20 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                         session, redis, call, m.CallStatus.CANCELLED, settings=settings
                     )
                     return
-                try:
-                    phone = normalise_number(agent.phone_number)
-                except NumberError:
-                    phone = ""
+                chat: ChatEndpoint | None = None
+                phone = ""
+                if agent.channel == "chat":
+                    # The chatbot's key is read here and never stored with the call.
+                    chat = chat_endpoint(settings, agent)
+                    target = agent.id
+                    unchanged = call.scenario_snapshot.get("target_url", agent.chat_url) == (
+                        agent.chat_url
+                    )
+                else:
+                    with suppress(NumberError):
+                        phone = normalise_number(agent.phone_number or "")
+                    target = phone
+                    unchanged = call.scenario_snapshot.get("target_number", phone) == phone
                 authorised = agent.authorisation_attested_by and agent.authorisation_kind in (
                     m.AuthorisationKind.OWNED,
                     m.AuthorisationKind.PERMISSION,
@@ -135,11 +148,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 public_simulation = (
                     workspace_id == m.PUBLIC_WORKSPACE_ID and settings.telephony_mode == "simulated"
                 )
-                if (
-                    not phone
-                    or not (authorised or public_simulation)
-                    or call.scenario_snapshot.get("target_number", phone) != phone
-                ):
+                if not target or not (authorised or public_simulation) or not unchanged:
                     await set_status(
                         session, redis, call, m.CallStatus.COULDNT_CONNECT, settings=settings
                     )
@@ -165,7 +174,7 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 if not await reserve(
                     redis,
                     workspace_id,
-                    phone,
+                    target,
                     id,
                     cps=settings.global_calls_per_second,
                     workspace_limit=int(
@@ -177,11 +186,12 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                 ):
                     ctx["retry_reason"] = "rate_or_concurrency_limit"
                     raise Retry(defer=0.25)
-                leased_phone = phone
+                leased_target = target
                 request = DialCall(
                     id=id,
                     workspace_id=workspace_id,
                     phone=phone,
+                    chat=chat,
                     persona=scenario_persona(call.scenario_snapshot),
                     max_seconds=seconds,
                     simulated_agent_bug=call.scenario_snapshot.get(
@@ -208,9 +218,15 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
         if request:
             try:
                 timeout = request.max_seconds + 5 if settings.telephony_mode == "simulated" else 15
-                with timing("provider_dial", call_id=id, provider=settings.telephony_mode):
+                with timing(
+                    "provider_dial",
+                    call_id=id,
+                    provider="chat" if request.chat else settings.telephony_mode,
+                ):
                     async with asyncio.timeout(timeout):
-                        sid = await provider.place_call(request)
+                        sid = await (chat_provider if request.chat else provider).place_call(
+                            request
+                        )
             except Exception as exc:
                 log.warning("call_placement_failed", call_id=id, error_type=type(exc).__name__)
                 async with sessions.begin() as session:
@@ -225,7 +241,8 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                     assert call is not None
                     call.twilio_call_sid = sid
                 deadline = monotonic() + request.max_seconds + 5
-                if settings.telephony_mode == "twilio":
+                twilio = settings.telephony_mode == "twilio" and request.chat is None
+                if twilio:
                     deadline += min(30, request.max_seconds)
                 while True:
                     async with sessions.begin() as session:
@@ -238,19 +255,21 @@ async def dial(ctx: dict[str, Any], workspace_id: str, id: str) -> None:
                                 session, redis, call, m.CallStatus.TIMED_OUT, settings=settings
                             )
                             break
-                    await asyncio.sleep(0.05 if settings.telephony_mode == "simulated" else 0.5)
+                    await asyncio.sleep(0.5 if twilio else 0.05)
         if sid and call.status in {
             m.CallStatus.CANCELLED,
             m.CallStatus.TIMED_OUT,
             m.CallStatus.INTERRUPTED_BY_INFRA,
         }:
-            if settings.telephony_mode == "twilio":
+            if call.scenario_snapshot.get("channel") == "chat":
+                await chat_provider.hang_up(sid)
+            elif settings.telephony_mode == "twilio":
                 await enqueue(redis, "hang_up_call", workspace_id, id, queue=ctx["queue_name"])
             else:
                 await provider.hang_up(sid)
     finally:
-        if leased_phone is not None:
-            await release(redis, workspace_id, leased_phone, id, prefix=settings.redis_key_prefix)
+        if leased_target is not None:
+            await release(redis, workspace_id, leased_target, id, prefix=settings.redis_key_prefix)
 
     async with sessions.begin() as session:
         call = await CallRepository(session, workspace_id).get(id, lock=True)

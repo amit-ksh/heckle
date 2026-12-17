@@ -14,9 +14,10 @@ from heckle.api.dependencies import Session
 from heckle.api.errors import ApiError, errors, missing
 from heckle.core.config import Settings
 from heckle.core.ids import new_id
+from heckle.core.outbound import UnsafeTarget, resolve_target
 from heckle.domain import models as m
 from heckle.domain.repo import WorkspaceScopedRepository
-from heckle.workers.alerts import AlertEvent, UnsafeTarget, queue_delivery, resolve_target
+from heckle.workers.alerts import AlertEvent, queue_delivery
 
 router = APIRouter(
     prefix="/workspace/alert-channels",
