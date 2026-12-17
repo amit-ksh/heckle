@@ -14,8 +14,8 @@ function required(name: string): string {
 const telephonyMode = app.node.tryGetContext("telephonyMode") ?? "simulated";
 const billingDefaultPlan = app.node.tryGetContext("billingDefaultPlan") ?? "free";
 if (!["simulated", "twilio"].includes(telephonyMode)) throw new Error("telephonyMode must be simulated or twilio");
-const bedrockAuth = app.node.tryGetContext("bedrockAuth") ?? "iam";
-if (!["iam", "apiKey"].includes(bedrockAuth)) throw new Error("bedrockAuth must be iam or apiKey");
+const llmProvider = app.node.tryGetContext("llmProvider") ?? "bedrock";
+if (!["bedrock", "openai"].includes(llmProvider)) throw new Error("llmProvider must be bedrock or openai");
 if (!["free", "pro", "team"].includes(billingDefaultPlan)) throw new Error("billingDefaultPlan must be free, pro or team");
 
 const config: HeckleConfig = {
@@ -25,7 +25,10 @@ const config: HeckleConfig = {
   smartModel: required("smartModel"),
   telephonyMode,
   billingDefaultPlan,
-  bedrockAuth,
+  llmProvider,
+  llmBaseUrl: llmProvider === "openai" ? required("llmBaseUrl") : "",
+  llmFastOptions: app.node.tryGetContext("llmFastOptions") || "{}",
+  llmSmartOptions: app.node.tryGetContext("llmSmartOptions") || "{}",
 };
 
 new HeckleStack(app, "Heckle", config, {

@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from urllib.parse import quote, urlsplit
 
 from pydantic import (
@@ -87,10 +87,16 @@ class Settings(BaseSettings):
     db_secret: SecretStr = SecretStr("")
     migrate_on_start: bool = False
     aws_region: str = "ap-southeast-2"
-    llm_provider: Literal["bedrock", "fake"] = "bedrock"
-    # Bedrock model ids live in deploy configuration only, never in code.
+    # openai: any provider with an OpenAI-compatible API, reached at LLM_BASE_URL with LLM_API_KEY.
+    llm_provider: Literal["bedrock", "openai", "fake"] = "bedrock"
+    llm_base_url: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    # Model ids live in deploy configuration only, never in code.
     llm_fast_model: str = ""
     llm_smart_model: str = ""
+    # Extra JSON request fields for the openai provider, e.g. {"reasoning_effort": "low"}.
+    llm_fast_options: dict[str, Any] = Field(default_factory=dict)
+    llm_smart_options: dict[str, Any] = Field(default_factory=dict)
     llm_timeout_seconds: PositiveInt = 30
     llm_prices_per_million: dict[Literal["fast", "smart"], TokenPrice] = Field(default_factory=dict)
     # Amplify Gen 3 backend URL: JWT issuer and audience, JWKS at {auth_issuer}/auth/jwks.
@@ -201,7 +207,11 @@ class Settings(BaseSettings):
             problems.append("API_KEY_PEPPER must be at least 32 bytes")
 
         required = {"RECORDINGS_BUCKET": self.recordings_bucket}
-        if self.llm_provider == "bedrock":
+        if self.llm_provider == "openai" and not public_url(self.llm_base_url, "https"):
+            problems.append("LLM_BASE_URL must be a public HTTPS URL")
+        if self.llm_provider == "openai":
+            required["LLM_API_KEY"] = self.llm_api_key.get_secret_value()
+        if self.llm_provider != "fake":
             required.update(
                 LLM_FAST_MODEL=self.llm_fast_model, LLM_SMART_MODEL=self.llm_smart_model
             )

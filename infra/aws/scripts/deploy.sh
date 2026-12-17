@@ -3,8 +3,10 @@
 # Amplify web app at the API and redeploy it.
 #
 # Usage (from the repo root):
-#   FAST_MODEL=<bedrock id> SMART_MODEL=<bedrock id> infra/aws/scripts/deploy.sh [--web-only|--api-only]
-# Optional: BEDROCK_AUTH=iam|apiKey (default iam), TELEPHONY_MODE=simulated|twilio (default simulated), BILLING_DEFAULT_PLAN=free|pro|team,
+#   FAST_MODEL=<model id> SMART_MODEL=<model id> infra/aws/scripts/deploy.sh [--web-only|--api-only]
+# Optional: LLM_PROVIDER=bedrock|openai (default bedrock). openai is any OpenAI-compatible API: also set
+#           LLM_BASE_URL, and put the key in the heckle/llm-api-key secret.
+#           LLM_FAST_OPTIONS / LLM_SMART_OPTIONS (JSON), TELEPHONY_MODE=simulated|twilio (default simulated), BILLING_DEFAULT_PLAN=free|pro|team,
 #           AWS_PROFILE (default actionbox), AMPLIFY_ENV (default production).
 set -euo pipefail
 
@@ -16,8 +18,8 @@ ENV_NAME="${AMPLIFY_ENV:-production}"
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 MODE="${1:-all}"
 
-: "${FAST_MODEL:?Set FAST_MODEL to the Bedrock model id for live turns}"
-: "${SMART_MODEL:?Set SMART_MODEL to the Bedrock model id for judging and generation}"
+: "${FAST_MODEL:?Set FAST_MODEL to the model id for live turns}"
+: "${SMART_MODEL:?Set SMART_MODEL to the model id for judging and generation}"
 
 # Both come from the environment itself, so they work before its first successful web deploy.
 AUTH_ISSUER="$(aws amplifygen3 backend info --app "$APP" -e "$ENV_NAME" --query BackendUrl --output text)"
@@ -33,7 +35,9 @@ if [[ "$MODE" != "--web-only" ]]; then
   (cd "$ROOT/infra/aws" && pnpm exec cdk deploy Heckle --require-approval never --outputs-file cdk-outputs.json \
     -c authIssuer="$AUTH_ISSUER" -c webOrigin="$WEB_ORIGIN" \
     -c fastModel="$FAST_MODEL" -c smartModel="$SMART_MODEL" \
-    -c telephonyMode="${TELEPHONY_MODE:-simulated}" -c billingDefaultPlan="${BILLING_DEFAULT_PLAN:-free}" -c bedrockAuth="${BEDROCK_AUTH:-iam}")
+    -c telephonyMode="${TELEPHONY_MODE:-simulated}" -c billingDefaultPlan="${BILLING_DEFAULT_PLAN:-free}" \
+    -c llmProvider="${LLM_PROVIDER:-bedrock}" -c llmBaseUrl="${LLM_BASE_URL:-}" \
+    -c llmFastOptions="${LLM_FAST_OPTIONS:-}" -c llmSmartOptions="${LLM_SMART_OPTIONS:-}")
 fi
 
 API_URL="$(aws cloudformation describe-stacks --stack-name Heckle \

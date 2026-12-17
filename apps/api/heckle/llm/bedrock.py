@@ -6,7 +6,6 @@ Bedrock serves works without model-specific request bodies.
 
 import asyncio
 import json
-import re
 import threading
 from collections.abc import AsyncIterator
 from typing import Any
@@ -14,16 +13,15 @@ from typing import Any
 import boto3  # type: ignore[import-untyped]
 from botocore.config import Config  # type: ignore[import-untyped]
 from botocore.exceptions import ClientError  # type: ignore[import-untyped]
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from heckle.core.config import Settings
 from heckle.llm.client import LLMRefusal
-from heckle.llm.structured import repair_output, serving_schema
+from heckle.llm.structured import json_from_text, serving_schema, validate_output
 from heckle.llm.usage import TokenUsage, llm_request
 
 _BLOCKED_STOPS = {"content_filtered", "guardrail_intervened"}
 _TOOL_NAME = "submit_result"
-_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
 _DONE = object()
 
 
@@ -70,19 +68,6 @@ def _text(blocks: list[dict[str, Any]]) -> str:
 
 def _is_validation_error(exc: ClientError) -> bool:
     return str((exc.response or {}).get("Error", {}).get("Code")) == "ValidationException"
-
-
-def _json_from_text(text: str) -> object:
-    candidate = text.strip()
-    if fenced := _FENCE.match(candidate):
-        candidate = fenced.group(1).strip()
-    try:
-        return json.loads(candidate)
-    except json.JSONDecodeError:
-        start, end = candidate.find("{"), candidate.rfind("}")
-        if start == -1 or end <= start:
-            raise
-        return json.loads(candidate[start : end + 1])
 
 
 class BedrockLLMClient:
@@ -196,14 +181,7 @@ class BedrockLLMClient:
                     usage,
                 )
                 try:
-                    tool_input = _json_from_text(text)
+                    tool_input = json_from_text(text)
                 except json.JSONDecodeError as exc:
                     raise LLMRefusal("invalid_output") from exc
-        try:
-            return schema.model_validate(tool_input)
-        except ValidationError:
-            pass
-        try:
-            return schema.model_validate(repair_output(tool_input, full_schema))
-        except ValidationError as exc:
-            raise LLMRefusal("invalid_output") from exc
+        return validate_output(schema, tool_input)

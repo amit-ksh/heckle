@@ -47,7 +47,7 @@ log = structlog.get_logger(__name__)
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     version: str
-    llm_provider: Literal["bedrock", "fake"] | None = None
+    llm_provider: Literal["bedrock", "openai", "fake"] | None = None
     queue_depth: int | None = None
 
 

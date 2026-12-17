@@ -27,7 +27,9 @@ Set the API, gateway, and workers to use the same database, Redis namespace, and
 | `RECORDING_WAIT_SECONDS` | Seconds judging waits for audio evidence, default `45`. |
 | `RECORDINGS_BUCKET`, `AWS_REGION` | Private S3 bucket for recordings and snippets (default region `ap-southeast-2`). Credentials come from the default AWS chain (ECS task role, or `AWS_PROFILE` locally). Signed playback links expire after five minutes. |
 | `ENVIRONMENT`, `RECORDINGS_DIR` | With `ENVIRONMENT=dev` and no `RECORDINGS_BUCKET`, write WAVs to `RECORDINGS_DIR` (default `recordings`). The API and analysis worker need access to the same directory. |
-| `LLM_PROVIDER`, `LLM_FAST_MODEL`, `LLM_SMART_MODEL` | `bedrock` (default) or `fake`. Model ids are Bedrock model or inference-profile ids supplied only through configuration. Credentials come from the default AWS chain. |
+| `LLM_PROVIDER`, `LLM_FAST_MODEL`, `LLM_SMART_MODEL` | `openai` (any provider with an OpenAI-compatible API), `bedrock` (default, credentials from the AWS chain) or `fake`. Model ids are supplied only through configuration. |
+| `LLM_BASE_URL`, `LLM_API_KEY` | Address and key for the `openai` provider, for example `https://api.tokenfactory.nebius.com/v1`. To change provider, change these and the model ids. `uv run python -m heckle.tools.list_models` lists what the key can use and `uv run python -m heckle.tools.live_llm_check` tries each feature once. |
+| `LLM_FAST_OPTIONS`, `LLM_SMART_OPTIONS` | Optional JSON merged into each `openai` request, for settings only some models have, for example `{"reasoning_effort": "low"}`. |
 | `AUTH_ISSUER`, `AUTH_CLOCK_SKEW_SECONDS` | Amplify Gen 3 backend URL. It is the JWT issuer and audience, with signing keys at `{AUTH_ISSUER}/auth/jwks`. |
 | `DATABASE_URL`, or `DB_SECRET` | `DB_SECRET` is the JSON of an RDS-generated secret and is used when `DATABASE_URL` is unset. |
 | `MIGRATE_ON_START` | `true` makes `python -m heckle.tools.entrypoint api` run `alembic upgrade head` under a Postgres advisory lock before serving. |

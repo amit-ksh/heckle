@@ -256,7 +256,7 @@ def main() -> None:
         parser.error("LLM prices must be finite and non-negative")
     llm = (
         create_llm_client(settings)
-        if settings.llm_provider == "bedrock"
+        if settings.llm_provider != "fake"
         and settings.llm_fast_model
         and settings.llm_smart_model
         and not args.offline

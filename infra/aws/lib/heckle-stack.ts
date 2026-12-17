@@ -26,13 +26,17 @@ export interface HeckleConfig {
   authIssuer: string;
   /** The web app's origin, e.g. https://production.getheckled.amplify.app. */
   webOrigin: string;
-  /** Bedrock model or inference-profile ids. Never defaulted in code. */
+  /** Model ids of the chosen provider. Never defaulted in code. */
   fastModel: string;
   smartModel: string;
   telephonyMode: "simulated" | "twilio";
   billingDefaultPlan: "free" | "pro" | "team";
-  /** iam: the task role calls Bedrock. apiKey: a Bedrock API key from heckle/bedrock-api-key (AWS_BEARER_TOKEN_BEDROCK). */
-  bedrockAuth: "iam" | "apiKey";
+  /** bedrock: the task role calls Bedrock. openai: any OpenAI-compatible API, with its key in heckle/llm-api-key. */
+  llmProvider: "bedrock" | "openai";
+  llmBaseUrl: string;
+  /** Extra request fields for the openai provider, as JSON objects. */
+  llmFastOptions: string;
+  llmSmartOptions: string;
 }
 
 const ORIGIN_HEADER = "X-Origin-Verify";
@@ -153,9 +157,9 @@ export class HeckleStack extends Stack {
       removalPolicy: RemovalPolicy.RETAIN,
     });
 
-    const bedrockKey = new secretsmanager.Secret(this, "BedrockApiKey", {
-      secretName: "heckle/bedrock-api-key",
-      description: "Bedrock API key, used when the stack is deployed with bedrockAuth=apiKey",
+    const llmKey = new secretsmanager.Secret(this, "LlmApiKey", {
+      secretName: "heckle/llm-api-key",
+      description: "API key of the model provider, used when the stack is deployed with llmProvider=openai",
       secretStringValue: SecretValue.unsafePlainText("unset"),
       removalPolicy: RemovalPolicy.RETAIN,
     });
@@ -226,7 +230,10 @@ export class HeckleStack extends Stack {
     const environment: Record<string, string> = {
       ENVIRONMENT: "production",
       AWS_REGION: this.region,
-      LLM_PROVIDER: "bedrock",
+      LLM_PROVIDER: config.llmProvider,
+      LLM_BASE_URL: config.llmBaseUrl,
+      LLM_FAST_OPTIONS: config.llmFastOptions,
+      LLM_SMART_OPTIONS: config.llmSmartOptions,
       LLM_FAST_MODEL: config.fastModel,
       LLM_SMART_MODEL: config.smartModel,
       AUTH_ISSUER: config.authIssuer,
@@ -244,8 +251,8 @@ export class HeckleStack extends Stack {
       API_KEY_PEPPER: ecs.Secret.fromSecretsManager(pepper),
       RELAY_TOKEN_SECRET: ecs.Secret.fromSecretsManager(relaySecret),
     };
-    if (config.bedrockAuth === "apiKey") {
-      secrets.AWS_BEARER_TOKEN_BEDROCK = ecs.Secret.fromSecretsManager(bedrockKey);
+    if (config.llmProvider === "openai") {
+      secrets.LLM_API_KEY = ecs.Secret.fromSecretsManager(llmKey);
     }
     if (config.telephonyMode === "twilio") {
       for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID"]) {

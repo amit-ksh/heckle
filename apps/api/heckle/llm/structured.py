@@ -1,9 +1,14 @@
 """Keep tool schemas small for model serving and validate replies locally."""
 
+import json
+import re
 from math import ceil, floor, isfinite
 from typing import Any
 
+from pydantic import BaseModel, ValidationError
+
 from heckle.domain.models import ClaimOutcome, Severity, VerdictOutcome
+from heckle.llm.client import LLMRefusal
 
 _ENUM_DEFAULTS = {
     ClaimOutcome.__name__: ClaimOutcome.UNVERIFIED.value,
@@ -11,6 +16,20 @@ _ENUM_DEFAULTS = {
     VerdictOutcome.__name__: VerdictOutcome.INCONCLUSIVE.value,
 }
 _SCHEMA_DEPTH = 6
+_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL)
+
+
+def json_from_text(text: str) -> object:
+    candidate = text.strip()
+    if fenced := _FENCE.match(candidate):
+        candidate = fenced.group(1).strip()
+    try:
+        return json.loads(candidate)
+    except json.JSONDecodeError:
+        start, end = candidate.find("{"), candidate.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(candidate[start : end + 1])
 
 
 def serving_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -81,3 +100,14 @@ def repair_output(value: object, schema: dict[str, Any]) -> object:
         return value
 
     return repair(value, schema)
+
+
+def validate_output[T: BaseModel](schema: type[T], value: object) -> T:
+    try:
+        return schema.model_validate(value)
+    except ValidationError:
+        pass
+    try:
+        return schema.model_validate(repair_output(value, schema.model_json_schema()))
+    except ValidationError as exc:
+        raise LLMRefusal("invalid_output") from exc
